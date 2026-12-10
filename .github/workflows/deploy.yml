@@ -21,7 +21,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # 22, não 20: o Node 20 parou de receber correções de segurança em
+          # abril/2026 (proposta M1 de 18/11, aplicada na auditoria de 10/12)
+          node-version: 22
           cache: npm
       - run: npm ci
       # regras de cálculo quebradas derrubam o deploy aqui

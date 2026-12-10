@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { entrarNaDemo, abrir, entrarComo, continuarImprimindo, digitarSenhaAdm } from './apoio';
+import { entrarNaDemo, abrir, entrarComo, continuarImprimindo, digitarSenhaAdm, androidComBluetooth } from './apoio';
 
 // =====================================================================
 //  AJUSTES DE 23/11/2026 (pedido do dono)
@@ -13,18 +13,6 @@ import { entrarNaDemo, abrir, entrarComo, continuarImprimindo, digitarSenhaAdm }
 //  (os dados do estabelecimento que sumiam: utils/prefsDaConta.js e o teste
 //  ajustes2311.test.js — a demonstração não fala com o servidor)
 // =====================================================================
-
-// O celular Android de verdade: Bluetooth no navegador → a janela mostra
-// "Conectar impressora e imprimir" (o robô roda num Edge de computador).
-function androidComBluetooth() {
-  Object.defineProperty(navigator, 'userAgentData', { get: () => ({ mobile: true, brands: [], platform: 'Android' }), configurable: true });
-  const ble = {
-    getAvailability: async () => true, getDevices: async () => [],
-    requestDevice: async () => { const e = new Error('nenhuma'); e.name = 'NotFoundError'; throw e; },
-    addEventListener() {}, removeEventListener() {},
-  };
-  Object.defineProperty(navigator, 'bluetooth', { get: () => ble, configurable: true });
-}
 
 // A janela de imprimir não rola: tudo à vista de uma vez. Devolve o zoom da prévia.
 async function janelaSemRolar(page) {

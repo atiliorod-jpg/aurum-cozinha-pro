@@ -13,7 +13,7 @@
 // Por isso `custoUnitario` devolve null quando não dá para converter, e quem
 // soma precisa dizer na tela o que ficou de fora.
 
-import { controlaEstoque } from './itens';
+import { controlaEstoque } from './itens.js';
 
 /** Converte o custo da unidade da COMPRA para a unidade do ESTOQUE. */
 export function custoUnitario(produto, registro) {

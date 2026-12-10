@@ -202,6 +202,14 @@ function Rotas() {
   // aberta neste aparelho. Banco sem a M62: a regra de antes.
   const admLiberada = administracaoComSenha ? temPermissao('diretoria') : podeAbrirAdministracao(sessao, permissoes);
 
+  // ⚠️ ENTRAR (OU SAIR) ABRE NO TOPO (auditoria 10/12/2026). A tela de entrada
+  // e a primeira tela do app têm o MESMO endereço (/), então o
+  // TopoAoTrocarDeTela não percebe a troca: no celular, quem rolava a entrada
+  // até "Entrar" ou até a demonstração caía no app já rolado, com as abas
+  // Etiquetas/Desperdício escondidas atrás do cabeçalho.
+  const quemEntrou = sessao ? `${sessao.restauranteId || ''}|${sessao.demo ? 'demo' : ''}|${sessao.produto || ''}` : '';
+  useEffect(() => { try { window.scrollTo(0, 0); } catch { /* sem window */ } }, [quemEntrou]);
+
   // Boas-vindas (flag gravada no cadastro/aceite de convite, antes da sessão montar)
   useEffect(() => {
     if (!sessao?.restauranteId || sessao.demo) return;
@@ -226,7 +234,7 @@ function Rotas() {
     } else if (flag === 'convite') {
       toast(`Você entrou no restaurante ${sessao.restauranteNome || ''} como ${sessao.cargo}. Bom trabalho!`, 'sucesso', { duracao: 7000 });
     }
-  }, [sessao, toast]);
+  }, [sessao, soEtiquetas, toast]);
 
   // ⚠️ /termos é PÚBLICA e vem ANTES de tudo: precisa abrir sem login, para
   // quem ainda está decidindo, e sem depender de sessão carregada. Também abre

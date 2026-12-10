@@ -38,7 +38,14 @@ const TABELAS = ['admin_notas', 'admin_exclusoes', 'admin_log', 'convites', 'doc
   // M64 (24/11/2026): os aparelhos conectados de cada conta
   'aparelhos',
   // M65 (24/11/2026): o registro de desperdício
-  'descartes'];
+  'descartes',
+  // ⚠️ AUDITORIA 10/12/2026: estas 12 existiam no banco, apareciam na lista de
+  // "expostas que o código não usa" e NUNCA passavam pelo teste anônimo —
+  // entre elas quanto cada cliente deve (encargos, cobranças, impressora
+  // parcelada), os CNPJs das unidades e os e-mails de quem pediu recuperação.
+  'etiquetas', 'etiquetas_impressoes', 'etiqueta_baixas', 'unidades', 'encargos',
+  'cobrancas_avulsas', 'impressoras_vendidas', 'stripe_eventos', 'presenca',
+  'recuperacao_tentativas', 'erros_app', 'onboarding'];
 const RPCS = [
   'aceitar_convite', 'alterar_cargo', 'ativar_assinatura', 'avisar_pagamento',
   'convite_valido', 'criar_restaurante', 'definir_bloqueio', 'definir_max_usuarios',

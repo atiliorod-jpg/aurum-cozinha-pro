@@ -24,8 +24,8 @@
 // com uma saída de 19 deixa 1 no lote de 20/06 e 20 no de 26/06 — e uma
 // saída de 20 zera o primeiro lote sozinha.
 
-import { ordemTs } from './estoque';
-import { ativoNoEstoque } from './itens';
+import { ordemTs } from './estoque.js';
+import { ativoNoEstoque } from './itens.js';
 
 const num = (v) => parseFloat(v) || 0;
 const r3 = (v) => Math.round(v * 1000) / 1000;

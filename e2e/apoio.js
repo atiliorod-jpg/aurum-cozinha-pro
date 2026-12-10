@@ -9,6 +9,21 @@ import { expect } from '@playwright/test';
 //  não termina em .pw.js de propósito: não é um teste.)
 // =====================================================================
 
+// O celular Android de verdade: Bluetooth no navegador → a tela mostra a faixa
+// "Nenhuma impressora conectada" e a janela, "Conectar impressora e imprimir"
+// (o robô roda num Edge de computador). Usar com `page.addInitScript` em todo
+// teste de "cabe sem rolar": sem a faixa, a tela fica mais curta que no
+// celular de verdade e o teste passa sem querer (auditoria 10/12/2026).
+export function androidComBluetooth() {
+  Object.defineProperty(navigator, 'userAgentData', { get: () => ({ mobile: true, brands: [], platform: 'Android' }), configurable: true });
+  const ble = {
+    getAvailability: async () => true, getDevices: async () => [],
+    requestDevice: async () => { const e = new Error('nenhuma'); e.name = 'NotFoundError'; throw e; },
+    addEventListener() {}, removeEventListener() {},
+  };
+  Object.defineProperty(navigator, 'bluetooth', { get: () => ble, configurable: true });
+}
+
 // Rede que falha no ambiente de teste não é defeito do app (a demonstração
 // nem fala com o banco); erro de JavaScript é.
 export const RUIDO_DE_REDE = /Failed to load resource|net::ERR_|ERR_INTERNET_DISCONNECTED|supabase/i;

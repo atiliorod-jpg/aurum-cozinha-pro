@@ -32,10 +32,14 @@ function Secao({ titulo, children }) {
   );
 }
 
-function Barra({ rotulo, valor, maximo }) {
+// ⚠️ `nome` = rótulo que é NOME (item, pessoa, unidade), não data
+// (auditoria 10/12/2026). Os 80 px servem para "qua 09/12"; nome de item no
+// celular virava "Molho de to…" — e dois molhos viravam o mesmo rótulo.
+function Barra({ rotulo, valor, maximo, nome = false }) {
   return (
     <li className="flex items-center gap-2 text-xs">
-      <span className="w-20 flex-shrink-0 text-gray-600 truncate">{rotulo}</span>
+      <span title={rotulo}
+        className={`${nome ? 'w-[45%] sm:w-48' : 'w-20'} flex-shrink-0 text-gray-600 truncate`}>{rotulo}</span>
       <span className="flex-1 h-3 bg-gray-100 rounded-full overflow-hidden" aria-hidden="true">
         <span className="block h-full bg-polo-navy rounded-full"
           style={{ width: `${maximo ? (valor / maximo) * 100 : 0}%` }} />
@@ -267,7 +271,7 @@ export default function RelatorioEtiquetas() {
                   <Secao titulo="Por unidade">
                     <ul className="space-y-1">
                       {porUnidade.map(u => (
-                        <Barra key={u.id || 'principal'} rotulo={u.nome} valor={u.etiquetas}
+                        <Barra key={u.id || 'principal'} nome rotulo={u.nome} valor={u.etiquetas}
                           maximo={porUnidade[0]?.etiquetas || 0} />
                       ))}
                     </ul>
@@ -301,7 +305,7 @@ export default function RelatorioEtiquetas() {
                 <Secao titulo="Itens mais etiquetados">
                   <ul className="space-y-1">
                     {resumo.porItem.slice(0, TOP_ITENS).map(i => (
-                      <Barra key={i.nome} rotulo={i.nome} valor={i.etiquetas} maximo={maxItem} />
+                      <Barra key={i.nome} nome rotulo={i.nome} valor={i.etiquetas} maximo={maxItem} />
                     ))}
                   </ul>
                   {resumo.porItem.length > TOP_ITENS && (
@@ -314,7 +318,7 @@ export default function RelatorioEtiquetas() {
                 <Secao titulo="Por responsável">
                   <ul className="space-y-1">
                     {resumo.porResponsavel.map(r => (
-                      <Barra key={r.nome} rotulo={r.nome} valor={r.etiquetas} maximo={maxResp} />
+                      <Barra key={r.nome} nome rotulo={r.nome} valor={r.etiquetas} maximo={maxResp} />
                     ))}
                   </ul>
                 </Secao>

@@ -30,8 +30,18 @@ export default {
       // Os tamanhos grandes do redesign (25/11/2026) nas janelas que não podem
       // rolar (imprimir, desperdício) só valem aí: no celular e no notebook de
       // 720 px a janela voltava a rolar (regra do dono: tudo à vista).
+      // ⚠️ `baixo:` = CELULAR BAIXO (estreito E até 820 px de altura: Android
+      // comum com o app instalado fica em 360×760). Auditoria 10/12/2026: a
+      // última fileira do teclado de senha (Limpar / 0 / Apagar) ficava debaixo
+      // da barra de navegação e a pessoa tinha que rolar para digitar o 0.
+      // Estreito na regra para nunca brigar com o `sm:` (notebook baixo é sm).
+      // ⚠️ `curto:` = CELULAR MUITO BAIXO (até 700 px: Android barato com os
+      // 3 botões do sistema, ou o app aberto no navegador). Vem DEPOIS do
+      // `baixo:` de propósito: as duas valem juntas e a de baixo no CSS ganha.
       screens: {
         alto: { raw: '(min-height: 1000px)' },
+        baixo: { raw: '(max-width: 639px) and (max-height: 820px)' },
+        curto: { raw: '(max-width: 639px) and (max-height: 700px)' },
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],

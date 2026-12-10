@@ -2238,7 +2238,7 @@ export function AppProvider({ children }) {
     if (nuvemDe(r)) supabase.from('registros').update({ deleted: true }).eq('restaurante_id', r).in('tipo', tiposDoModulo())
       .then(({ error }) => { if (error) outboxAdd(r, { kind: 'clearAll', op: 'clearAll', payload: { tipos: tiposDoModulo() } }); });
     logAudit('apagou todos os registros', 'compras, entradas, saídas, aparas, perdas e contagens');
-  }, [logAudit]);
+  }, [logAudit, k, tiposDoModulo]);
 
   // ⚠️ "Restaurar produtos padrão" SAIU (auditoria de 14/10/2026): trocava o
   // catálogo inteiro do cliente pelos exemplos de fábrica, com um toque na
@@ -2383,7 +2383,7 @@ export function AppProvider({ children }) {
     // de linhas já existentes falharia e entupiria o outbox em retries eternos.
     reg('auditoria', setAuditoriaRaw, 'auditoria', dados.auditoria, false);
     logAudit('restaurou backup', `${(dados.entradas || []).length + (dados.saidas || []).length + (dados.compras || []).length} registros`);
-  }, [persistCatalogo, salvarMesclando, logAudit, setPrefs]);
+  }, [persistCatalogo, salvarMesclando, logAudit, setPrefs, tiposDoModulo]);
 
   // ⚠️ MEMOIZADO, e isto não é micro-otimização — era um desperdício medido.
   // A ordem dos providers é UIProvider > AuthProvider > AppProvider, e o

@@ -209,10 +209,11 @@ export default function Login() {
             <CampoSenha valor={senha} onChange={setSenha} aria="Senha" autoComplete="current-password" placeholder="Senha" onEnter={entrar} />
             <Msg erro={erro} info={info} />
             <button onClick={entrar} disabled={carregando} className={botao}>{carregando ? 'Entrando…' : 'Entrar'}</button>
-            <button onClick={() => trocar('esqueci')} className="w-full text-xs text-polo-navy/70 pt-1">Esqueci minha senha</button>
-            <div className="border-t border-gray-100 pt-3 flex flex-col gap-1.5">
-              
-              <button onClick={() => trocar('novo')} className="text-xs text-gray-500">Cadastrar meu restaurante →</button>
+            {/* ⚠️ 44 px de toque nos links de texto (auditoria 10/12/2026): eram
+                16–20 px de altura, e no celular o dedo pegava o botão de cima */}
+            <button onClick={() => trocar('esqueci')} className="w-full min-h-11 text-xs text-polo-navy/70">Esqueci minha senha</button>
+            <div className="border-t border-gray-100 flex flex-col">
+              <button onClick={() => trocar('novo')} className="min-h-11 text-xs text-gray-500">Cadastrar meu restaurante →</button>
             </div>
             {/* ⚠️ A DEMO PASSA A PEDIR CONTATO. Antes era aberta e quem
                 olhava e ia embora não deixava rastro nenhum. Dois campos, sem
@@ -264,7 +265,7 @@ export default function Login() {
                   ))}
                   <Msg erro={erro} info={info} />
                   <button onClick={() => { limpar(); setQuerDemo(false); }}
-                    className="w-full text-xs text-gray-500">Cancelar</button>
+                    className="w-full min-h-11 text-xs text-gray-500">Cancelar</button>
                 </div>
               )}
               <p className="text-xs text-gray-600 text-center">
@@ -292,7 +293,7 @@ export default function Login() {
             </p>
             <Msg erro={erro} info={info} />
             <button onClick={recuperar} disabled={carregando} className={botao}>{carregando ? 'Enviando…' : 'Enviar link'}</button>
-            <button onClick={() => trocar('entrar')} className="w-full text-xs text-gray-500 pt-1">← Voltar</button>
+            <button onClick={() => trocar('entrar')} className="w-full min-h-11 text-xs text-gray-500">← Voltar</button>
           </>}
 
           {/* ⚠️ O CADASTRO POR CÓDIGO DE CONVITE SAIU DAQUI. Quem coloca gente
@@ -481,13 +482,13 @@ export default function Login() {
                 className="w-full text-xs text-gray-500 pt-1">← Voltar aos dados do restaurante</button>
             </>}
 
-            <button onClick={() => trocar('entrar')} className="w-full text-xs text-gray-500 pt-1">← Voltar</button>
+            <button onClick={() => trocar('entrar')} className="w-full min-h-11 text-xs text-gray-500">← Voltar</button>
           </>}
         </div>
 
-        <div className="flex items-center justify-center gap-4 mt-4">
+        <div className="flex items-center justify-center gap-4 mt-2">
           {/* Um link só: a privacidade virou a Parte II do mesmo documento. */}
-          <Link to="/termos" className="text-xs text-white/70 underline underline-offset-2">
+          <Link to="/termos" className="inline-flex items-center min-h-11 text-xs text-white/70 underline underline-offset-2">
             Termos de uso e privacidade
           </Link>
         </div>

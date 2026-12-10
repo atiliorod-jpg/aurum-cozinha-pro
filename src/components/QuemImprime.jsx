@@ -95,20 +95,25 @@ export function TecladoSenha({
 
   // redesign (25/11/2026): teclas de 72 px fora da janela (64 no celular),
   // borda na cor de linha; Limpar e Apagar tracejados
-  const tecla = `${compacto ? 'h-14 text-2xl' : 'h-16 sm:h-[4.5rem] text-3xl'} rounded-2xl font-black active:scale-95 transition-transform disabled:opacity-40`;
+  // ⚠️ `baixo:` (celular até 820 px de altura): 56 px, para a última fileira
+  // não ficar debaixo da barra de navegação (auditoria 10/12/2026); `curto:`
+  // (até 700 px): 48 px e menos espaço entre os blocos — ainda acima dos 44.
+  const tecla = `${compacto ? 'h-14 text-2xl' : 'h-16 baixo:h-14 curto:h-12 sm:h-[4.5rem] text-3xl'} rounded-2xl font-black active:scale-95 transition-transform disabled:opacity-40`;
   const numero = `${tecla} bg-white border-2 border-polo-linha text-polo-navy`;
-  const acao = `${compacto ? 'h-14' : 'h-16 sm:h-[4.5rem]'} rounded-2xl font-bold text-base bg-white border-2 border-dashed border-polo-linha text-polo-navy active:scale-95 transition-transform disabled:opacity-40`;
+  const acao = `${compacto ? 'h-14' : 'h-16 baixo:h-14 curto:h-12 sm:h-[4.5rem]'} rounded-2xl font-bold text-base bg-white border-2 border-dashed border-polo-linha text-polo-navy active:scale-95 transition-transform disabled:opacity-40`;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 curto:space-y-2">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className={`${compacto ? 'text-base' : 'text-lg sm:text-xl'} font-titulo font-black uppercase tracking-wide text-polo-navy leading-tight break-words`}>{titulo}</h3>
           {subtitulo && <p className="text-sm text-gray-600 mt-1">{subtitulo}</p>}
         </div>
-        <button type="button" onClick={aoVoltar}
+        {/* no celular só "Voltar": com o texto inteiro o título quebrava em 3
+            linhas e empurrava o teclado para debaixo da barra (10/12/2026) */}
+        <button type="button" onClick={aoVoltar} aria-label="Voltar aos nomes"
           className="min-h-12 px-4 rounded-xl text-sm font-bold text-polo-navy border-[3px] border-polo-navy/15 bg-white flex-shrink-0">
-          Voltar aos nomes
+          Voltar<span className="hidden sm:inline"> aos nomes</span>
         </button>
       </div>
       {/* o campo de verdade, escondido: leitor de tela e teclado físico */}

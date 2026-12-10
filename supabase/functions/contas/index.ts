@@ -16,6 +16,7 @@
 //  O QUE ESTA FUNÇÃO ASSUME — e confere, uma por uma:
 //    1. quem chama tem sessão válida        (senão qualquer um chamaria)
 //    2. quem chama é diretoria ATIVA        (gerência não mexe em conta)
+//    2b. com a ADMINISTRAÇÃO ABERTA neste aparelho (senha de números, M62)
 //    3. o alvo é do MESMO restaurante       (senão um dono mexeria no outro)
 //    4. o alvo não é diretoria              (ninguém derruba o dono)
 //  Nenhuma delas pode sair daqui: o app é só a tela, e tela não é trava.
@@ -25,6 +26,9 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 
 const URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+// A chave pública (a mesma do app): serve só para perguntar ao banco COMO quem
+// chama se a Administração está aberta — ver o passo 2b.
+const ANON = Deno.env.get('SUPABASE_ANON_KEY')!;
 
 // O app é servido de outro domínio (GitHub Pages), então o navegador manda um
 // OPTIONS antes de cada chamada. Sem responder a ele, nada funciona.
@@ -87,6 +91,25 @@ Deno.serve(async (req) => {
     return json({ erro: 'Apenas a conta dona administra as contas da equipe.' }, 403);
   }
   const rid = eu.restaurante_id;
+
+  // ── 2b. e está com a Administração ABERTA neste aparelho? ────
+  // ⚠️ DESDE 24/11/2026 (acessos no jeito do Magurō) "diretoria" no perfil é o
+  // LOGIN DA CASA, que fica entrado no aparelho da cozinha o dia inteiro. Só o
+  // passo 2 deixava quem pegasse o token do aparelho criar um login PRÓPRIO —
+  // invisível, porque a lista de contas saiu da tela — que continuaria
+  // entrando mesmo depois de trocarem a senha da casa (auditoria 10/12/2026).
+  // A régua é a MESMA do banco: administracao_liberada(), rodada como quem
+  // chama (o token vai junto), para valer a sessão deste aparelho e não a
+  // conta inteira. Remover também passa por aqui: tirar o acesso de alguém
+  // é decisão do dono, não de quem está no fogão.
+  const comoQuemChama = createClient(URL, ANON, {
+    auth: { persistSession: false },
+    global: { headers: { Authorization: `Bearer ${jwt}` } },
+  });
+  const { data: liberada, error: eLib } = await comoQuemChama.rpc('administracao_liberada');
+  if (eLib || liberada !== true) {
+    return json({ erro: 'Abra a Administração (a senha de números) para mexer nas contas.' }, 403);
+  }
 
   // ⚠️ CONTA BLOQUEADA OU VENCIDA NÃO CRIA NEM TROCA SENHA DE CONTA (28/09/2026):
   // as outras escritas já conferiam restaurante_pode_escrever desde a M10.

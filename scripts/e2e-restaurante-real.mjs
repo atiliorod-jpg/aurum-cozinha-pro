@@ -13,6 +13,7 @@
  *   node scripts/e2e-restaurante-real.mjs
  */
 import { createClient } from '@supabase/supabase-js';
+import { clienteDeServico, criarContaDeTeste, liberarCasaDeTeste, abrirAdministracaoDeTeste } from './_conta-de-teste.mjs';
 import { readFileSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -45,7 +46,7 @@ const titulo = (s) => console.log(`\n═══ ${s} ═══\n`);
 async function novoRestaurante(sufixo, nomeRest) {
   const sb = cliente();
   const email = `pentest.${sufixo}.${ts}@example.invalid`;
-  const { data, error } = await sb.auth.signUp({ email, password: SENHA });
+  const { data, error } = await criarContaDeTeste(sb, clienteDeServico(env), email, SENHA);
   if (error) throw new Error(`signUp ${sufixo}: ${error.message}`);
   const { error: eRpc } = await sb.rpc('criar_restaurante', {
     p_nome_restaurante: nomeRest, p_nome_admin: `Chefe ${sufixo.toUpperCase()}`,
@@ -77,7 +78,17 @@ const plano = statusAssinatura({
 // Deriva de TESTE_DIAS: o prazo ja mudou de 7 para 5 e este numero cravado
 // fez o e2e acusar falha onde nao havia. O que importa e o app e o banco
 // concordarem, nao o valor em si.
-ok(`conta nova cai em "teste" com ${TESTE_DIAS} dias`, plano.tipo === 'teste' && plano.diasRestantes === TESTE_DIAS, `${plano.tipo}, ${plano.diasRestantes}d`);
+// ⚠️ DESDE A M55 a conta nova NASCE AGUARDANDO: o teste grátis só começa
+// quando a Aurum libera no painel. Antes, qualquer cadastro entrava direto.
+ok('conta nova nasce AGUARDANDO a liberação da Aurum (M55)', plano.tipo === 'aguardando', plano.tipo);
+// a Aurum libera (o painel grava o teste_ate; aqui pela chave de serviço)
+await liberarCasaDeTeste(clienteDeServico(env), A.rid, TESTE_DIAS);
+const { data: restLib } = await A.sb.from('restaurantes').select('*').eq('id', A.rid).maybeSingle();
+const planoLib = statusAssinatura({
+  restauranteId: A.rid, restauranteCriadoEm: restLib?.created_at, assinaturaAte: restLib?.assinatura_ate,
+  testeAte: restLib?.teste_ate, bloqueado: restLib?.bloqueado,
+});
+ok(`liberada, cai em "teste" com ${TESTE_DIAS} dias`, planoLib.tipo === 'teste' && planoLib.diasRestantes === TESTE_DIAS, `${planoLib.tipo}, ${planoLib.diasRestantes}d`);
 
 // ════════════════════════════════════════════════════════════════
 titulo('2. CADASTRO DE PRODUTOS (catálogo em documentos)');
@@ -176,6 +187,8 @@ ok('remover registro é exclusão lógica (soft delete)', (regs3 || []).length =
 // ════════════════════════════════════════════════════════════════
 titulo('4. EQUIPE — convite, cargo e limite de vagas');
 
+// convite e cargo só com a Administração aberta NESTA sessão (M62)
+ok('a conta dona abre a Administração (M62)', await abrirAdministracaoDeTeste(A.sb));
 const { data: convite, error: eConv } = await A.sb.from('convites').insert({ restaurante_id: A.rid, cargo: 'cozinha' }).select().single();
 ok('diretoria consegue gerar convite', !eConv && !!convite?.token, eConv?.message);
 
@@ -185,7 +198,7 @@ ok('convite recém-criado é válido', valido === true);
 // funcionário aceita o convite
 const sbFunc = cliente();
 const emailFunc = `pentest.func.${ts}@example.invalid`;
-const { data: uFunc, error: eFunc } = await sbFunc.auth.signUp({ email: emailFunc, password: SENHA });
+const { data: uFunc, error: eFunc } = await criarContaDeTeste(sbFunc, clienteDeServico(env), emailFunc, SENHA);
 ok('funcionário criou login', !eFunc, eFunc?.message);
 const { data: aceito, error: eAceite } = await sbFunc.rpc('aceitar_convite', { p_token: convite?.token, p_nome: 'Cozinheiro Teste' });
 ok('aceitar_convite entrou no restaurante', aceito !== false && !eAceite, eAceite?.message);
@@ -211,6 +224,7 @@ ok('cozinha NÃO consegue gerar convite', !!eConvFunc, eConvFunc?.message?.slice
 titulo('5. ISOLAMENTO ENTRE RESTAURANTES (o teste que mais importa)');
 
 const B = await novoRestaurante('b', `Pentest Cozinha B ${ts}`);
+await liberarCasaDeTeste(clienteDeServico(env), B.rid, TESTE_DIAS);
 ok('segundo restaurante criado', !!B.rid && B.rid !== A.rid);
 
 const { data: espiaReg } = await B.sb.from('registros').select('*').eq('restaurante_id', A.rid);
