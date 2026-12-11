@@ -12,7 +12,10 @@ gastronômico, Recife/PE). Ele decide o produto; você implementa, audita e é
 franco quando algo está errado — inclusive quando o erro foi seu.
 
 **Pasta:** `C:\Users\atili\Downloads\Code\aurum-cozinha-pro`
-**Repositório GitHub:** `atiliorod-jpg/aurum-cozinha-pro` (privado)
+**Repositório GitHub:** `atiliorod-jpg/aurum-cozinha-pro` — ⚠️ **PÚBLICO** (conferido com
+`gh repo view` em 10/12/2026; antes este arquivo dizia "privado"). Nada de e-mail, nome,
+chave ou senha nos arquivos do repositório. Fechar o repositório é a proposta P1 da
+auditoria de 10/12.
 A pasta local tem o mesmo nome do repositório (renomeada em 23/11/2026, a pedido do dono).
 
 ---
@@ -180,6 +183,66 @@ Cada cópia impressa ganha um `loteId` único. O QR tem **orçamento apertado**
 O nome impresso vem do **estoque** (opcional) com queda para o da conta.
 
 ---
+
+## Onde paramos (10–11/12/2026) — 3ª AUDITORIA GERAL (tela + servidor); 1 BRECHA FECHADA
+
+Pedido: "auditoria completa do sistema em tela e no backend". Relatório completo em
+`AUDITORIA_GERAL_2026-12-10.md`. Tudo foi no commit 9236af2, publicado em 10/12 com o
+deploy ok.
+
+- **BRECHA (fechada):** a função `contas` (criar login, trocar senha, remover) só
+  conferia `cargo = 'diretoria'`, e desde 24/11 esse é o login da casa, aberto na
+  cozinha. Agora ela também pergunta `administracao_liberada()` ao banco, como quem
+  chama (cliente com a chave pública + o JWT). Versão 4 publicada com
+  `node scripts/publicar-funcao.mjs contas`. Nenhuma tela usa a função desde 24/11
+  (proposta P2: tirar do ar).
+- ⚠️ **Os pentests antigos não testavam desde 31/08.** O `signUp` com confirmação por
+  e-mail não devolve sessão, e por isso agora existe `scripts/_conta-de-teste.mjs`:
+  - `criarContaDeTeste` cria a conta pelo service role, já confirmada e sem e-mail;
+  - `liberarCasaDeTeste` serve para a M55;
+  - `abrirAdministracaoDeTeste` serve para a M62.
+
+  Placar de hoje:
+  - 11 roteiros de ataque com 168 checagens, mais o `e2e-restaurante-real` com 50,
+    todos ok;
+  - roteiro novo: `pentest-contas`, com 12 checagens;
+  - depois de rodar, sempre `pentest-limpar`.
+- **`auditar-supabase.mjs`:** entraram 12 tabelas, e o teste agora confere 75 pontos.
+- **Tela no celular:**
+  - o teclado da senha cabe acima da barra, com as variantes novas `baixo:` (até
+    820 px de altura) e `curto:` (até 700 px; precisa vir DEPOIS de `baixo` no
+    `screens`);
+  - "Voltar aos nomes" virou "Voltar" no celular;
+  - o app abre no topo ao entrar (efeito com `quemEntrou` em `App.jsx`);
+  - os nomes do relatório de etiquetas aparecem inteiros (`Barra` com `nome`);
+  - os links da tela de entrada têm 44 px.
+- **Robô:** `e2e/auditoria1012.pw.js` tem 6 cenários, conferidos falhando sem as
+  correções. ⚠️ `androidComBluetooth` foi para `e2e/apoio.js`: use-o em todo teste
+  de "cabe sem rolar", porque sem a faixa da impressora o teste passa sem querer.
+- **Também entrou:**
+  - `npm audit fix` (react-router 7.18.2 → 7.18.7): 0 vulnerabilidades no app
+    publicado;
+  - os 3 avisos antigos do lint, resolvidos;
+  - deploy em Node 22;
+  - `financeiro.js` e `lotes.js` importando com `.js`.
+- ⚠️ O CSS publicado usa a sintaxe nova de media query (`width>=640px`, por causa do
+  LightningCSS do Vite 8). Procurar `max-width` no CSS não acha nada.
+- **Números:** 1.221 testes de unidade e 104 cenários do robô.
+- **Esperando o dono:**
+  - P1: o repositório é PÚBLICO (GitHub Pro para fechar);
+  - P2: tirar a `contas` do ar;
+  - P3: um login antigo de equipe (cargo gerência) continua ativo e não aparece em
+    nenhuma tela;
+  - P4: captcha;
+  - P5: tirar o localhost da lista de retorno do login;
+  - P6: M67, com o `search_path` em `_fecha_funcao_nova`;
+  - P7: título do cabeçalho do Pro cortado no celular;
+  - P8: texto da faixa da demo;
+  - P9: a trava do "Esqueci minha senha" (recomendado deixar como está).
+
+  Seguem pendentes: o plano pago do Supabase, conferir a verificação em duas etapas,
+  uma das 2 casas sem senha da Administração, o Lote B (M61, parado desde 14/10),
+  APK e Stripe.
 
 ## Onde paramos (26/11/2026, tarde) — 8 TELAS NOVAS DAS FOTOS DO DONO (lotes A, B e C)
 
