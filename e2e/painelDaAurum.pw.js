@@ -142,6 +142,32 @@ test('aviso de cobrança à parte leva à lista dela, sem valor de plano', async
 
 // ⚠️ O fim do dia 25 no Brasil já é 26 no banco: o campo abria um dia à frente,
 // e gravar sem mexer dava um dia a mais ao cliente.
+test('modo suporte: só com autorização, e no celular dá para ler se está editando', async ({ page }) => {
+  const cabe = (el) => el.scrollWidth <= el.clientWidth && el.getClientRects().length > 0;
+  const { pedidos } = await abrirPainel(page);
+  const semAutorizar = RESTAURANTES.find(r => r.id !== PAGOU && r.id !== CONTRATO).id;
+  let c = await abrirCliente(page, semAutorizar);
+  await expect(c.getByText('peça que ele autorize o suporte')).toBeVisible();
+  await expect(c.getByRole('button', { name: /como este restaurante/ })).toHaveCount(0);
+  c = await abrirCliente(page, PAGOU);
+  await c.getByRole('button', { name: 'Entrar como este restaurante (pode EDITAR)' }).click();
+  const editando = page.getByText('Suporte: EDITANDO');
+  await expect(editando).toBeVisible();
+  expect(await editando.evaluate(cabe)).toBe(true);
+  await expect(page.getByText(nome(PAGOU)).first()).toBeVisible();
+  // a entrada fica no histórico do cliente, com o que a Aurum podia fazer
+  await expect.poll(() => chamadas(pedidos, 'registrar_acesso_suporte')).toEqual([
+    { p_restaurante: PAGOU, p_motivo: 'Acesso com edição autorizada pelo cliente.' },
+  ]);
+  await page.getByRole('button', { name: 'Sair do modo suporte' }).click();
+  await expect(page.getByText(/coisas? para hoje/)).toBeVisible();
+  c = await abrirCliente(page, CONTRATO);
+  await c.getByRole('button', { name: 'Ver como este restaurante (somente leitura)' }).click();
+  const lendo = page.getByText('Suporte: só leitura');
+  await expect(lendo).toBeVisible();
+  expect(await lendo.evaluate(cabe)).toBe(true);
+});
+
 test('o vencimento e o fim da cortesia abrem no dia certo', async ({ page }) => {
   const { pedidos } = await abrirPainel(page, {
     rpc: { definir_assinatura: (a) => a.p_ate },

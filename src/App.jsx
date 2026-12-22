@@ -98,8 +98,11 @@ function BannerSuporte({ nome, podeMexer, onSair }) {
   return (
     <FaixaTopo className={`px-4 py-0.5 flex items-center justify-between gap-3 shadow-md
       ${podeMexer ? 'bg-red-700 text-red-50' : 'bg-amber-500 text-amber-950'}`}>
-      <p className="text-xs font-semibold min-w-0 truncate">
-        Modo suporte — <strong>{nome || 'cliente'}</strong> {podeMexer ? '(EDITANDO a conta do cliente)' : '(somente leitura)'}
+      {/* ⚠️ Em duas linhas (22/12/2026): numa só, o celular cortava o fim, e o
+          que sumia era justamente o "EDITANDO". Só o nome pode ser cortado. */}
+      <p className="text-xs min-w-0 leading-tight">
+        <strong className="block">{podeMexer ? 'Suporte: EDITANDO' : 'Suporte: só leitura'}</strong>
+        <span className="block truncate">{nome || 'cliente'}</span>
       </p>
       <button onClick={onSair}
         className={`font-bold text-xs px-3 min-h-11 my-0.5 rounded-lg whitespace-nowrap flex-shrink-0

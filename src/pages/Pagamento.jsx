@@ -23,9 +23,9 @@ const brl = (v) => `R$ ${fmtPreco(v)}`;
 // ⚠️ O nome do produto entra na mensagem porque é por ela que a conciliação
 // acontece: com dois produtos e três durações, "paguei R$1458" sozinho não diz
 // se é etiquetas semestral ou outra combinação.
-const linkWpp = (plano, valor, pagador, restaurante, produtoLabel, comImpressora = false) => {
+const linkWpp = (oQuePagou, valor, pagador, restaurante, produtoLabel, comImpressora = false) => {
   const msg = encodeURIComponent(
-    `Olá! Paguei o plano ${plano.label} (${brl(valor)}${comImpressora ? ', com a parcela da impressora' : ''}) do ${produtoLabel} — restaurante ${restaurante || ''}. ` +
+    `Olá! Paguei ${oQuePagou} (${brl(valor)}${comImpressora ? ', com a parcela da impressora' : ''}) do ${produtoLabel} — restaurante ${restaurante || ''}. ` +
     `Pagamento feito por ${pagador}. Segue o comprovante:`);
   return `https://wa.me/${WPP_NUMERO}?text=${msg}`;
 };
@@ -173,7 +173,7 @@ export default function Pagamento() {
     if (avisando) return; // toque repetido
     if (!nomePagador.trim()) { toast('Diga o nome de quem fez o Pix.', 'erro'); return; }
     setAvisando(true);
-    const url = linkWpp(plano, valor, nomePagador.trim(), sessao?.restauranteNome, prod.label, imp.total > 0);
+    const url = linkWpp(parcela ? 'a parcela do contrato' : `o plano ${plano.label}`, valor, nomePagador.trim(), sessao?.restauranteNome, prod.label, imp.total > 0);
     const erro = await avisarPagamento(plano.id, nomePagador.trim());
     setAvisando(false);
     if (erro) { toast('Não registrou o aviso: ' + erro, 'erro'); return; }
@@ -348,7 +348,7 @@ export default function Pagamento() {
         <div className="border-2 border-polo-gold bg-white rounded-2xl p-5 mb-5">
           <p className="font-bold text-polo-navy">Pague por Pix — {brl(valor)}</p>
           <p className="text-xs text-gray-500 mt-0.5 mb-3">
-            Plano {plano.label}{imp.total > 0 ? ', com a parcela da impressora' : ''}. O valor já vem preenchido no QR e no código.
+            {parcela ? plano.label : `Plano ${plano.label}`}{imp.total > 0 ? ', com a parcela da impressora' : ''}. O valor já vem preenchido no QR e no código.
           </p>
 
           {qr && (
@@ -404,7 +404,7 @@ export default function Pagamento() {
       ) : (
         /* Sem chave Pix configurada ainda → só WhatsApp */
         <div className="border-2 border-polo-gold bg-polo-beige rounded-2xl p-5 mb-5">
-          <p className="font-bold text-polo-navy mb-1">Assinar o plano {plano.label} — {brl(valor)}</p>
+          <p className="font-bold text-polo-navy mb-1">{parcela ? plano.label : `Assinar o plano ${plano.label}`} — {brl(valor)}</p>
           <p className="text-xs text-gray-600 mb-3">Fale com a equipe Aurum pelo WhatsApp para receber os dados do Pix e ativar.</p>
           {wppPronto ? (
             <a href={wppPronto} target="_blank" rel="noopener noreferrer"

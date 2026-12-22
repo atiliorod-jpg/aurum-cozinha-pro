@@ -42,7 +42,10 @@ const recado = (n, rest, tipo, dados, extra) => ({
 export const PAINEL = {
   tabelas: {
     restaurantes: RESTAURANTES,
-    documentos: [{ restaurante_id: PAGOU, chave: 'prefs', dados: { suporteAtivo: Date.now() + 5 * 3600 * 1000, suportePermissao: 'mexer' } }],
+    documentos: [
+      { restaurante_id: PAGOU, chave: 'prefs', dados: { suporteAtivo: Date.now() + 5 * 3600 * 1000, suportePermissao: 'mexer' } },
+      { restaurante_id: CONTRATO, chave: 'prefs', dados: { suporteAtivo: Date.now() + 2 * 3600 * 1000, suportePermissao: 'ver' } },
+    ],
     erros_app: [
       { id: 1, criado_em: dias(-1), visto_em: dias(-0.2), restaurante_id: PAGOU, tipo: 'tela', mensagem: 'Erro inventado pelo robô', onde: 'Etiquetas', tela: '/', versao: 'abc1234', vezes: 3 },
     ],

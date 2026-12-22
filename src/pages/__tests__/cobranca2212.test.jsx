@@ -419,7 +419,8 @@ describe('contrato com a impressora no semestral ou no anual (cobranca-11)', () 
     // a impressora e os juros chegam depois: só então o valor está completo
     if (impressoras.length) await screen.findByText('Total do Pix');
     if (encargos.length) await screen.findByText(/Total de encargos/);
-    const texto = screen.getByText(/^(Pague por Pix|Assinar o plano .+) — R\$/).textContent;
+    const texto = screen.getByText(/^(Pague por Pix|Assinar o plano .+|Parcela do contrato) — R\$/).textContent;
+    expect(document.body.textContent).not.toMatch(/plano Parcela/i); // "Plano Parcela do contrato"
     unmount();
     return texto;
   };
