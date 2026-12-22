@@ -11,7 +11,7 @@ import { quandoFoiVisto } from '../lib/aparelhos';
 import { calcularEncargo } from '../utils/encargos';
 import {
   filaDoPainel, numerosDoPainel, passaNoFiltro, situacaoPresenca, contasEmUso, planosDaConta, cobrancaDaConta, avisoDaConta,
-  SITUACOES, abaDoFeedback, resumoDoFeedback,
+  SITUACOES, abaDoFeedback, resumoDoFeedback, linhaDoRegistro,
 } from '../utils/painel';
 import { lerDinheiro } from '../utils/dinheiro';
 import { temCaixaDeEntrada } from '../utils/contas';
@@ -343,10 +343,10 @@ export default function Admin() {
   const liberarDias = async (r, dias) => {
     const ok = await confirm({
       titulo: 'Liberar dias de cortesia',
-      mensagem: `Liberar ${dias} dia(s) para "${r.nome}"?\n\nNenhum pagamento é registrado. Se o cliente pagou, use "Registrar pagamento".`
+      mensagem: `Liberar ${plural(dias, 'dia', 'dias')} para "${r.nome}"?\n\nNenhum pagamento é registrado. Se o cliente pagou, use "Registrar pagamento".`
         + (r.aviso_pagamento_em ? '\n\nEle avisou que pagou, e esse aviso sai da fila.' : '')
         + '\n\nA assinatura soma a partir do vencimento atual (renova sem perder dias).',
-      confirmar: `Liberar ${dias} dia(s)`,
+      confirmar: `Liberar ${plural(dias, 'dia', 'dias')}`,
     });
     if (!ok) return;
     const { data, error } = await supabase.rpc('ativar_assinatura', { p_restaurante: r.id, p_dias: dias });
@@ -456,7 +456,7 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       titulo: 'Registrar pagamento',
       mensagem: `${r.nome}\n\nRecebido: ${brlAdmin(valor + valorExtras)}`
         + (c.incluiImpressora ? '\nInclui a parcela da impressora.' : '')
-        + (dias > 0 ? `\nAcesso liberado por mais ${dias} dia(s).` : '\nSem alterar a data de acesso.')
+        + (dias > 0 ? `\nAcesso liberado por mais ${plural(dias, 'dia', 'dias')}.` : '\nSem alterar a data de acesso.')
         + '\n\nIsto fica registrado no histórico financeiro da conta.',
       confirmar: 'Registrar',
     });
@@ -509,7 +509,7 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
     // o adicional não sumir da cobrança sem ninguém ver.
     const extras = extrasDe(r);
     const avisoAparelhos = v !== null && extras > 0
-      ? `\n\nA conta paga ${extras} aparelho(s) a mais: com eles, o mês fica em R$ ${fmtPreco(mensalComAparelhos(r.produto, extras))}. A parcela é o que o cliente paga — confira se ela inclui os aparelhos.`
+      ? `\n\nA conta paga ${plural(extras, 'aparelho', 'aparelhos')} a mais: com eles, o mês fica em R$ ${fmtPreco(mensalComAparelhos(r.produto, extras))}. A parcela é o que o cliente paga — confira se ela inclui os aparelhos.`
       : '';
     const ok = await confirm({
       titulo: v === null ? 'Encerrar contrato' : (r.parcela_contrato ? 'Alterar parcela do contrato' : 'Registrar contrato parcelado'),
@@ -532,7 +532,7 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
   const lancarEncargo = async (r, previa) => {
     const ok = await confirm({
       titulo: 'Cobrar juros de atraso',
-      mensagem: `${r.nome} — ${previa.dias} dia(s) de atraso\n\nMulta de 2%: R$ ${fmtPreco(previa.multa)}\nJuros de 1% ao mês: R$ ${fmtPreco(previa.juros)}\nTotal: R$ ${fmtPreco(previa.total)}\n\nO valor entra UMA vez no QR Code de pagamento deste cliente, somado à parcela, até o próximo pagamento registrado.`,
+      mensagem: `${r.nome} — ${plural(previa.dias, 'dia', 'dias')} de atraso\n\nMulta de 2%: R$ ${fmtPreco(previa.multa)}\nJuros de 1% ao mês: R$ ${fmtPreco(previa.juros)}\nTotal: R$ ${fmtPreco(previa.total)}\n\nO valor entra UMA vez no QR Code de pagamento deste cliente, somado à parcela, até o próximo pagamento registrado.`,
       confirmar: 'Cobrar',
     });
     if (!ok) return;
@@ -596,7 +596,7 @@ Atualizar a parcela para R$ ${fmtPreco(novaParcela)}, ${porque}? Faça isso se o
       titulo: 'Confirmar o Pix do aparelho a mais',
       mensagem: `${r.nome} — ${a.nome || 'aparelho'}${a.pagador ? `, Pix de ${a.pagador}` : ''}.
 
-Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozinho, o pagamento vai para o histórico, e a conta passa a pagar ${extras} aparelho(s) a mais: R$ ${fmtPreco(mensalComAparelhos(r.produto, extras))}/mês a partir da próxima cobrança.`,
+Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozinho, o pagamento vai para o histórico, e a conta passa a pagar ${plural(extras, 'aparelho', 'aparelhos')} a mais: R$ ${fmtPreco(mensalComAparelhos(r.produto, extras))}/mês a partir da próxima cobrança.`,
       confirmar: 'Confirmar',
     });
     if (!ok) return;
@@ -606,7 +606,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
       ...x, aparelhos_extras: Number(data) || extras,
       aparelhos: (x.aparelhos || []).map(y => (y.id === a.id ? { ...y, situacao: 'ativo', pedido_em: null, pagador: null } : y)),
     }));
-    toast(`Confirmado: ${a.nome || 'o aparelho'} entra, e ${r.nome} paga ${extras} aparelho(s) a mais.`, 'sucesso');
+    toast(`Confirmado: ${a.nome || 'o aparelho'} entra, e ${r.nome} paga ${plural(extras, 'aparelho', 'aparelhos')} a mais.`, 'sucesso');
     await oferecerAjusteParcela(r, ADICIONAL_APARELHO, 'somando o aparelho a mais');
   };
   const dispensarAparelho = async (r, a) => {
@@ -639,14 +639,14 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     if (n < 0 || n > 50) return;
     const ok = await confirm({
       titulo: 'Aparelhos a mais pagos',
-      mensagem: `${r.nome}: ${n} aparelho(s) a mais — R$ ${fmtPreco(mensalComAparelhos(r.produto, n))}/mês a partir da próxima cobrança.${n < extrasDe(r) ? '\n\nQuem já está conectado continua; a vaga some quando um aparelho sair.' : ''}`,
+      mensagem: `${r.nome}: ${plural(n, 'aparelho', 'aparelhos')} a mais — R$ ${fmtPreco(mensalComAparelhos(r.produto, n))}/mês a partir da próxima cobrança.${n < extrasDe(r) ? '\n\nQuem já está conectado continua; a vaga some quando um aparelho sair.' : ''}`,
       confirmar: 'Salvar',
     });
     if (!ok) return;
     const { error } = await supabase.rpc('definir_aparelhos_extras', { p_restaurante: r.id, p_extras: n });
     if (error) { toast('Erro: ' + error.message, 'erro'); return; }
     trocarAparelhos(r.id, x => ({ ...x, aparelhos_extras: n }));
-    toast(`${r.nome}: ${n} aparelho(s) a mais.`, 'sucesso');
+    toast(`${r.nome}: ${plural(n, 'aparelho', 'aparelhos')} a mais.`, 'sucesso');
   };
 
   // ── Desconto combinado e cobrança à parte (M54) ─────────────────
@@ -743,7 +743,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     const saldo = saldoDaImpressora(i);
     const ok = await confirm({
       titulo: 'Cobrar o saldo da impressora',
-      mensagem: `${r.nome}\n\nFaltam ${i.parcelas - i.parcelas_pagas} parcela(s) de R$ ${fmtPreco(i.valor_parcela)}: R$ ${fmtPreco(saldo)}.\n\nO saldo vira uma cobrança à parte no Pix do cliente, e a parcela deixa de entrar no plano. Use quando ele cancelar antes de quitar (conforme o contrato).`,
+      mensagem: `${r.nome}\n\nFalta pagar ${plural(i.parcelas - i.parcelas_pagas, 'parcela', 'parcelas')} de R$ ${fmtPreco(i.valor_parcela)}: R$ ${fmtPreco(saldo)}.\n\nO saldo vira uma cobrança à parte no Pix do cliente, e a parcela deixa de entrar no plano. Use quando ele cancelar antes de quitar (conforme o contrato).`,
       confirmar: 'Cobrar o saldo', perigo: true,
     });
     if (!ok) return;
@@ -916,7 +916,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     setRestaurantes(prev => prev.map(x => x.id === r.id
       ? { ...x, produto_teste: produto, produto_teste_ate: ate } : x));
     toast(produto
-      ? `${r.nome} vai ver o ${produtoDe(produto).label} por ${dias} dia(s).`
+      ? `${r.nome} vai ver o ${produtoDe(produto).label} por ${plural(dias, 'dia', 'dias')}.`
       : `${r.nome}: empréstimo encerrado — voltou para o plano dela.`, 'sucesso');
   };
 
@@ -926,7 +926,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     const paraEtiquetas = novo === 'etiquetas';
     // o valor do mês muda junto (com os aparelhos a mais pagos, M64)
     const extras = extrasDe(r);
-    const mes = `R$ ${fmtPreco(mensalComAparelhos(novo, extras))}/mês${extras ? `, com ${extras} aparelho(s) a mais` : ''}`;
+    const mes = `R$ ${fmtPreco(mensalComAparelhos(novo, extras))}/mês${extras ? `, com ${plural(extras, 'aparelho', 'aparelhos')} a mais` : ''}`;
     const ok = await confirm({
       titulo: paraEtiquetas ? 'Mudar para Aurum Etiquetas' : 'Mudar para Aurum Cozinha Pro',
       mensagem: paraEtiquetas
@@ -1057,9 +1057,9 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
     setRestaurantes(prev => prev.filter(x => x.id !== r.id));
     setAberto('');
     const sobra = resp.sobraram?.length
-      ? ` ${resp.sobraram.length} conta(s) de acesso resistiram — me avise.`
+      ? ` ${plural(resp.sobraram.length, 'login não saiu', 'logins não saíram')}: me avise.`
       : '';
-    toast(`"${r.nome}" apagado. ${resp.usuariosApagados || 0} conta(s) removida(s).${sobra}`,
+    toast(`"${r.nome}" apagado. ${plural(resp.usuariosApagados || 0, 'login removido', 'logins removidos')}.${sobra}`,
       sobra ? 'aviso' : 'sucesso', { duracao: 9000 });
   };
 
@@ -1322,7 +1322,7 @@ A senha atual continua valendo até ele usar o link. Você não vê nem escolhe 
   const restaurar = async (r, h) => {
     const ok = await confirm({
       titulo: 'Devolver esta versão?',
-      mensagem: `"${r.nome}" volta a ter o(a) ${nomeDoc(h.chave)} como estava em ${dataHoraBR(h.criado_em)}.
+      mensagem: `${r.nome}: ${nomeDoc(h.chave)} volta ao que era em ${dataHoraBR(h.criado_em)}.
 
 O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos do cliente recarregam sozinhos.`,
       confirmar: 'Restaurar',
@@ -1438,7 +1438,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                         {tipo === 'teste' && <>Teste acabando: {plural(statusRestaurante(r).diasRestantes, 'dia', 'dias')}</>}
                         {tipo === 'vencido' && <>Vencido desde {dataBR(r.assinatura_ate)}</>}
                         {tipo === 'atraso' && <>
-                          Contrato em atraso há {statusRestaurante(r).diasAtraso} dia(s)
+                          Contrato em atraso há {plural(statusRestaurante(r).diasAtraso, 'dia', 'dias')}
                           {encargos[r.id] ? ' — juros já lançados' : ' — cobrar juros'}
                         </>}
                       </span>
@@ -1542,7 +1542,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                 {erroFeedback
                   ? <span className="text-xs font-bold text-white bg-red-500 rounded-full px-2 py-0.5">erro</span>
                   : abertos > 0
-                    ? <span className="text-xs font-bold text-white bg-red-500 rounded-full px-2 py-0.5">{abertos} novo(s)</span>
+                    ? <span className="text-xs font-bold text-white bg-red-500 rounded-full px-2 py-0.5">{plural(abertos, 'novo', 'novos')}</span>
                     : <span className="text-xs font-semibold text-gray-600">{feedbacks.length || 'nenhum'}</span>}
               </summary>
 
@@ -2046,11 +2046,11 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                       <div className="flex items-center gap-2">
                         <span className="text-xs text-gray-600">Aparelhos a mais pagos:</span>
                         <button onClick={() => mudarExtras(r, extras - 1)} disabled={extras <= 0}
-                          aria-label={`Um aparelho a mais a menos para ${r.nome}`}
+                          aria-label={`Tirar um aparelho a mais: ${r.nome}`}
                           className="min-w-11 min-h-11 rounded-lg border border-gray-300 text-polo-navy font-bold disabled:opacity-40">−</button>
                         <strong className="text-sm text-polo-navy tabular-nums w-6 text-center">{extras}</strong>
                         <button onClick={() => mudarExtras(r, extras + 1)}
-                          aria-label={`Mais um aparelho a mais para ${r.nome}`}
+                          aria-label={`Pôr um aparelho a mais: ${r.nome}`}
                           className="min-w-11 min-h-11 rounded-lg border border-gray-300 text-polo-navy font-bold">+</button>
                       </div>
                     )}
@@ -2498,7 +2498,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                             <p className="text-xs font-bold text-amber-900">Juros lançados — aguardando pagamento</p>
                             <dl className="grid grid-cols-[1fr_auto] gap-x-3 text-xs text-amber-900">
                               {linhaValor('Multa (2%)', enc.multa)}
-                              {linhaValor(`Juros (${enc.dias_atraso} dia(s))`, enc.juros)}
+                              {linhaValor(`Juros (${plural(enc.dias_atraso, 'dia', 'dias')})`, enc.juros)}
                               {linhaValor('Total no QR Code do cliente', enc.valor, true)}
                             </dl>
                             <p className="text-xs text-amber-800">Lançado em {dataBR(enc.lancado_em)}.</p>
@@ -2513,7 +2513,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
 
                         {temContrato && !enc && previa && (
                           <div className="bg-red-50 border border-red-200 rounded-lg p-2.5 space-y-1.5">
-                            <p className="text-xs font-bold text-red-900">Juros de atraso — {previa.dias} dia(s)</p>
+                            <p className="text-xs font-bold text-red-900">Juros de atraso — {plural(previa.dias, 'dia', 'dias')}</p>
                             <dl className="grid grid-cols-[1fr_auto] gap-x-3 text-xs text-red-900">
                               {linhaValor('Multa (2%)', previa.multa)}
                               {linhaValor('Juros (1% ao mês, por dia)', previa.juros)}
@@ -2548,7 +2548,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                       )}
                       <button onClick={() => alternarPagamentos(r)}
                         className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 min-h-11">
-                        {pagamentos?.id === r.id ? 'Fechar histórico' : 'Pagamentos'}
+                        {pagamentos?.id === r.id ? 'Fechar pagamentos' : 'Pagamentos'}
                       </button>
                       {regimeEdit?.id !== r.id && (
                         <button onClick={() => setRegimeEdit({
@@ -2603,7 +2603,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                         {/* com contrato o valor é a parcela, que não muda sozinha */}
                         {extrasDe(r) > 0 && !(Number(r.parcela_contrato) > 0) && (
                           <p className="text-xs text-gray-600">
-                            O valor já inclui {extrasDe(r)} aparelho(s) a mais (R$ {fmtPreco(ADICIONAL_APARELHO)} cada, por mês).
+                            O valor já inclui {plural(extrasDe(r), 'aparelho', 'aparelhos')} a mais (R$ {fmtPreco(ADICIONAL_APARELHO)} cada, por mês).
                           </p>
                         )}
                         {encargos[r.id] && (
@@ -2701,7 +2701,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                                 <span className="block text-gray-700">{dataBR(pg.pago_em)} · {pg.plano || '—'}</span>
                                 {(pg.observacao || pg.contas_extras > 0) && (
                                   <span className="block text-gray-500 truncate">
-                                    {pg.contas_extras > 0 ? `${pg.contas_extras} aparelho(s) a mais · ` : ''}{pg.observacao || ''}
+                                    {pg.contas_extras > 0 ? `${plural(pg.contas_extras, 'aparelho', 'aparelhos')} a mais · ` : ''}{pg.observacao || ''}
                                   </span>
                                 )}
                               </span>
@@ -2745,19 +2745,17 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                           </p>
                         )}
                         <div className="max-h-64 overflow-y-auto divide-y divide-gray-50">
-                          {log.itens.map(l => (
+                          {log.itens.map(l => ({ ...l, ...linhaDoRegistro(l) })).map(l => (
                             <div key={l.id} className="py-1.5">
                               <p className="text-xs text-gray-700">
-                                <strong>{nomeDoc(l.tabela)}</strong>
+                                <strong>{l.titulo}</strong>
                                 <span className="text-gray-500"> · {dataHoraBR(l.criado_em)} · {l.feito_por}</span>
                               </p>
                               {/* Uma linha por campo que mudou, em vez do JSON cru:
                                   quem lê isto está com o cliente no telefone. */}
-                              {Object.entries(l.mudancas || {}).map(([campo, v]) => (
-                                <p key={campo} className="text-xs text-gray-600 pl-2">
-                                  {campo}: {v && typeof v === 'object' && 'de' in v
-                                    ? <><span className="line-through">{String(v.de ?? '—')}</span>{' → '}<strong>{String(v.para ?? '—')}</strong></>
-                                    : String(v ?? '—')}
+                              {l.linhas.map(({ campo, de, para }) => (
+                                <p key={campo} className="text-xs text-gray-600 pl-2 break-words">
+                                  {campo}: {de !== null && <><span className="line-through">{de}</span>{' → '}</>}<strong>{para}</strong>
                                 </p>
                               ))}
                             </div>
@@ -2816,7 +2814,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                                 <p className="text-xs text-gray-800 truncate">{nomeDoc(h.chave)}</p>
                                 <p className="text-xs text-gray-600">
                                   {dataHoraBR(h.criado_em)}
-                                  {h.itens != null ? ` · ${h.itens} item(ns)` : ''}
+                                  {h.itens != null ? ` · ${plural(h.itens, 'item', 'itens')}` : ''}
                                 </p>
                               </div>
                               <button onClick={() => restaurar(r, h)}
@@ -2989,7 +2987,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                       tela que não tem conserto. */}
                   <div className="px-4 py-2.5 border-b border-gray-50">
                     <details>
-                      <summary className="text-xs font-bold text-red-700 cursor-pointer">
+                      <summary className="text-xs font-bold text-red-700 cursor-pointer min-h-11 content-center">
                         Apagar esta conta
                       </summary>
                       <div className="mt-2 bg-red-50 border border-red-200 rounded-lg p-2.5 space-y-2">
@@ -3023,7 +3021,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                     {r.suporteAtivo ? (
                       <button
                         onClick={() => { verComoRestaurante(r.id, r.nome, r.podeMexer, r.produto); navigate('/'); }}
-                        className={`w-full font-bold text-xs py-2.5 rounded-lg ${r.podeMexer ? 'bg-red-600 text-white' : 'bg-polo-navy text-polo-gold'}`}>
+                        className={`w-full font-bold text-xs min-h-11 rounded-lg ${r.podeMexer ? 'bg-red-600 text-white' : 'bg-polo-navy text-polo-gold'}`}>
                         {r.podeMexer ? 'Entrar como este restaurante (pode EDITAR)' : 'Ver como este restaurante (somente leitura)'}
                       </button>
                     ) : (

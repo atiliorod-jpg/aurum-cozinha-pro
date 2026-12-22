@@ -41,7 +41,7 @@ test('a fila diz o que cada um espera, e a lista diz de quem é', async ({ page 
     /Sabor do Agreste Pernambucano\s*Problema — Troquei e continua torta/,
     /Café Aurora\s*Pedido — Quero comprar a impressora parcelada/,
     /Bistrô da Praça\s*Problema — A impressora desconecta sozinha depois do almoço/,
-    /Sabor do Agreste Pernambucano\s*Contrato em atraso há 4 dia\(s\) — juros já lançados/,
+    /Sabor do Agreste Pernambucano\s*Contrato em atraso há 4 dias — juros já lançados/,
     /Café Aurora\s*Teste acabando: 2 dias/,
     /Cantina Velha\s*Vencido desde/,
   ]);
@@ -166,6 +166,17 @@ test('modo suporte: só com autorização, e no celular dá para ler se está ed
   const lendo = page.getByText('Suporte: só leitura');
   await expect(lendo).toBeVisible();
   expect(await lendo.evaluate(cabe)).toBe(true);
+});
+
+test('"O que fizemos aqui" fala português, com a data daqui', async ({ page }) => {
+  await abrirPainel(page, { rpc: { log_admin: () => [{
+    id: 1, restaurante_id: PAGOU, tabela: 'restaurantes', acao: 'UPDATE', feito_por: 'robo@teste.invalid', criado_em: '2026-11-25T19:41:02.079Z',
+    mudancas: { assinatura_ate: { de: '2026-11-26T02:59:59.000Z', para: '2026-12-26T02:59:59.000Z' } },
+  }] } });
+  const c = await abrirCliente(page, PAGOU);
+  await c.getByRole('button', { name: 'O que fizemos aqui' }).click();
+  await expect(c.getByText('Mudou: conta')).toBeVisible();
+  await expect(c.getByText('assinatura até: 25/11/2026 → 25/12/2026')).toBeVisible();
 });
 
 test('o vencimento e o fim da cortesia abrem no dia certo', async ({ page }) => {

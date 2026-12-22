@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { agruparErros, TIPOS_DE_ERRO } from '../utils/errosApp';
+import { plural } from '../utils/formatters';
 
 const dataHora = (iso) => {
   if (!iso) return '';
@@ -53,7 +54,7 @@ export default function ErrosDosAparelhos({ restaurantes }) {
             {linhas === null ? 'Carregando…'
               : erro ? `Não carregou: ${erro}`
               : grupos.length === 0 ? 'Nenhum erro nos aparelhos dos clientes.'
-              : `${grupos.length} erro(s) diferente(s), ${total} ocorrência(s)`}
+              : `${plural(grupos.length, 'erro diferente', 'erros diferentes')}, ${plural(total, 'ocorrência', 'ocorrências')}`}
           </span>
         </span>
         {grupos.length > 0 && (
@@ -74,7 +75,7 @@ export default function ErrosDosAparelhos({ restaurantes }) {
                 <span className="text-xs font-bold text-red-700 uppercase tracking-wide">{TIPOS_DE_ERRO[g.tipo] || g.tipo}</span>
                 <span className="block text-xs font-semibold text-polo-navy break-words">{g.mensagem}</span>
                 <span className="block text-xs text-gray-600 mt-0.5">
-                  {g.vezes}× · {g.contas.length} conta(s) · última {dataHora(g.ultimo)}
+                  {g.vezes}× · {plural(g.contas.length, 'conta', 'contas')} · última {dataHora(g.ultimo)}
                   {g.versoes[0] ? ` · versão ${g.versoes[0]}` : ''}
                 </span>
               </button>

@@ -114,8 +114,12 @@ describe('textos', () => {
   it('plural de verdade no lugar de "dia(s)"', () => {
     expect(plural(1, 'dia', 'dias')).toBe('1 dia');
     expect(plural(3, 'dia', 'dias')).toBe('3 dias');
-    expect(ler('../../pages/Pagamento.jsx')).not.toMatch(/dia\(s\)/);
-    expect(ler('../../App.jsx')).not.toMatch(/dia\(s\)/);
+    // o app inteiro, e o painel da Aurum também (22/12/2026)
+    const fontes = import.meta.glob(['../../**/*.{js,jsx}', '!../../**/__tests__/**'], { query: '?raw', import: 'default', eager: true });
+    const comParenteses = /(dia|aparelho|item|conta|login|erro|parcela|ocorrência|novo|adicionado|removida|diferente|etiqueta)\((s|ns|a)\)/;
+    const semComentario = (t) => t.split('\n').filter(l => !/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(l)).join('\n');
+    expect(Object.keys(fontes).length).toBeGreaterThan(100);
+    expect(Object.entries(fontes).filter(([, t]) => comParenteses.test(semComentario(t))).map(([f]) => f)).toEqual([]);
   });
 
   it('o plano se chama Cozinha Pro em todo lugar; sem "tablet"; sem menu "Config" que não existe', () => {

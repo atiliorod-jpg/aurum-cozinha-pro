@@ -209,3 +209,32 @@ describe('data do banco no campo, e preço na tela', () => {
     expect([99.9, 1078.92, 20, 0, null, 48050].map(fmtPreco)).toEqual(['99,90', '1.078,92', '20,00', '0,00', '0,00', '48.050,00']);
   });
 });
+
+describe('"O que fizemos aqui", em português', () => {
+  const linha = (l) => { const { titulo, linhas } = painel.linhaDoRegistro(l); return [titulo, ...linhas.map(x => `${x.campo}: ${x.de === null ? '' : `${x.de} → `}${x.para}`)]; };
+  const meioDia = (d) => new Date(2026, 10, d, 12, 5).toISOString();
+
+  it('data, sim/não, plano e dinheiro como se lê, não como o banco guarda', () => {
+    expect(linha({ tabela: 'restaurantes', acao: 'UPDATE', mudancas: {
+      assinatura_ate: { de: meioDia(25), para: new Date(2026, 11, 25, 23, 59, 59).toISOString() },
+      bloqueado: { de: false, para: true }, produto: { de: 'etiquetas', para: 'completo' }, regime: { de: 'pagante', para: 'cortesia' },
+      parcela_contrato: { de: null, para: 1099.9 }, desconto_ate: { de: '2026-12-31', para: null }, aviso_pagamento_em: { de: meioDia(3), para: null },
+    } })).toEqual([
+      'Mudou: conta', 'assinatura até: 25/11/2026 → 25/12/2026', 'suspensa: não → sim', 'plano: Aurum Etiquetas → Aurum Cozinha Pro',
+      'cobrança: Pagante → Cortesia', 'parcela do contrato: R$ 1.099,90', 'desconto até: 31/12/2026 → —', 'aviso de pagamento: 03/11/2026 12:05 → —',
+    ]);
+  });
+
+  it('cobrança, encargo, inclusão e exclusão; o documento do cliente nunca é mostrado', () => {
+    expect(linha({ tabela: 'cobrancas_avulsas', acao: 'INSERT', mudancas: { 'cobrança à parte': { de: null, para: 'Bobina — R$ 189.50' } } }))
+      .toEqual(['Lançou: cobrança à parte', 'cobrança à parte: Bobina — R$ 189.50']);
+    expect(linha({ tabela: 'encargos', acao: 'UPDATE', mudancas: { encargo: { de: 'pendente', para: 'pago' } } })).toEqual(['Mudou: juros de atraso', 'juros: pendente → pago']);
+    expect(linha({ tabela: 'impressoras_vendidas', acao: 'INSERT', mudancas: { chave: null } })).toEqual(['Lançou: impressora']);
+    expect(linha({ tabela: 'feedback', acao: 'DELETE', mudancas: { chave: 'bug' } })).toEqual(['Apagou: mensagem']);
+    expect(linha({ tabela: 'documentos', acao: 'UPDATE', mudancas: { dados: { de: [{ nome: 'Frango' }], para: [] }, versao: { de: 6, para: 7 }, atualizado_em: { de: meioDia(1), para: meioDia(2) } } }))
+      .toEqual(['Mudou: dados do cliente', 'conteúdo: trocado', 'versão: 6 → 7']);
+    // coluna nova, que esta lista ainda não conhece: aparece com o nome do banco, e não some
+    expect(linha({ tabela: 'tabela_nova', acao: 'UPDATE', mudancas: { coluna: { de: 1, para: 2 } } })).toEqual(['Mudou: tabela_nova', 'coluna: 1 → 2']);
+    expect(linha(null)).toEqual(['Mexeu em: registro']);
+  });
+});

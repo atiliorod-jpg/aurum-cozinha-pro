@@ -52,7 +52,7 @@ export default function CartaoEquipe({ titulo = 'Equipe', descricao = '' }) {
     }
     addPessoa(n);
     setNovaPessoa('');
-    toast(`${n} adicionado(a). No primeiro toque no nome, a pessoa cria a senha dela.`, 'sucesso', { duracao: 6000 });
+    toast(`Nome incluído: ${n}. No primeiro toque no nome, a pessoa cria a senha dela.`, 'sucesso', { duracao: 6000 });
   };
 
   const remover = async (p) => {

@@ -140,12 +140,12 @@ describe('"Ativar plano pago" registra o pagamento (cobranca-1)', () => {
     const texto = (await pergunta()).textContent;
     expect(texto).toMatch(/Nenhum pagamento é registrado/);
     expect(texto).toMatch(/esse aviso sai da fila/);
-    await responder('Liberar 7 dia(s)');
+    await responder('Liberar 7 dias');
     await waitFor(() => expect(chamadas('ativar_assinatura')).toEqual([{ p_restaurante: 'r1', p_dias: 7 }]));
     expect(chamadas('registrar_pagamento')).toHaveLength(0);
   });
 });
-// No código antigo o botão com preço já pergunta "Liberar 30 dia(s)?": aceita,
+// No código antigo o botão com preço já pergunta "Liberar 30 dias?": aceita,
 // para o teste chegar ao fim e mostrar o que NÃO foi gravado.
 async function responderSeAntigo() {
   const antigo = screen.queryByRole('dialog');

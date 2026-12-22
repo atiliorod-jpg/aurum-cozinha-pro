@@ -11,7 +11,10 @@
 //  (quem precisa de atenção, quanto a operação fatura), não desenho de tela.
 // =====================================================================
 
-import { statusRestaurante, mensalCombinado, descontoDaLinha, PLANOS, precoPlano, parcelaDasImpressoras } from './assinatura';
+import {
+  statusRestaurante, mensalCombinado, descontoDaLinha, PLANOS, precoPlano, parcelaDasImpressoras, produtoDe, rotuloRegime, fmtPreco,
+} from './assinatura';
+import { fmtDataDoBanco, fmtNum } from './formatters';
 
 // Aviso primeiro: é o único caso em que o CLIENTE está esperando resposta —
 // ele avisou que pagou e está olhando para uma conta que ainda não liberou.
@@ -296,3 +299,63 @@ export function situacaoPresenca(linha, agora = Date.now()) {
 /** Quantas contas têm alguém usando agora. */
 export const contasEmUso = (presenca) =>
   Object.values(presenca || {}).filter(l => (Number(l?.agora) || 0) > 0).length;
+
+// ── "O que fizemos aqui" (admin_log, M39) ────────────────────────────
+// ⚠️ O gatilho do banco grava o nome da coluna e o valor cru, e a tela mostrava
+// assim mesmo: "assinatura_ate: 2026-11-25T19:41:02.079Z → …" (22/12/2026).
+// Quem lê isto está com o cliente no telefone.
+const COISAS = {
+  restaurantes: 'conta', documentos: 'dados do cliente', feedback: 'mensagem', impressoras_vendidas: 'impressora',
+  encargos: 'juros de atraso', cobrancas_avulsas: 'cobrança à parte', unidades: 'unidade', 'auth.users': 'login',
+};
+const VERBOS = { INSERT: 'Lançou', UPDATE: 'Mudou', DELETE: 'Apagou' };
+const CAMPOS = {
+  assinatura_ate: 'assinatura até', teste_ate: 'teste até', cortesia_ate: 'cortesia até', regime: 'cobrança', regime_motivo: 'motivo',
+  produto: 'plano', produto_teste: 'plano emprestado', produto_teste_ate: 'emprestado até', bloqueado: 'suspensa', ativo: 'ativa',
+  parcela_contrato: 'parcela do contrato', desconto_tipo: 'tipo do desconto', desconto_valor: 'desconto', desconto_ate: 'desconto até',
+  desconto_motivo: 'motivo do desconto', aparelhos_extras: 'aparelhos a mais', max_usuarios: 'limite de logins',
+  aviso_pagamento_em: 'aviso de pagamento', aviso_pagamento_plano: 'plano avisado', aviso_pagamento_nome: 'quem pagou',
+  nome: 'nome', cnpj: 'CNPJ', whatsapp: 'WhatsApp', cidade: 'cidade', uf: 'UF', apelido: 'apelido', email: 'e-mail',
+  forma: 'forma de pagamento', parcelas: 'parcelas', parcelas_pagas: 'parcelas pagas', valor_parcela: 'valor da parcela',
+  inicio: 'início', observacao: 'observação', saldo_cobrado_em: 'saldo cobrado em', removida_em: 'removida em',
+  dados: 'conteúdo', versao: 'versão', encargo: 'juros',
+};
+// carimbo de quem gravou: repete a linha de cima
+const SEM_INTERESSE = new Set(['atualizado_em', 'atualizado_por', 'etiquetas_impressas']);
+const EM_REAIS = new Set(['parcela_contrato', 'valor_parcela']);
+
+function valorLegivel(campo, v) {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'boolean') return v ? 'sim' : 'não';
+  if (typeof v === 'object') return '(conteúdo)';
+  if (campo === 'produto' || campo === 'produto_teste') return produtoDe({ produto: v }).label;
+  if (campo === 'regime') return rotuloRegime(v) || 'Pagante';
+  if (EM_REAIS.has(campo)) return `R$ ${fmtPreco(v)}`;
+  if (typeof v === 'number') return fmtNum(v);
+  const texto = String(v);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(texto)) return fmtDataDoBanco(texto);
+  if (/^\d{4}-\d{2}-\d{2}T/.test(texto)) {
+    const hora = new Date(texto).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    return campo.endsWith('_ate') ? fmtDataDoBanco(texto) : `${fmtDataDoBanco(texto)} ${hora}`;
+  }
+  return texto;
+}
+
+/** Uma linha do registro, em português: { titulo, linhas: [{ campo, de, para }] }. */
+export function linhaDoRegistro(l) {
+  const coisa = COISAS[l?.tabela] || l?.tabela || 'registro';
+  const linhas = [];
+  for (const [campo, v] of Object.entries(l?.mudancas || {})) {
+    if (SEM_INTERESSE.has(campo)) continue;
+    const rotulo = CAMPOS[campo] || campo;
+    if (v && typeof v === 'object' && 'para' in v) {
+      const conteudo = [v.de, v.para].some(x => x && typeof x === 'object');
+      linhas.push(conteudo ? { campo: rotulo, de: null, para: 'trocado' }
+        : { campo: rotulo, de: v.de == null ? null : valorLegivel(campo, v.de), para: valorLegivel(campo, v.para) });
+    } else if (campo !== 'chave' && v != null) {
+      linhas.push({ campo: rotulo, de: null, para: valorLegivel(campo, v) });
+    }
+    // `chave` só marca o que era (o tipo da mensagem, a chave do documento)
+  }
+  return { titulo: `${VERBOS[l?.acao] || 'Mexeu em'}: ${coisa}`, linhas };
+}
