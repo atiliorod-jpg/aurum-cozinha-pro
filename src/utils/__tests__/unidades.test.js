@@ -22,7 +22,7 @@ import {
 } from '../unidades';
 import { totaisPorUnidade, linhasDaUnidade, planilhaDoRelatorio, resumirRelatorio } from '../relatorioEtiquetas';
 
-import { numerosDoPainel } from '../painel';
+import { numerosDoPainel, avisoDaConta, cobrancaDaConta } from '../painel';
 import { formatarCEP } from '../documentos';
 
 const ler = (caminho) => readFileSync(new URL(caminho, import.meta.url), 'utf8');
@@ -268,8 +268,12 @@ describe('sem unidades nas telas (24/11/2026)', () => {
 describe('cobrança: um número só em todas as telas (com os aparelhos a mais)', () => {
   it('a fila do painel usa a mesma conta do Registrar pagamento (parcela, aparelhos, juros, impressora)', () => {
     const adm = ler('../../pages/Admin.jsx');
-    expect(adm).toMatch(/brlAdmin\(valorCobranca\(r, plano, !!encargos\[r\.id\], pim\.total > 0\)\)/);
-    expect(adm).toMatch(/precoPlano\(plano, r\.produto, extrasDe\(r\), descontoDe\(r\)\)/);
+    // ⚠️ 22/12/2026: a conta saiu do Admin para utils/painel.js. Aqui se lia o
+    // texto do código; agora se confere o resultado, que é o que importa.
+    const r = { produto: 'etiquetas', aparelhos_extras: 1, aviso_pagamento_plano: 'mensal' };
+    const contas = { encargo: { valor: 2.3 }, impressoras: [{ id: 'i1', forma: 'mensal', parcelas: 12, valor_parcela: 60, parcelas_pagas: 0 }] };
+    expect(avisoDaConta(r, contas).valor).toBe(182.2); // 99,90 + 20 + 2,30 + 60
+    expect(cobrancaDaConta(r, contas).valor).toBe(182.2);
     expect(adm).toMatch(/const extrasDe = \(r\) => Math\.max\(0, Number\(r\?\.aparelhos_extras\) \|\| 0\);/);
   });
 

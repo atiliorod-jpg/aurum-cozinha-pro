@@ -24,6 +24,19 @@ export const fmtDataDoBanco = (v) => {
   return new Date(v).toLocaleDateString('pt-BR');
 };
 
+/**
+ * O dia (AAAA-MM-DD) de uma data do banco, para preencher um campo de data.
+ * ⚠️ NÃO CORTAR O TEXTO NO DÉCIMO CARACTERE (22/12/2026): o banco guarda o
+ * instante em UTC, e o fim do dia 25 no Brasil já é 26 lá. O campo do
+ * vencimento abria um dia à frente, e salvar sem mexer dava um dia a mais.
+ */
+export const diaDoBanco = (v) => {
+  if (!v) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return String(v);
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : isoLocal(d);
+};
+
 // ⚠️ VÍRGULA, NÃO PONTO (auditoria de 14/10/2026). Era `toFixed`, que escreve
 // no padrão americano: o app inteiro mostrava "7.50 kg" e "3.80 unid/dia" —
 // 94 lugares. Agora "7,5 kg", sem zero sobrando.

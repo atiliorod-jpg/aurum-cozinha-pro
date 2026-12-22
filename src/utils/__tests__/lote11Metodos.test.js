@@ -12,7 +12,8 @@ import {
 import { temAlgumPrazo, ARMAZENAMENTOS_PADRAO } from '../armazenamento';
 import { mesclarItens } from '../planilhaItens';
 
-const ler = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+// sem o \r do Windows: a cópia do projeto pode vir com ele, e a busca é por \n
+const ler = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 // =====================================================================
 //  LOTE 11, PARTE 1 (02/11/2026) — métodos de conservação, vistos no Suflex:

@@ -214,7 +214,9 @@ export const saldoDaImpressora = (i) => (impressoraEmPagamento(i)
 // Preço para a TELA: vírgula e dois decimais. `R$ {precoMes}` direto saía
 // "R$ 279.9/mês" — ponto americano e sem o zero final — justo na tela de
 // cadastro, onde o cliente está decidindo se paga.
-export const fmtPreco = (v) => (Number(v) || 0).toFixed(2).replace('.', ',');
+// Com o ponto do milhar (22/12/2026): o plano anual aparecia "R$ 1078,92".
+const PRECO = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const fmtPreco = (v) => PRECO.format(Number(v) || 0);
 
 /**
  * Situação do plano de uma sessão:

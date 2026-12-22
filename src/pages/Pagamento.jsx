@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import Layout from '../components/Layout';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
-import { statusAssinatura, PLANOS, precoPlano, precoMensalEquivalente, economiaPlano, produtoDe, descontoAtivo, rotuloDesconto, parcelaDasImpressoras, aparelhosInclusos, ADICIONAL_APARELHO } from '../utils/assinatura';
+import { statusAssinatura, PLANOS, precoPlano, precoMensalEquivalente, economiaPlano, produtoDe, descontoAtivo, rotuloDesconto, parcelaDasImpressoras, aparelhosInclusos, ADICIONAL_APARELHO, fmtPreco } from '../utils/assinatura';
 import { montarPixBRCode } from '../utils/pix';
 import { supabase } from '../lib/supabase';
 import { fmtData, isoLocal } from '../utils/formatters';
@@ -18,7 +18,7 @@ const PIX_CHAVE  = import.meta.env.VITE_PIX_CHAVE  || '';
 const PIX_NOME   = import.meta.env.VITE_PIX_NOME   || 'Aurum Servicos Gastronomicos';
 const PIX_CIDADE = import.meta.env.VITE_PIX_CIDADE || 'Recife';
 
-const brl = (v) => `R$ ${v.toFixed(2).replace('.', ',')}`;
+const brl = (v) => `R$ ${fmtPreco(v)}`;
 
 // ⚠️ O nome do produto entra na mensagem porque é por ela que a conciliação
 // acontece: com dois produtos e três durações, "paguei R$1458" sozinho não diz
@@ -246,7 +246,7 @@ export default function Pagamento() {
             <p className="font-bold text-polo-navy">Parcela do contrato</p>
             <p className="text-xs text-gray-500 mt-0.5">Valor fixo durante os 12 meses do contrato</p>
           </div>
-          <span className="text-lg font-bold text-polo-navy flex-shrink-0">{brl(parcela)}</span>
+          <span className="text-lg font-bold text-polo-navy flex-shrink-0 whitespace-nowrap">{brl(parcela)}</span>
         </div>
       </>) : (<>
       <p className="text-xs font-bold text-polo-navy uppercase tracking-wide mb-2">Escolha o plano</p>
@@ -290,9 +290,9 @@ export default function Pagamento() {
                 <div className="text-right flex items-center gap-2">
                   <div>
                     {cheio > total && (
-                      <span className="block text-xs text-gray-500 line-through">{brl(cheio)}</span>
+                      <span className="block text-xs text-gray-500 line-through whitespace-nowrap">{brl(cheio)}</span>
                     )}
-                    <span className="text-lg font-bold text-polo-navy">{brl(total)}</span>
+                    <span className="text-lg font-bold text-polo-navy whitespace-nowrap">{brl(total)}</span>
                     <span className="block text-xs text-gray-600">
                       {p.meses === 1 ? 'por mês' : `a cada ${p.meses} meses`}
                     </span>

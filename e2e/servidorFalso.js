@@ -14,6 +14,7 @@
 // =====================================================================
 
 import { APP_VERSAO } from '../src/data/novidades.js';
+import { SUPER_ADMIN_ID } from '../src/lib/superAdmin.js';
 
 const URL_BANCO = process.env.VITE_SUPABASE_URL || '';
 export const SEM_ENDERECO = !URL_BANCO;
@@ -26,8 +27,16 @@ export const TOKEN_DA_PROVA = 'token-da-prova';
 
 const DIA = 24 * 60 * 60 * 1000;
 export const dias = (n) => new Date(Date.now() + n * DIA).toISOString();
-const usuario = { id: 'u-robo', aud: 'authenticated', role: 'authenticated', email: 'robo@teste.invalid', user_metadata: {}, app_metadata: {} };
-const sessao = (token) => ({
+const usuarioDe = (id) => ({ id, aud: 'authenticated', role: 'authenticated', email: 'robo@teste.invalid', user_metadata: {}, app_metadata: {} });
+
+// O login da Aurum, com o código das duas etapas. O app lê o nível de dentro
+// do token; a assinatura dele quem confere é o banco, que aqui não existe.
+const parte = (dados) => Buffer.from(JSON.stringify(dados)).toString('base64url');
+const TOKEN_DA_AURUM = [
+  { alg: 'HS256', typ: 'JWT' }, { sub: SUPER_ADMIN_ID, aal: 'aal2', amr: [] }, { robo: true },
+].map(parte).join('.');
+
+const sessaoDe = (usuario) => (token) => ({
   access_token: token, refresh_token: `renova-${token}`, token_type: 'bearer', expires_in: 3600,
   expires_at: Math.floor(Date.now() / 1000) + 3600, user: usuario,
 });
@@ -35,14 +44,17 @@ const sessao = (token) => ({
 /**
  * Abre o app com uma conta inventada. `restaurante` e `perfil` completam as
  * linhas do banco; `tabelas` dá linhas para outras tabelas; `rpc[nome]` responde
- * uma função ((args, token) => dados). Devolve { erros, pedidos }.
+ * uma função ((args, token) => dados, que pode demorar). `aurum` entra com a conta do painel, que
+ * não tem perfil nem casa. Devolve { erros, pedidos }.
  */
-export async function abrirComConta(page, { perfil = {}, restaurante = {}, tabelas = {}, rpc = {}, temSenhaAdm = true, endereco = '/' } = {}) {
+export async function abrirComConta(page, { perfil = {}, restaurante = {}, tabelas = {}, rpc = {}, temSenhaAdm = true, endereco = '/', aurum = false } = {}) {
+  const usuario = usuarioDe(aurum ? SUPER_ADMIN_ID : 'u-robo');
+  const sessao = sessaoDe(usuario);
   const erros = [];
   const pedidos = []; // { nome, args, token } das funções e das entradas com senha
   page.on('pageerror', (e) => erros.push(`erro de JavaScript: ${e.message}`));
   const linhas = {
-    perfis: [{ id: 'u-robo', nome: 'Casa do Robô', cargo: 'diretoria', ativo: true, restaurante_id: RID, ...perfil }],
+    perfis: aurum ? [] : [{ id: 'u-robo', nome: 'Casa do Robô', cargo: 'diretoria', ativo: true, restaurante_id: RID, ...perfil }],
     restaurantes: [{
       id: RID, nome: 'Casa do Robô', cnpj: '', produto: 'etiquetas', regime: 'pagante', bloqueado: false, max_usuarios: 3,
       created_at: dias(-90), assinatura_ate: dias(20), ...restaurante,
@@ -82,7 +94,7 @@ export async function abrirComConta(page, { perfil = {}, restaurante = {}, tabel
     if (funcao) {
       const args = pedido.postDataJSON() || {};
       pedidos.push({ nome: funcao, args, token });
-      return responder(funcoes[funcao]?.(args, token));
+      return responder(await funcoes[funcao]?.(args, token));
     }
     const tabela = pathname.match(/^\/rest\/v1\/(\w+)$/)?.[1];
     if (tabela) {
@@ -100,7 +112,7 @@ export async function abrirComConta(page, { perfil = {}, restaurante = {}, tabel
     localStorage.setItem(chave, JSON.stringify(valor));
     // sem isto, a janela das novidades abre por cima de tudo
     localStorage.setItem('aurum_versao_vista', versao);
-  }, { chave: CHAVE_SESSAO, valor: sessao(TOKEN_DO_APARELHO), versao: APP_VERSAO });
+  }, { chave: CHAVE_SESSAO, valor: sessao(aurum ? TOKEN_DA_AURUM : TOKEN_DO_APARELHO), versao: APP_VERSAO });
   await page.goto(endereco);
   return { erros, pedidos };
 }

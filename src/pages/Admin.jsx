@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout';
 import { useAuth } from '../store/AuthContext';
@@ -6,14 +6,18 @@ import { useUI } from '../store/UIContext';
 import { supabase } from '../lib/supabase';
 import { buscarTodas } from '../lib/paginar';
 import ErrosDosAparelhos from '../components/ErrosDosAparelhos';
-import { statusRestaurante, PLANOS, produtoDe, precoPlano, planoPorId, rotuloRegime, fmtPreco, mensalComAparelhos, ADICIONAL_APARELHO, aparelhosInclusos, descontoDaLinha, descontoAtivo, rotuloDesconto, IMPRESSORA_PARCELADA, parcelaDasImpressoras, impressoraEmPagamento, saldoDaImpressora } from '../utils/assinatura';
+import { statusRestaurante, produtoDe, precoPlano, planoPorId, rotuloRegime, fmtPreco, mensalComAparelhos, mensalCombinado, ADICIONAL_APARELHO, aparelhosInclusos, descontoDaLinha, descontoAtivo, rotuloDesconto, IMPRESSORA_PARCELADA, parcelaDasImpressoras, impressoraEmPagamento, saldoDaImpressora } from '../utils/assinatura';
 import { quandoFoiVisto } from '../lib/aparelhos';
 import { calcularEncargo } from '../utils/encargos';
-import { filaDoPainel, numerosDoPainel, passaNoFiltro, situacaoPresenca, contasEmUso } from '../utils/painel';
+import {
+  filaDoPainel, numerosDoPainel, passaNoFiltro, situacaoPresenca, contasEmUso, planosDaConta, cobrancaDaConta, avisoDaConta,
+  SITUACOES, abaDoFeedback, resumoDoFeedback,
+} from '../utils/painel';
+import { lerDinheiro } from '../utils/dinheiro';
 import { temCaixaDeEntrada } from '../utils/contas';
 import { formatarCNPJ, formatarTelefone, UFS } from '../utils/documentos';
 import Icon from '../components/Icons';
-import { plural, fmtDataDoBanco, hoje } from '../utils/formatters';
+import { plural, fmtDataDoBanco, diaDoBanco, hoje } from '../utils/formatters';
 import { textoDaFalhaDeRede } from '../utils/conexao';
 import { eContaDaAurum } from '../lib/superAdmin';
 
@@ -23,19 +27,29 @@ const dataBR = fmtDataDoBanco;
 // com hora — usado no aviso de pagamento (o dono quer ver quando o cliente avisou)
 const dataBRHora = (v) => v ? new Date(v).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
 
-// Valor cheio, sem centavos — os preços dos planos são todos redondos e a
-// linha de botões fica apertada no celular.
-const brlAdmin = (v) => `R$ ${Math.round(v).toLocaleString('pt-BR')}`;
+// ⚠️ SEMPRE COM CENTAVOS (22/12/2026): é o número que se confere no extrato.
+// Arredondado, R$ 99,50 e R$ 99,90 apareciam os dois como "R$ 100", e o valor
+// digitado errado passava pela confirmação sem ninguém ver.
+const brlAdmin = (v) => `R$ ${fmtPreco(v)}`;
 
 // Badge de situação comercial do restaurante (mesma régua do app do cliente)
+// ⚠️ "VENCIDO" NÃO É O RESTO (22/12/2026): a conta de cortesia e o cadastro que
+// ninguém liberou ainda caíam aqui e apareciam vencidos, em vermelho.
 function BadgeStatus({ st }) {
+  if (st.tipo === 'cortesia') return null; // o selo do regime, ao lado, já diz
   const cfg = st.tipo === 'assinatura' ? ['Ativo', 'bg-green-100 text-green-700']
     : st.tipo === 'atraso' ? [`Atraso (${st.diasAtraso}d)`, 'bg-orange-100 text-orange-800']
     : st.tipo === 'teste' ? [`Teste (${st.diasRestantes}d)`, 'bg-amber-100 text-amber-700']
     : st.tipo === 'bloqueado' ? ['Suspenso', 'bg-red-100 text-red-700']
+    : st.tipo === 'aguardando' ? ['Falta liberar', 'bg-amber-100 text-amber-900']
     : ['Vencido', 'bg-red-100 text-red-700'];
   return <span className={`text-xs font-bold px-2 py-1 rounded-full flex-shrink-0 ${cfg[1]}`}>{cfg[0]}</span>;
 }
+
+const COR_DA_SITUACAO = {
+  pagantes: 'text-green-700', teste: 'text-amber-700', aguardando: 'text-amber-900',
+  vencidos: 'text-red-700', bloqueados: 'text-gray-700', cortesia: 'text-polo-navy',
+};
 
 // Qual PRODUTO esta conta contratou. Fica ao lado do status porque as duas
 // perguntas são diferentes: o status diz se está pagando, este diz pelo quê.
@@ -134,6 +148,7 @@ export default function Admin() {
   // Desconto combinado e cobrança à parte (M54)
   const [avulsas, setAvulsas] = useState({});           // { [restauranteId]: [cobrança pendente] }
   const [descontoForm, setDescontoForm] = useState(null); // { restId, tipo, valor, ate, motivo }
+  const [gravando, setGravando] = useState(''); // qual lançamento espera o banco: pagamento|parcela|avulsa|impressora|desconto
   const [avulsaForm, setAvulsaForm] = useState(null);     // { restId, descricao, valor }
   // Impressora parcelada (M60): { [restauranteId]: [linha] }, o formulário de
   // venda e a correção de parcelas de UMA impressora por vez
@@ -308,11 +323,29 @@ export default function Admin() {
     carregarFeedback(); // independente: uma falhar não pode apagar a outra
   }, [sessao, carregar, carregarFeedback]);
 
+  // ⚠️ UM TOQUE, UM LANÇAMENTO (22/12/2026). O formulário fica na tela até o
+  // banco responder, e o segundo toque criava outra cobrança para o cliente. A
+  // ref barra na hora; o estado desliga o botão e diz que está gravando.
+  // ⚠️ Sempre DEPOIS do confirm(): presa na pergunta, a trava não soltaria.
+  const emCurso = useRef(false);
+  const umaPorVez = async (qual, gravar) => {
+    if (emCurso.current) return;
+    emCurso.current = true;
+    setGravando(qual);
+    try { await gravar(); } finally { emCurso.current = false; setGravando(''); }
+  };
+
   // ── Ações comerciais ────────────────────────────────────────────
+  // ⚠️ SÓ PARA CORTESIA (22/12/2026). `ativar_assinatura` soma os dias e apaga
+  // o aviso, e mais nada: não grava o pagamento, não avança a parcela da
+  // impressora, não baixa os juros. Os botões com preço passavam por aqui, e no
+  // mês seguinte o Pix do cliente cobrava de novo o que ele já tinha pago.
   const liberarDias = async (r, dias) => {
     const ok = await confirm({
-      titulo: 'Liberar dias de acesso',
-      mensagem: `Liberar ${dias} dia(s) para "${r.nome}"?\n\nA assinatura soma a partir do vencimento atual (renova sem perder dias).`,
+      titulo: 'Liberar dias de cortesia',
+      mensagem: `Liberar ${dias} dia(s) para "${r.nome}"?\n\nNenhum pagamento é registrado. Se o cliente pagou, use "Registrar pagamento".`
+        + (r.aviso_pagamento_em ? '\n\nEle avisou que pagou, e esse aviso sai da fila.' : '')
+        + '\n\nA assinatura soma a partir do vencimento atual (renova sem perder dias).',
       confirmar: `Liberar ${dias} dia(s)`,
     });
     if (!ok) return;
@@ -349,7 +382,9 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
     const { data, error } = await supabase.rpc('definir_assinatura', { p_restaurante: r.id, p_ate: ate });
     if (error) { toast('Erro ao alterar: ' + error.message, 'erro'); return; }
     setRestaurantes(prev => prev.map(x => x.id === r.id ? { ...x, assinatura_ate: data } : x));
-    setVencCustom(p => ({ ...p, [r.id]: '' }));
+    // ⚠️ apaga o digitado, não grava '' (22/12/2026): vazio, o campo escondia a
+    // data nova, e "Gravar data" de novo perguntava se era para TIRAR a assinatura
+    setVencCustom(p => { const n = { ...p }; delete n[r.id]; return n; });
     toast(data ? `${r.nome}: vence em ${dataBR(data)}.` : `${r.nome}: assinatura removida.`, data ? 'sucesso' : 'aviso');
   };
 
@@ -363,50 +398,60 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
   // aviso. Antes eram dois botões separados (liberar dias / dispensar aviso) e
   // o registro do dinheiro simplesmente não existia — a informação de que houve
   // pagamento morria no momento em que o aviso era apagado.
-  // Valor sugerido no registro: a PARCELA DO CONTRATO quando há (fixa por 12
-  // meses — cl. 5ª § 3º), senão o preço do plano; mais o encargo pendente
-  // quando este pagamento o inclui. É o número que tem que bater no extrato.
-  // ⚠️ A PARCELA DA IMPRESSORA (M60) entra no valor quando este pagamento a
-  // inclui — é o mesmo número que o QR do cliente mostrou.
-  const valorCobranca = (r, plano, incluiEncargo, incluiImpressora = false) => {
-    const base = r.parcela_contrato && plano.id === 'mensal'
-      ? Number(r.parcela_contrato) : precoPlano(plano, r.produto, extrasDe(r), descontoDe(r));
-    const enc = incluiEncargo && encargos[r.id] ? Number(encargos[r.id].valor) || 0 : 0;
-    const imp = incluiImpressora ? parcelaDasImpressoras(impressoras[r.id]).total : 0;
-    return Math.round((base + enc + imp) * 100) / 100;
-  };
+  // Valor sugerido: a PARCELA DO CONTRATO quando há (fixa por 12 meses — cl. 5ª
+  // § 3º), senão o preço do plano; mais os juros pendentes e a parcela da
+  // impressora (M60). É o número do QR do cliente, o que tem que bater no
+  // extrato. A conta mora em utils/painel.js, com teste.
+  const contasDe = (r) => ({ encargo: encargos[r.id], impressoras: impressoras[r.id] });
+  const cobrancaDe = (r, opcoes) => cobrancaDaConta(r, { ...contasDe(r), ...opcoes });
+  const avisoDe = (r) => avisoDaConta(r, contasDe(r));
 
-  const abrirCobranca = (r) => {
-    // com impressora em pagamento, o plano é o da impressora (a tela do
-    // cliente só oferece esse)
-    const pim = parcelaDasImpressoras(impressoras[r.id]);
-    const plano = planoPorId(pim.forma || r.aviso_pagamento_plano || 'mensal');
-    const incluiEncargo = !!encargos[r.id];
-    const incluiImpressora = pim.total > 0;
-    setCobrando({
+  // `planoId` vem dos botões de "Ativar plano pago". Sem ele, vale o plano da
+  // impressora em pagamento ou o do aviso.
+  const abrirCobranca = (r, planoId) => {
+    const c = cobrancaDe(r, { planoId });
+    setCobrando(v => ({
       id: r.id,
       // Valor e dias já vêm do plano que o cliente disse ter pago: é o número
       // que tem que bater no extrato, e digitar de novo só cria divergência.
-      valor: String(valorCobranca(r, plano, incluiEncargo, incluiImpressora)),
-      dias: String(plano.dias),
-      plano: plano.id,
-      incluiEncargo,
-      incluiImpressora,
-      obs: '',
+      valor: fmtPreco(c.valor),
+      dias: String(c.plano.dias),
+      plano: c.plano.id,
+      incluiEncargo: c.incluiEncargo,
+      incluiImpressora: c.incluiImpressora,
+      obs: v?.id === r.id ? v.obs : '',
+    }));
+    // ⚠️ O formulário abre bem ACIMA de "Ativar plano pago": sem rolar até ele,
+    // quem tocou no preço acha que nada aconteceu. O foco vai para o bloco e
+    // não para o campo, senão o teclado do celular sobe por cima do formulário.
+    requestAnimationFrame(() => {
+      const bloco = document.getElementById(`pagamento-${r.id}`);
+      bloco?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      bloco?.focus({ preventScroll: true });
     });
   };
+
+  // Trocou o plano ou marcou uma das caixas: o valor acompanha. Os dias só
+  // mudam com o plano — nas caixas, fica o que a pessoa digitou.
+  const mudarCobranca = (r, mudou) => setCobrando(v => {
+    const c = cobrancaDe(r, { planoId: v.plano, incluiEncargo: v.incluiEncargo, incluiImpressora: v.incluiImpressora, ...mudou });
+    return {
+      ...v, plano: c.plano.id, valor: fmtPreco(c.valor), dias: mudou.planoId ? String(c.plano.dias) : v.dias,
+      incluiEncargo: c.incluiEncargo, incluiImpressora: c.incluiImpressora,
+    };
+  });
 
   const registrarPagamento = async (r) => {
     const c = cobrando;
     if (!c) return;
-    const valor = Number(String(c.valor).replace(',', '.')) || 0;
+    const { valor, erro: valorErrado } = lerDinheiro(c.valor, 'o valor recebido');
+    if (valorErrado) { toast(valorErrado, 'aviso'); return; }
     const dias = parseInt(c.dias, 10) || 0;
     // ⚠️ OS APARELHOS A MAIS (M64) JÁ ESTÃO NO VALOR — é a conta do QR do
     // cliente. O número deles vai junto só para o histórico dizer quantos.
     // (Os campos de contas a mais saíram com as contas da equipe, 24/11/2026.)
     const extras = extrasDe(r);
     const valorExtras = 0;
-    if (valor <= 0) { toast('Digite o valor recebido.', 'aviso'); return; }
     const ok = await confirm({
       titulo: 'Registrar pagamento',
       mensagem: `${r.nome}\n\nRecebido: ${brlAdmin(valor + valorExtras)}`
@@ -416,32 +461,34 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       confirmar: 'Registrar',
     });
     if (!ok) return;
-    const { data, error } = await supabase.rpc('registrar_pagamento', {
-      p_restaurante: r.id, p_valor: valor, p_dias: dias, p_plano: c.plano,
-      p_meio: 'pix', p_contas_extras: extras, p_valor_extras: valorExtras,
-      p_observacao: c.obs || null, p_pago_em: null,
+    await umaPorVez('pagamento', async () => {
+      const { data, error } = await supabase.rpc('registrar_pagamento', {
+        p_restaurante: r.id, p_valor: valor, p_dias: dias, p_plano: c.plano,
+        p_meio: 'pix', p_contas_extras: extras, p_valor_extras: valorExtras,
+        p_observacao: c.obs || null, p_pago_em: null,
+      });
+      if (error) { toast('Erro ao registrar: ' + error.message, 'erro'); return; }
+      setRestaurantes(prev => prev.map(x => x.id === r.id
+        ? { ...x, assinatura_ate: data, aviso_pagamento_em: null, aviso_pagamento_plano: null, aviso_pagamento_nome: null }
+        : x));
+      // Encargo de atraso (M45): dado como pago junto, SÓ se a caixa dizia que
+      // este pagamento o incluía. Quem pagou só a parcela continua devendo.
+      if (encargos[r.id] && c.incluiEncargo) {
+        const { error: eEnc } = await supabase.rpc('quitar_encargo', { p_restaurante: r.id });
+        if (eEnc) toast('Pagamento registrado, mas o encargo não foi baixado: ' + eEnc.message, 'aviso');
+        else setEncargos(prev => { const n = { ...prev }; delete n[r.id]; return n; });
+      }
+      // Impressora parcelada (M60): avança uma parcela de cada impressora em
+      // pagamento, SÓ se a caixa dizia que este pagamento a incluía.
+      if (c.incluiImpressora && parcelaDasImpressoras(impressoras[r.id]).total > 0) {
+        const { error: eImp } = await supabase.rpc('pagar_parcela_impressora', { p_restaurante: r.id });
+        if (eImp) toast('Pagamento registrado, mas a parcela da impressora não avançou: ' + eImp.message + ' Corrija na seção Impressoras.', 'aviso', { duracao: 8000 });
+        else setImpressoras(prev => ({ ...prev, [r.id]: (prev[r.id] || []).map(i => (impressoraEmPagamento(i) ? { ...i, parcelas_pagas: i.parcelas_pagas + 1 } : i)) }));
+      }
+      setCobrando(null);
+      if (pagamentos?.id === r.id) carregarPagamentos(r);
+      toast(`${r.nome}: ${brlAdmin(valor + valorExtras)} registrado${dias > 0 ? `, acesso até ${dataBR(data)}` : ''}.`, 'sucesso');
     });
-    if (error) { toast('Erro ao registrar: ' + error.message, 'erro'); return; }
-    setRestaurantes(prev => prev.map(x => x.id === r.id
-      ? { ...x, assinatura_ate: data, aviso_pagamento_em: null, aviso_pagamento_plano: null, aviso_pagamento_nome: null }
-      : x));
-    // Encargo de atraso (M45): dado como pago junto, SÓ se a caixa dizia que
-    // este pagamento o incluía. Quem pagou só a parcela continua devendo.
-    if (encargos[r.id] && c.incluiEncargo) {
-      const { error: eEnc } = await supabase.rpc('quitar_encargo', { p_restaurante: r.id });
-      if (eEnc) toast('Pagamento registrado, mas o encargo não foi baixado: ' + eEnc.message, 'aviso');
-      else setEncargos(prev => { const n = { ...prev }; delete n[r.id]; return n; });
-    }
-    // Impressora parcelada (M60): avança uma parcela de cada impressora em
-    // pagamento, SÓ se a caixa dizia que este pagamento a incluía.
-    if (c.incluiImpressora && parcelaDasImpressoras(impressoras[r.id]).total > 0) {
-      const { error: eImp } = await supabase.rpc('pagar_parcela_impressora', { p_restaurante: r.id });
-      if (eImp) toast('Pagamento registrado, mas a parcela da impressora não avançou: ' + eImp.message + ' Corrija na seção Impressoras.', 'aviso', { duracao: 8000 });
-      else setImpressoras(prev => ({ ...prev, [r.id]: (prev[r.id] || []).map(i => (impressoraEmPagamento(i) ? { ...i, parcelas_pagas: i.parcelas_pagas + 1 } : i)) }));
-    }
-    setCobrando(null);
-    if (pagamentos?.id === r.id) carregarPagamentos(r);
-    toast(`${r.nome}: ${brlAdmin(valor + valorExtras)} registrado${dias > 0 ? `, acesso até ${dataBR(data)}` : ''}.`, 'sucesso');
   };
 
   // ── Contrato parcelado e encargos de atraso (M45) ─────────────
@@ -449,8 +496,8 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
   // cortar o acesso (cl. 7ª) e o encargo calculado sobre a parcela (cl. 6ª).
   // Quem assina pelo app, sem contrato, fica como sempre: vence e perde o acesso.
   const salvarParcela = async (r, valorTexto) => {
-    const v = valorTexto === null ? null : Number(String(valorTexto).replace(/\./g, '').replace(',', '.'));
-    if (v !== null && !(v > 0)) { toast('Digite o valor da parcela.', 'aviso'); return; }
+    const { valor: v, erro: valorErrado } = valorTexto === null ? { valor: null } : lerDinheiro(valorTexto, 'o valor da parcela');
+    if (valorErrado) { toast(valorErrado, 'aviso'); return; }
     // ⚠️ Encerrar com juros pendentes deixaria a cobrança no QR do cliente sem
     // contrato por trás. Primeiro baixa ou dispensa; depois encerra.
     if (v === null && encargos[r.id]) {
@@ -473,11 +520,13 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       perigo: v === null,
     });
     if (!ok) return;
-    const { error } = await supabase.rpc('definir_parcela_contrato', { p_restaurante: r.id, p_valor: v });
-    if (error) { toast('Não salvou: ' + error.message, 'erro'); return; }
-    setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x, parcela_contrato: v } : x)));
-    setParcelaEdit(null);
-    toast(v === null ? 'Contrato encerrado.' : `Contrato registrado: parcela de R$ ${fmtPreco(v)}.`, 'sucesso');
+    await umaPorVez('parcela', async () => {
+      const { error } = await supabase.rpc('definir_parcela_contrato', { p_restaurante: r.id, p_valor: v });
+      if (error) { toast('Não salvou: ' + error.message, 'erro'); return; }
+      setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x, parcela_contrato: v } : x)));
+      setParcelaEdit(null);
+      toast(v === null ? 'Contrato encerrado.' : `Contrato registrado: parcela de R$ ${fmtPreco(v)}.`, 'sucesso');
+    });
   };
 
   const lancarEncargo = async (r, previa) => {
@@ -603,13 +652,42 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
   // ── Desconto combinado e cobrança à parte (M54) ─────────────────
   const lancarAvulsa = async (r) => {
     const f = avulsaForm;
-    const valor = Number(String(f?.valor || '').replace(/\./g, '').replace(',', '.'));
-    if (!f?.descricao?.trim() || !(valor > 0)) { toast('Descreva a cobrança e digite o valor.', 'aviso'); return; }
-    const { data, error } = await supabase.rpc('lancar_cobranca_avulsa', { p_restaurante: r.id, p_descricao: f.descricao.trim(), p_valor: valor });
-    if (error || !data) { toast('Não lançou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
-    setAvulsas(prev => ({ ...prev, [r.id]: [...(prev[r.id] || []), data] }));
-    setAvulsaForm(null);
-    toast('Cobrança à parte lançada: o cliente vê em Planos e pagamento, com o Pix.', 'sucesso');
+    const descricao = (f?.descricao || '').trim();
+    if (!descricao) { toast('Descreva a cobrança: o cliente lê esse texto.', 'aviso'); return; }
+    const { valor, erro: valorErrado } = lerDinheiro(f.valor, 'o valor da cobrança');
+    if (valorErrado) { toast(valorErrado, 'aviso'); return; }
+    // ⚠️ PERGUNTA ANTES (22/12/2026): vai direto para a tela do cliente, com o
+    // Pix pronto. Aqui o valor aparece por extenso antes de sair.
+    const ok = await confirm({
+      titulo: 'Lançar cobrança à parte',
+      mensagem: `${r.nome}\n\n${descricao}\nValor: ${brlAdmin(valor)}\n\nO cliente vê na hora, com o Pix deste valor.`,
+      confirmar: 'Lançar',
+    });
+    if (!ok) return;
+    await umaPorVez('avulsa', async () => {
+      const { data, error } = await supabase.rpc('lancar_cobranca_avulsa', { p_restaurante: r.id, p_descricao: descricao, p_valor: valor });
+      if (error || !data) { toast('Não lançou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
+      setAvulsas(prev => ({ ...prev, [r.id]: [...(prev[r.id] || []), data] }));
+      setAvulsaForm(null);
+      toast('Cobrança à parte lançada: o cliente vê em Planos e pagamento, com o Pix.', 'sucesso');
+    });
+  };
+
+  // ⚠️ O "recebi" da cobrança à parte não apaga o aviso no banco (só o registro
+  // da mensalidade apaga), e ele ficava na fila depois de resolvido. Confere
+  // antes se ainda é o MESMO aviso: o painel não se atualiza sozinho, e o
+  // cliente pode ter pago o plano e avisado de novo nesse meio-tempo.
+  const encerrarAvisoAParte = async (r) => {
+    const { data } = await supabase.from('restaurantes')
+      .select('aviso_pagamento_em, aviso_pagamento_plano, aviso_pagamento_nome').eq('id', r.id);
+    let aviso = data?.[0];
+    if (!aviso) return; // sem resposta: o aviso fica, e o "dispensar" resolve
+    if (aviso.aviso_pagamento_em === r.aviso_pagamento_em) {
+      const { error } = await supabase.rpc('limpar_aviso_pagamento', { p_restaurante: r.id });
+      if (error) return;
+      aviso = { aviso_pagamento_em: null, aviso_pagamento_plano: null, aviso_pagamento_nome: null };
+    }
+    setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x, ...aviso } : x)));
   };
 
   const baixarAvulsa = async (r, a, pago) => {
@@ -623,6 +701,9 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     if (error) { toast('Erro: ' + error.message, 'erro'); return; }
     setAvulsas(prev => ({ ...prev, [r.id]: (prev[r.id] || []).filter(x => x.id !== a.id) }));
     toast(pago ? 'Cobrança marcada como paga.' : 'Cobrança dispensada.', 'sucesso');
+    // com outra cobrança à parte ainda aberta, o aviso pode ser dela: fica
+    const temOutra = (avulsas[r.id] || []).some(x => x.id !== a.id);
+    if (pago && !temOutra && r.aviso_pagamento_em && avisoDe(r).aParte) await encerrarAvisoAParte(r);
   };
 
   // ── Impressora parcelada (M60) ──────────────────────────────────────
@@ -638,22 +719,25 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
   const venderImpressora = async (r) => {
     const f = impForm;
     const parcelas = parseInt(f?.parcelas, 10);
-    const valor = Number(String(f?.valor || '').replace(/\./g, '').replace(',', '.'));
-    if (!(parcelas >= 1 && parcelas <= 24) || !(valor > 0)) { toast('Confira as parcelas (1 a 24) e o valor.', 'aviso'); return; }
+    if (!(parcelas >= 1 && parcelas <= 24)) { toast('Confira as parcelas (1 a 24).', 'aviso'); return; }
+    const { valor, erro: valorErrado } = lerDinheiro(f.valor, 'o valor da parcela');
+    if (valorErrado) { toast(valorErrado, 'aviso'); return; }
     const ok = await confirm({
       titulo: 'Vender impressora',
       mensagem: `${r.nome}\n\n${parcelas} × R$ ${fmtPreco(valor)} (${ROTULO_FORMA_IMP[f.forma]}) = R$ ${fmtPreco(parcelas * valor)}.\n\nA parcela entra no próximo Pix do cliente e, enquanto a impressora estiver sendo paga, o plano dele fica no ${ROTULO_FORMA_IMP[f.forma]}.`,
       confirmar: 'Vender',
     });
     if (!ok) return;
-    const { data, error } = await supabase.rpc('adicionar_impressora', {
-      p_restaurante: r.id, p_forma: f.forma, p_parcelas: parcelas, p_valor_parcela: valor,
-      p_inicio: f.inicio || null, p_unidade: f.unidade || null, p_observacao: f.obs || null,
+    await umaPorVez('impressora', async () => {
+      const { data, error } = await supabase.rpc('adicionar_impressora', {
+        p_restaurante: r.id, p_forma: f.forma, p_parcelas: parcelas, p_valor_parcela: valor,
+        p_inicio: f.inicio || null, p_unidade: f.unidade || null, p_observacao: f.obs || null,
+      });
+      if (error || !data) { toast('Não lançou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
+      setImpressoras(prev => ({ ...prev, [r.id]: [...(prev[r.id] || []), data] }));
+      setImpForm(null);
+      toast('Impressora lançada: a parcela entra no próximo Pix do cliente.', 'sucesso');
     });
-    if (error || !data) { toast('Não lançou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
-    setImpressoras(prev => ({ ...prev, [r.id]: [...(prev[r.id] || []), data] }));
-    setImpForm(null);
-    toast('Impressora lançada: a parcela entra no próximo Pix do cliente.', 'sucesso');
   };
   const cobrarSaldoImpressora = async (r, i) => {
     const saldo = saldoDaImpressora(i);
@@ -695,18 +779,38 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
 
   const salvarDesconto = async (r, remover = false) => {
     const f = descontoForm;
-    const valor = remover ? null : Number(String(f?.valor || '').replace(/\./g, '').replace(',', '.'));
-    if (!remover && !(valor > 0)) { toast('Digite o valor do desconto.', 'aviso'); return; }
-    const { data, error } = await supabase.rpc('definir_desconto', {
-      p_restaurante: r.id, p_tipo: remover ? null : f.tipo, p_valor: valor,
-      p_ate: remover ? null : (f.ate || null), p_motivo: remover ? null : (f.motivo || null),
+    let valor = null;
+    if (!remover) {
+      const percentual = f.tipo === 'percentual';
+      const lido = lerDinheiro(percentual ? String(f.valor).replace('%', '') : f.valor, 'o valor do desconto');
+      if (lido.erro) { toast(lido.erro, 'aviso'); return; }
+      valor = lido.valor;
+      if (percentual && valor > 90) { toast('O desconto em percentual vai até 90%.', 'aviso'); return; }
+      // ⚠️ PERGUNTA ANTES (22/12/2026), já com o mês calculado: "30.00" lido
+      // como R$ 3.000 zerava todos os planos na tela do cliente.
+      const novo = { tipo: f.tipo, valor, ate: f.ate || null };
+      const ok = await confirm({
+        titulo: 'Salvar desconto',
+        mensagem: `${r.nome}\n\nDesconto de ${rotuloDesconto(novo)}${f.ate ? ` até ${dataBR(f.ate)}` : ', sem data para acabar'}.\n\n`
+          + (Number(r.parcela_contrato) > 0
+            ? `Esta conta paga a parcela do contrato (${brlAdmin(r.parcela_contrato)}), e o desconto não muda esse valor.`
+            : `O mês fica em ${brlAdmin(mensalCombinado(r.produto, extrasDe(r), novo))} (preço cheio: ${brlAdmin(mensalComAparelhos(r.produto, extrasDe(r)))}), e o cliente vê na hora.`),
+        confirmar: 'Salvar',
+      });
+      if (!ok) return;
+    }
+    await umaPorVez('desconto', async () => {
+      const { data, error } = await supabase.rpc('definir_desconto', {
+        p_restaurante: r.id, p_tipo: remover ? null : f.tipo, p_valor: valor,
+        p_ate: remover ? null : (f.ate || null), p_motivo: remover ? null : (f.motivo || null),
+      });
+      if (error || !data) { toast('Não salvou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
+      setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x,
+        desconto_tipo: data.desconto_tipo, desconto_valor: data.desconto_valor,
+        desconto_ate: data.desconto_ate, desconto_motivo: data.desconto_motivo } : x)));
+      setDescontoForm(null);
+      toast(remover ? 'Desconto removido.' : 'Desconto salvo: o cliente já vê os preços com ele.', 'sucesso');
     });
-    if (error || !data) { toast('Não salvou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
-    setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x,
-      desconto_tipo: data.desconto_tipo, desconto_valor: data.desconto_valor,
-      desconto_ate: data.desconto_ate, desconto_motivo: data.desconto_motivo } : x)));
-    setDescontoForm(null);
-    toast(remover ? 'Desconto removido.' : 'Desconto salvo: o cliente já vê os preços com ele.', 'sucesso');
   };
 
   const carregarPagamentos = async (r) => {
@@ -1070,13 +1174,17 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
 
   // Leva ao restaurante do aviso: abre o cartão e rola até ele. Sem o scroll,
   // com a lista longa o cartão abre fora da tela e parece que nada aconteceu.
-  const irAoRestaurante = (id) => {
+  // ⚠️ `aParte`: o aviso é de uma cobrança à parte, e quem resolve é o "recebi"
+  // da lista dela. Sem nenhuma aberta, vai ao topo do cartão, onde está o aviso.
+  const irAoRestaurante = (id, aParte = false) => {
     setSituacao('todos');   // senão o filtro ativo pode estar escondendo justo ele
+    setSoEmUso(false);
     setBusca('');
     setAberto(id);
     // No quadro seguinte: o cartão precisa existir aberto antes de rolar.
     requestAnimationFrame(() => {
-      document.getElementById(`rest-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const alvo = (aParte && document.getElementById(`avulsas-${id}`)) || document.getElementById(`rest-${id}`);
+      alvo?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   };
 
@@ -1216,7 +1324,7 @@ A senha atual continua valendo até ele usar o link. Você não vê nem escolhe 
       titulo: 'Devolver esta versão?',
       mensagem: `"${r.nome}" volta a ter o(a) ${nomeDoc(h.chave)} como estava em ${dataHoraBR(h.criado_em)}.
 
-O que está lá agora é guardado antes, então dá para desfazer. Os tablets do cliente recarregam sozinhos.`,
+O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos do cliente recarregam sozinhos.`,
       confirmar: 'Restaurar',
     });
     if (!ok) return;
@@ -1283,10 +1391,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
         {/* Cabeçalho */}
         <div className="bg-polo-navy rounded-xl p-4 text-polo-gold">
           <p className="font-bold text-sm">Painel super-admin</p>
-          <p className="text-xs text-white/80 mt-0.5">Logado como {sessao.email}</p>
-          <p className="text-xs text-polo-gold/90 mt-1.5">
-            Conta crítica: ative a verificação em duas etapas (MFA) no Supabase Auth e use uma senha forte e exclusiva.
-          </p>
+          {/* (O aviso "ative as duas etapas" saiu em 22/12/2026: desde a M51 só
+              se chega aqui com elas.) */}
+          <p className="text-xs text-white/80 mt-0.5 break-words">Logado como {sessao.email}</p>
         </div>
 
         {/* ══ A FILA DO DIA ══════════════════════════════════════════
@@ -1303,19 +1410,17 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
             </div>
             <div className="divide-y divide-gray-100">
               {fila.map(({ r, tipo, feedback, aparelho }) => {
-                // com impressora em pagamento, o plano é o dela e a parcela entra
-                const pim = parcelaDasImpressoras(impressoras[r.id]);
-                const plano = planoPorId(pim.forma || r.aviso_pagamento_plano || 'mensal');
+                const aviso = tipo === 'aviso' ? avisoDe(r) : null;
                 return (
                   <button key={`${tipo}-${feedback?.id || aparelho?.id || r.id}`}
-                    onClick={() => (tipo === 'feedback' ? irAoFeedback() : irAoRestaurante(r.id))}
+                    onClick={() => (tipo === 'feedback' ? irAoFeedback() : irAoRestaurante(r.id, aviso?.aParte))}
                     className="w-full text-left px-4 py-2.5 flex items-center justify-between gap-3
                                active:bg-gray-50">
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-semibold text-polo-navy truncate">{r.nome}</span>
                       <span className="block text-xs text-gray-600">
-                        {tipo === 'aviso' && <>
-                          Avisou pagamento — {plano.label.toLowerCase()}
+                        {aviso && <>
+                          Avisou pagamento — {aviso.texto}
                           {r.aviso_pagamento_nome ? ` por ${r.aviso_pagamento_nome}` : ''}
                           {' · '}{dataBRHora(r.aviso_pagamento_em)}
                         </>}
@@ -1323,10 +1428,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                             Ler a primeira linha aqui é o que deixa decidir se
                             responde agora ou depois, sem abrir nada. */}
                         {tipo === 'feedback' && <>
-                          {feedback?.tipo === 'pedido' ? 'Pedido' : feedback?.tipo === 'bug' ? 'Problema' : 'Recado'}
-                          {' — '}
-                          {String(feedback?.dados?.mensagem || feedback?.dados?.texto || '').slice(0, 60) || 'sem texto'}
+                          {resumoDoFeedback(feedback).rotulo} — {resumoDoFeedback(feedback).texto || 'sem texto'}
                         </>}
+                        {tipo === 'novo' && <>Cadastro novo, falta liberar · {dataBRHora(r.created_at)}</>}
                         {tipo === 'aparelho' && <>
                           Pagou o aparelho a mais{aparelho?.pagador ? ` — ${aparelho.pagador}` : ''}
                           {' · '}{dataBRHora(aparelho?.pedido_em)}
@@ -1343,11 +1447,11 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                         conferir o Pix — é o número que tem que bater no extrato.
                         ⚠️ A MESMA conta do "Registrar pagamento" e do QR do
                         cliente (parcela do contrato, aparelhos, juros): aqui era
-                        só o preço da tabela, e com contrato não batia. */}
-                    {tipo === 'aviso' && (
-                      <span className="text-xs font-bold text-polo-navy flex-shrink-0 tabular-nums">
-                        {brlAdmin(valorCobranca(r, plano, !!encargos[r.id], pim.total > 0))}
-                      </span>
+                        só o preço da tabela, e com contrato não batia. Aviso de
+                        cobrança à parte não tem valor de plano: quem diz quanto
+                        era é a lista aonde o toque leva. */}
+                    {aviso && !aviso.aParte && (
+                      <span className="text-xs font-bold text-polo-navy flex-shrink-0 tabular-nums">{brlAdmin(aviso.valor)}</span>
                     )}
                     {tipo === 'aparelho' && (
                       <span className="text-xs font-bold text-polo-navy flex-shrink-0 tabular-nums">{brlAdmin(ADICIONAL_APARELHO)}</span>
@@ -1368,17 +1472,11 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
         {/* ══ OS NÚMEROS ═════════════════════════════════════════════ */}
         {!carregando && restaurantes.length > 0 && (
           <div className="bg-white border border-gray-100 rounded-xl px-4 py-3">
-            <div className="grid grid-cols-3 sm:grid-cols-5 gap-y-2 gap-x-3">
-              {[
-                ['pagantes', 'Pagando', 'text-green-700'],
-                ['teste', 'Em teste', 'text-amber-700'],
-                ['vencidos', 'Vencidos', 'text-red-700'],
-                ['bloqueados', 'Suspensos', 'text-gray-700'],
-                ['cortesia', 'Cortesia', 'text-polo-navy'],
-              ].map(([k, rotulo, cor]) => (
-                <button key={k} onClick={() => setSituacao(situacao === k ? 'todos' : k)}
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-y-2 gap-x-3">
+              {SITUACOES.map(([k, rotulo]) => (
+                <button key={k} onClick={() => setSituacao(situacao === k ? 'todos' : k)} aria-pressed={situacao === k}
                   className={`text-left rounded-lg px-2 py-1 -mx-2 ${situacao === k ? 'bg-polo-beige' : ''}`}>
-                  <span className={`block text-xl font-bold tabular-nums ${cor}`}>{numeros[k]}</span>
+                  <span className={`block text-xl font-bold tabular-nums ${COR_DA_SITUACAO[k]}`}>{numeros[k]}</span>
                   <span className="block text-xs text-gray-600">{rotulo}</span>
                 </button>
               ))}
@@ -1409,7 +1507,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
           <div className="flex flex-wrap gap-2">
             {[['etiquetas', 'Aurum Etiquetas'], ['completo', 'Aurum Cozinha Pro']].map(([id, l]) => (
               <button key={id} onClick={() => verDemo(id)}
-                className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-3 py-1.5">
+                className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-3 min-h-11">
                 {l}
               </button>
             ))}
@@ -1433,7 +1531,8 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
             então não havia como distinguir "ninguém mandou nada" de "a consulta
             falhou". Agora cada situação tem o seu texto. */}
         {(() => {
-          const abertos = feedbacks.filter(f => f.status !== 'resolvido').length;
+          const naAba = (id) => feedbacks.filter(f => abaDoFeedback(f) === id);
+          const abertos = naAba('abertos').length;
           // `open` também quando só há resolvidos: senão o bloco aparece fechado
           // e parece vazio para quem já respondeu tudo.
           return (
@@ -1459,7 +1558,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                     Se a mensagem falar em função inexistente, falta rodar a migração 15 no Supabase.
                   </p>
                   <button onClick={carregarFeedback}
-                    className="mt-2 text-xs font-bold text-red-700 border border-red-200 rounded-lg px-2.5 py-1">
+                    className="mt-2 text-xs font-bold text-red-700 border border-red-200 rounded-lg px-2.5 min-h-11">
                     Tentar de novo
                   </button>
                 </div>
@@ -1477,27 +1576,17 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                   é a fila de espera: já falamos, o cliente ainda não encerrou. */}
               <div className="flex gap-1.5 px-4 py-2 border-t border-gray-50">
                 {[['abertos', 'Precisam de resposta'], ['respondidos', 'Aguardando o cliente'], ['resolvidos', 'Resolvidos']]
-                  .map(([id, l]) => {
-                    const n = feedbacks.filter(f => (
-                      id === 'resolvidos' ? f.status === 'resolvido'
-                        : id === 'respondidos' ? f.status !== 'resolvido' && !!f.resposta
-                        : f.status !== 'resolvido' && !f.resposta)).length;
-                    return (
-                      <button key={id} onClick={() => setAbaFb(id)} aria-pressed={abaFb === id}
-                        className={`flex-1 text-xs font-semibold py-1.5 rounded-lg
-                          ${abaFb === id ? 'bg-polo-navy text-polo-gold' : 'text-gray-600 bg-gray-50'}`}>
-                        {l} ({n})
-                      </button>
-                    );
-                  })}
+                  .map(([id, l]) => (
+                    <button key={id} onClick={() => setAbaFb(id)} aria-pressed={abaFb === id}
+                      className={`flex-1 text-xs font-semibold min-h-11 rounded-lg
+                        ${abaFb === id ? 'bg-polo-navy text-polo-gold' : 'text-gray-600 bg-gray-50'}`}>
+                      {l} ({naAba(id).length})
+                    </button>
+                  ))}
               </div>
 
               <div className="divide-y divide-gray-50">
-                {feedbacks.filter(f => (
-                  abaFb === 'resolvidos' ? f.status === 'resolvido'
-                    : abaFb === 'respondidos' ? f.status !== 'resolvido' && !!f.resposta
-                    : f.status !== 'resolvido' && !f.resposta
-                )).map(fb => {
+                {naAba(abaFb).map(fb => {
                   const d = fb.dados || {};
                   const linhas = fb.tipo === 'bug'
                     ? [['Onde', d.onde], ['Esperava', d.esperava], ['Aconteceu', d.aconteceu], ['Repetir', d.repetir]]
@@ -1509,7 +1598,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                     <div key={fb.id} className={`px-4 py-3 ${fb.status === 'resolvido' ? 'opacity-50' : ''}`}>
                       <div className="flex items-center justify-between gap-2 mb-1">
                         <span className="text-xs font-bold">
-                          {fb.tipo === 'bug' ? 'Problema' : fb.tipo === 'pedido' ? 'Pedido' : 'Sugestão'}
+                          {resumoDoFeedback(fb).rotulo}
                         </span>
                         <span className="text-xs text-gray-600">{dataBR(fb.created_at)}</span>
                       </div>
@@ -1556,9 +1645,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs text-gray-900" />
                           <div className="flex gap-2">
                             <button onClick={() => responder(fb)}
-                              className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-3 py-1.5">Enviar resposta</button>
+                              className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-3 min-h-11">Enviar resposta</button>
                             <button onClick={() => setRespondendo(null)}
-                              className="text-xs text-gray-600 px-2">Cancelar</button>
+                              className="min-h-11 text-xs text-gray-600 px-2">Cancelar</button>
                           </div>
                         </div>
                       ) : (
@@ -1573,30 +1662,30 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                               irAoRestaurante(r.id);
                               abrirVendaImpressora(r, IMPRESSORA_PARCELADA[d.forma] ? d.forma : 'mensal');
                             }}
-                              className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-2.5 py-1">
+                              className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-2.5 min-h-11">
                               Vender a impressora
                             </button>
                           )}
                           {fb.status !== 'resolvido' && d.tipoPedido === 'contas' && fb.restaurante_id && (
                             <button onClick={() => irAoRestaurante(fb.restaurante_id)}
-                              className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-2.5 py-1">
+                              className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-2.5 min-h-11">
                               Abrir o cliente
                             </button>
                           )}
                           <button onClick={() => setRespondendo({ id: fb.id, texto: '' })}
-                            className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 py-1">
+                            className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 min-h-11">
                             {Array.isArray(fb.mensagens) && fb.mensagens.length ? 'Responder de novo' : 'Responder'}
                           </button>
                           {fb.status !== 'resolvido' && (
                             <button onClick={() => marcarFeedback(fb, 'resolvido')}
-                              className="text-xs font-bold text-green-700 border border-green-200 rounded-lg px-2.5 py-1">Marcar resolvido</button>
+                              className="text-xs font-bold text-green-700 border border-green-200 rounded-lg px-2.5 min-h-11">Marcar resolvido</button>
                           )}
                           {fb.status === 'resolvido' && (
                             <button onClick={() => marcarFeedback(fb, 'novo')}
-                              className="text-xs font-semibold text-gray-500 border border-gray-200 rounded-lg px-2.5 py-1">Reabrir</button>
+                              className="text-xs font-semibold text-gray-500 border border-gray-200 rounded-lg px-2.5 min-h-11">Reabrir</button>
                           )}
                           <button onClick={() => apagarFeedback(fb)}
-                            className="text-xs font-semibold text-red-700 border border-red-200 rounded-lg px-2.5 py-1">Apagar</button>
+                            className="text-xs font-semibold text-red-700 border border-red-200 rounded-lg px-2.5 min-h-11">Apagar</button>
                         </div>
                       )}
                     </div>
@@ -1641,7 +1730,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
             <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-hide">
               {[['todos', 'Todos'], ['etiquetas', 'Etiquetas'], ['completo', 'Cozinha Pro']].map(([v, l]) => (
                 <button key={v} onClick={() => setSituacao(v)} aria-pressed={situacao === v}
-                  className={`whitespace-nowrap text-xs font-bold px-3 py-1.5 rounded-full flex-shrink-0 border
+                  className={`whitespace-nowrap text-xs font-bold px-3 min-h-11 rounded-full flex-shrink-0 border
                     ${situacao === v ? 'bg-polo-navy text-polo-gold border-polo-navy' : 'bg-white text-gray-600 border-gray-200'}`}>
                   {l}
                 </button>
@@ -1649,7 +1738,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
               {/* Presença (M58): quantas contas têm alguém com o app aberto. O
                   número é o do banco, atualizado a cada minuto. */}
               <button onClick={() => setSoEmUso(v => !v)} aria-pressed={soEmUso}
-                className={`whitespace-nowrap text-xs font-bold px-3 py-1.5 rounded-full flex-shrink-0 border inline-flex items-center gap-1.5
+                className={`whitespace-nowrap text-xs font-bold px-3 min-h-11 rounded-full flex-shrink-0 border inline-flex items-center gap-1.5
                   ${soEmUso ? 'bg-green-700 text-white border-green-700' : 'bg-white text-gray-600 border-gray-200'}`}>
                 <span aria-hidden="true" className={`w-2 h-2 rounded-full ${contasEmUso(presenca) > 0 ? (soEmUso ? 'bg-white' : 'bg-green-500') : 'bg-gray-300'}`} />
                 Em uso agora ({contasEmUso(presenca)})
@@ -1658,9 +1747,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                   é pior que botão ausente. */}
               {!['todos', 'etiquetas', 'completo'].includes(situacao) && (
                 <button onClick={() => setSituacao('todos')}
-                  className="whitespace-nowrap text-xs font-bold px-3 py-1.5 rounded-full flex-shrink-0
+                  className="whitespace-nowrap text-xs font-bold px-3 min-h-11 rounded-full flex-shrink-0
                              bg-polo-beige text-polo-navy border border-polo-gold">
-                  {{ pagantes: 'Pagando', teste: 'Em teste', vencidos: 'Vencidos', bloqueados: 'Suspensos' }[situacao]} <Icon name="fechar" size={12} className="inline" />
+                  {SITUACOES.find(([k]) => k === situacao)?.[1]} <Icon name="fechar" size={12} className="inline" />
                 </button>
               )}
             </div>
@@ -1797,7 +1886,10 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                 <div key={r.id} id={`rest-${r.id}`} className={`bg-white border rounded-xl overflow-hidden
                   ${r.bloqueado ? 'border-red-300' : r.suporteAtivo ? 'border-green-300' : 'border-gray-100'}`}>
                   {/* Header: nome + status comercial */}
-                  <div className={`px-4 py-3 flex items-center justify-between gap-2
+                  {/* ⚠️ NO CELULAR, UM EMBAIXO DO OUTRO (22/12/2026). Lado a lado, os
+                      selos não encolhem e o nome encolhia até sumir: a lista virava
+                      "Etiquetas · Vencido" sem dizer de quem. */}
+                  <div className={`px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2
                     ${r.bloqueado ? 'bg-red-50' : r.suporteAtivo ? 'bg-green-50' : 'bg-gray-50'}`}>
                     <div className="min-w-0">
                       {renomeando?.id === r.id ? (
@@ -1808,9 +1900,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                             onKeyDown={e => { if (e.key === 'Enter') salvarNome(r); if (e.key === 'Escape') setRenomeando(null); }}
                             className="min-w-0 flex-1 border border-gray-300 rounded px-2 py-1 text-sm text-gray-900" />
                           <button onClick={() => salvarNome(r)}
-                            className="text-xs font-bold bg-polo-navy text-polo-gold rounded px-2 py-1 flex-shrink-0">Salvar</button>
+                            className="text-xs font-bold bg-polo-navy text-polo-gold rounded px-2 min-h-11 flex-shrink-0">Salvar</button>
                           <button onClick={() => setRenomeando(null)}
-                            className="text-xs text-gray-600 px-1 flex-shrink-0">Cancelar</button>
+                            className="min-h-11 text-xs text-gray-600 px-1 flex-shrink-0">Cancelar</button>
                         </div>
                       ) : (
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -1820,10 +1912,10 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                           <span role="img" aria-label={pres.online ? 'Em uso agora' : 'Ninguém usando agora'}
                             title={pres.online ? `Em uso agora: ${pres.quem.join(', ')}` : pres.texto}
                             className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${pres.online ? 'bg-green-500 ring-2 ring-green-200' : 'bg-gray-300'}`} />
-                          <p className="font-semibold text-sm text-gray-900 truncate">{r.nome}</p>
+                          <p className="font-semibold text-sm text-gray-900 min-w-0 break-words sm:truncate">{r.nome}</p>
                           <button onClick={() => setRenomeando({ id: r.id, valor: r.nome })}
                             aria-label={`Renomear ${r.nome}`} title="Renomear"
-                            className="text-xs text-gray-600 border border-gray-300 rounded px-1.5 py-0.5 flex-shrink-0">
+                            className="text-xs text-gray-600 underline underline-offset-2 px-1.5 min-h-11 -my-3 flex-shrink-0">
                             editar
                           </button>
                         </div>
@@ -1835,7 +1927,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                           : pres.texto}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:flex-shrink-0">
                       {/* ⚠️ O SELO DE CORTESIA VEM PRIMEIRO. Sem ele, a conta que
                           a Aurum decidiu não cobrar fica visualmente idêntica a
                           um cliente pagante — e é assim que alguém acaba
@@ -1868,7 +1960,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                       <button onClick={() => setAberto(aberto === r.id ? '' : r.id)}
                         aria-expanded={aberto === r.id}
                         aria-label={`${aberto === r.id ? 'Fechar' : 'Abrir'} ${r.nome}`}
-                        className="text-xs font-bold text-polo-navy border border-gray-300 rounded px-2 py-1">
+                        className="text-xs font-bold text-polo-navy border border-gray-300 rounded-lg px-3 min-h-11 ml-auto sm:ml-1 bg-white">
                         {aberto === r.id ? 'fechar' : 'abrir'}
                       </button>
                     </div>
@@ -1879,12 +1971,12 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                   {r.aviso_pagamento_em && (
                     <div className="px-4 py-2 bg-polo-gold/15 border-b border-polo-gold/30 flex items-center justify-between gap-2">
                       <p className="text-xs text-polo-navy font-semibold">
-                        Avisou pagamento — plano <strong>{r.aviso_pagamento_plano || 'mensal'}</strong>
+                        Avisou pagamento — <strong>{avisoDe(r).texto}</strong>
                         {r.aviso_pagamento_nome ? <> por <strong>{r.aviso_pagamento_nome}</strong></> : null}
                         {' '}em {dataBRHora(r.aviso_pagamento_em)}
                       </p>
                       <button onClick={() => dispensarAviso(r)}
-                        className="text-xs font-semibold text-gray-500 underline underline-offset-2 flex-shrink-0">dispensar</button>
+                        className="min-h-11 text-xs font-semibold text-gray-500 underline underline-offset-2 flex-shrink-0">dispensar</button>
                     </div>
                   )}
 
@@ -1996,7 +2088,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                           className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm bg-white" />
                         <div className="flex gap-2">
                           <button onClick={() => setDescontoForm(null)} className="flex-1 text-xs font-semibold text-gray-600 border border-gray-200 rounded py-2 bg-white min-h-11">Cancelar</button>
-                          <button onClick={() => salvarDesconto(r)} className="flex-1 text-xs font-bold text-polo-gold bg-polo-navy rounded py-2 min-h-11">Salvar desconto</button>
+                          <button onClick={() => salvarDesconto(r)} disabled={!!gravando} className="flex-1 text-xs font-bold text-polo-gold bg-polo-navy rounded py-2 min-h-11 disabled:opacity-50">
+                            {gravando === 'desconto' ? 'Salvando…' : 'Salvar desconto'}
+                          </button>
                         </div>
                       </div>
                     ) : (
@@ -2025,17 +2119,23 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                       </div>
                     )}
 
-                    {(avulsas[r.id] || []).map(a => (
-                      <div key={a.id} className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                        <span className="min-w-0 text-xs text-amber-900">
-                          À parte: <strong>{a.descricao}</strong> · R$ {fmtPreco(a.valor)} · desde {dataBR(a.lancado_em)}
-                        </span>
-                        <span className="flex items-center gap-2 flex-shrink-0">
-                          <button onClick={() => baixarAvulsa(r, a, true)} className="text-xs font-bold text-green-700 underline underline-offset-2 min-h-11">recebi</button>
-                          <button onClick={() => baixarAvulsa(r, a, false)} className="text-xs font-semibold text-gray-600 underline underline-offset-2 min-h-11">dispensar</button>
-                        </span>
+                    {/* o aviso de cobrança à parte, na fila do dia, traz para cá
+                        (scroll-mt: o cabeçalho é fixo e cobriria a primeira) */}
+                    {(avulsas[r.id] || []).length > 0 && (
+                      <div id={`avulsas-${r.id}`} className="scroll-mt-24 space-y-2">
+                        {avulsas[r.id].map(a => (
+                          <div key={a.id} className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                            <span className="min-w-0 text-xs text-amber-900">
+                              À parte: <strong>{a.descricao}</strong> · R$ {fmtPreco(a.valor)} · desde {dataBR(a.lancado_em)}
+                            </span>
+                            <span className="flex items-center gap-2 flex-shrink-0">
+                              <button onClick={() => baixarAvulsa(r, a, true)} className="text-xs font-bold text-green-700 underline underline-offset-2 min-h-11">recebi</button>
+                              <button onClick={() => baixarAvulsa(r, a, false)} className="text-xs font-semibold text-gray-600 underline underline-offset-2 min-h-11">dispensar</button>
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    )}
                     {avulsaForm?.restId === r.id ? (
                       <div className="bg-polo-beige border border-polo-gold/40 rounded-lg p-2.5 space-y-2">
                         <input type="text" value={avulsaForm.descricao} maxLength={200} placeholder="Descrição (o cliente vê)" aria-label="Descrição da cobrança à parte"
@@ -2046,7 +2146,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                           className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm bg-white" />
                         <div className="flex gap-2">
                           <button onClick={() => setAvulsaForm(null)} className="flex-1 text-xs font-semibold text-gray-600 border border-gray-200 rounded py-2 bg-white min-h-11">Cancelar</button>
-                          <button onClick={() => lancarAvulsa(r)} className="flex-1 text-xs font-bold text-polo-gold bg-polo-navy rounded py-2 min-h-11">Lançar cobrança</button>
+                          <button onClick={() => lancarAvulsa(r)} disabled={!!gravando} className="flex-1 text-xs font-bold text-polo-gold bg-polo-navy rounded py-2 min-h-11 disabled:opacity-50">
+                            {gravando === 'avulsa' ? 'Lançando…' : 'Lançar cobrança'}
+                          </button>
                         </div>
                       </div>
                     ) : (
@@ -2138,7 +2240,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                           className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm bg-white" />
                         <div className="flex gap-2">
                           <button onClick={() => setImpForm(null)} className="flex-1 text-xs font-semibold text-gray-600 border border-gray-200 rounded py-2 bg-white min-h-11">Cancelar</button>
-                          <button onClick={() => venderImpressora(r)} className="flex-1 text-xs font-bold text-polo-gold bg-polo-navy rounded py-2 min-h-11">Vender impressora</button>
+                          <button onClick={() => venderImpressora(r)} disabled={!!gravando} className="flex-1 text-xs font-bold text-polo-gold bg-polo-navy rounded py-2 min-h-11 disabled:opacity-50">
+                            {gravando === 'impressora' ? 'Lançando…' : 'Vender impressora'}
+                          </button>
                         </div>
                       </div>
                     ) : (
@@ -2152,7 +2256,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                   {/* ⚠️ TESTE E EMPRÉSTIMO — as duas coisas que só a Aurum dá.
                       Ficam juntas porque respondem a mesma pergunta na hora da
                       venda: "deixo essa pessoa experimentar o quê, e até
-                      quando?". Separadas de "liberar dias", que é pagamento. */}
+                      quando?". Separadas de "Ativar plano pago", que é pagamento. */}
                   <div className="px-4 py-2.5 border-b border-gray-50 space-y-2">
                     <div>
                       <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">
@@ -2243,15 +2347,15 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                       <div className="space-y-1">
                         {r.usuarios.map(u => (
                           <div key={u.id} className="space-y-1.5">
-                          <div className="flex items-center justify-between text-xs gap-2">
-                            <span className="text-gray-700 truncate">{u.nome || '(sem nome)'}{u.email ? <span className="text-gray-600"> · {u.email}</span> : null}</span>
-                            <span className="flex items-center gap-1.5 flex-shrink-0">
+                          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between text-xs gap-x-2">
+                            <span className="text-gray-700 min-w-0 break-words">{u.nome || '(sem nome)'}{u.email ? <span className="text-gray-600"> · {u.email}</span> : null}</span>
+                            <span className="flex items-center gap-3 flex-shrink-0">
                               {/* ⚠️ SÓ A CONTA DONA, e nunca a da Aurum — a
                                   função recusa as duas de novo; aqui só não
                                   mostra um botão que daria erro. */}
                               {u.cargo === 'diretoria' && u.email && !eContaDaAurum(u.id) && trocaEmail?.id !== u.id && (
                                 <button onClick={() => setTrocaEmail({ id: u.id, email: '', repetir: '' })}
-                                  className="text-xs font-semibold text-polo-navy underline underline-offset-2">
+                                  className="text-xs font-semibold text-polo-navy underline underline-offset-2 min-h-11">
                                   trocar e-mail
                                 </button>
                               )}
@@ -2261,7 +2365,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                                   seria um e-mail para o vazio. */}
                               {temCaixaDeEntrada(u.email) && (
                                 <button onClick={() => mandarLinkSenha(r, u)} disabled={enviandoSenha === u.id}
-                                  className="text-xs font-semibold text-polo-navy underline underline-offset-2 disabled:opacity-50">
+                                  className="text-xs font-semibold text-polo-navy underline underline-offset-2 min-h-11 disabled:opacity-50">
                                   {enviandoSenha === u.id ? 'enviando…' : 'nova senha'}
                                 </button>
                               )}
@@ -2340,9 +2444,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                                 className="flex-1 text-xs font-semibold text-gray-600 border border-gray-200 rounded-lg py-2 bg-white min-h-11">
                                 Cancelar
                               </button>
-                              <button onClick={() => salvarParcela(r, parcelaEdit.valor)}
-                                className="flex-1 text-xs font-bold text-polo-gold bg-polo-navy rounded-lg py-2 min-h-11">
-                                Salvar contrato
+                              <button onClick={() => salvarParcela(r, parcelaEdit.valor)} disabled={!!gravando}
+                                className="flex-1 text-xs font-bold text-polo-gold bg-polo-navy rounded-lg py-2 min-h-11 disabled:opacity-50">
+                                {gravando === 'parcela' ? 'Salvando…' : 'Salvar contrato'}
                               </button>
                             </div>
                           </div>
@@ -2438,21 +2542,21 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                     <div className="flex flex-wrap gap-2">
                       {cobrando?.id !== r.id && (
                         <button onClick={() => abrirCobranca(r)}
-                          className="text-xs font-bold text-white bg-green-700 rounded-lg px-2.5 py-1">
+                          className="text-xs font-bold text-white bg-green-700 rounded-lg px-2.5 min-h-11">
                           Registrar pagamento
                         </button>
                       )}
                       <button onClick={() => alternarPagamentos(r)}
-                        className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 py-1">
+                        className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 min-h-11">
                         {pagamentos?.id === r.id ? 'Fechar histórico' : 'Pagamentos'}
                       </button>
                       {regimeEdit?.id !== r.id && (
                         <button onClick={() => setRegimeEdit({
                           id: r.id, regime: r.regime || 'pagante',
                           motivo: r.regime_motivo || '',
-                          ate: r.cortesia_ate ? String(r.cortesia_ate).slice(0, 10) : '',
+                          ate: diaDoBanco(r.cortesia_ate),
                         })}
-                          className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 py-1">
+                          className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 min-h-11">
                           {rotuloRegime(r.regime) ? 'Mudar regime' : 'Tornar cortesia'}
                         </button>
                       )}
@@ -2460,14 +2564,23 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
 
                     {/* Registrar pagamento */}
                     {cobrando?.id === r.id && (
-                      <div className="bg-green-50 border border-green-200 rounded-lg p-2.5 space-y-2">
+                      <div id={`pagamento-${r.id}`} tabIndex={-1} role="group" aria-label={`Registrar pagamento de ${r.nome}`}
+                        className="bg-green-50 border border-green-200 rounded-lg p-2.5 space-y-2 outline-none">
                         <p className="text-xs font-bold text-green-900">Registrar pagamento</p>
+                        {/* ⚠️ O aviso é de outra coisa (22/12/2026): registrar aqui
+                            daria 30 dias por um Pix que não era da mensalidade. */}
+                        {r.aviso_pagamento_em && avisoDe(r).aParte && (
+                          <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                            O aviso deste cliente é de <strong>{avisoDe(r).texto}</strong>, não da mensalidade. Se foi esse o Pix,
+                            não registre aqui: toque em &ldquo;recebi&rdquo;, em Desconto e cobrança à parte.
+                          </p>
+                        )}
                         <div className="flex gap-2">
-                          {PLANOS.map(pl => (
+                          {planosDaConta(r).map(pl => (
                             <button key={pl.id}
-                              onClick={() => setCobrando(v => ({ ...v, plano: pl.id, valor: String(valorCobranca(r, pl, v.incluiEncargo, v.incluiImpressora)), dias: String(pl.dias) }))}
+                              onClick={() => mudarCobranca(r, { planoId: pl.id })}
                               aria-pressed={cobrando.plano === pl.id}
-                              className={`flex-1 text-xs font-bold py-1.5 rounded border
+                              className={`flex-1 text-xs font-bold min-h-11 rounded border
                                 ${cobrando.plano === pl.id ? 'bg-polo-navy text-polo-gold border-polo-navy' : 'bg-white text-gray-600 border-gray-200'}`}>
                               {pl.label}
                             </button>
@@ -2487,7 +2600,8 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                               className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm bg-white" />
                           </div>
                         </div>
-                        {extrasDe(r) > 0 && (
+                        {/* com contrato o valor é a parcela, que não muda sozinha */}
+                        {extrasDe(r) > 0 && !(Number(r.parcela_contrato) > 0) && (
                           <p className="text-xs text-gray-600">
                             O valor já inclui {extrasDe(r)} aparelho(s) a mais (R$ {fmtPreco(ADICIONAL_APARELHO)} cada, por mês).
                           </p>
@@ -2495,10 +2609,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                         {encargos[r.id] && (
                           <label className="flex items-start gap-2 text-xs text-gray-700">
                             <input type="checkbox" checked={!!cobrando.incluiEncargo} className="mt-0.5"
-                              onChange={e => {
-                                const inclui = e.target.checked;
-                                setCobrando(v => ({ ...v, incluiEncargo: inclui, valor: String(valorCobranca(r, planoPorId(v.plano), inclui, v.incluiImpressora)) }));
-                              }} />
+                              onChange={e => mudarCobranca(r, { incluiEncargo: e.target.checked })} />
                             <span>
                               Este pagamento inclui os juros de atraso de R$ {fmtPreco(encargos[r.id].valor)}.
                               Ao registrar, os juros são dados como pagos.
@@ -2508,10 +2619,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                         {parcelaDasImpressoras(impressoras[r.id]).total > 0 && (
                           <label className="flex items-start gap-2 text-xs text-gray-700">
                             <input type="checkbox" checked={!!cobrando.incluiImpressora} className="mt-0.5"
-                              onChange={e => {
-                                const inclui = e.target.checked;
-                                setCobrando(v => ({ ...v, incluiImpressora: inclui, valor: String(valorCobranca(r, planoPorId(v.plano), v.incluiEncargo, inclui)) }));
-                              }} />
+                              onChange={e => mudarCobranca(r, { incluiImpressora: e.target.checked })} />
                             <span>
                               Este pagamento inclui a parcela da impressora: R$ {fmtPreco(parcelaDasImpressoras(impressoras[r.id]).total)}
                               {' '}({parcelaDasImpressoras(impressoras[r.id]).linhas.map(l => `${l.numero} de ${l.de}`).join(', ')}).
@@ -2525,9 +2633,11 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                           className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm bg-white" />
                         <div className="flex gap-2">
                           <button onClick={() => setCobrando(null)}
-                            className="flex-1 text-xs font-semibold text-gray-600 border border-gray-200 rounded py-1.5 bg-white">Cancelar</button>
-                          <button onClick={() => registrarPagamento(r)}
-                            className="flex-1 text-xs font-bold text-white bg-green-700 rounded py-1.5">Registrar</button>
+                            className="flex-1 text-xs font-semibold text-gray-600 border border-gray-200 rounded min-h-11 bg-white">Cancelar</button>
+                          <button onClick={() => registrarPagamento(r)} disabled={!!gravando}
+                            className="flex-1 text-xs font-bold text-white bg-green-700 rounded min-h-11 disabled:opacity-50">
+                            {gravando === 'pagamento' ? 'Registrando…' : 'Registrar'}
+                          </button>
                         </div>
                       </div>
                     )}
@@ -2540,7 +2650,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                           {[['pagante', 'Paga'], ['cortesia', 'Cortesia'], ['parceiro', 'Parceiro']].map(([v, l]) => (
                             <button key={v} onClick={() => setRegimeEdit(x => ({ ...x, regime: v }))}
                               aria-pressed={regimeEdit.regime === v}
-                              className={`flex-1 text-xs font-bold py-1.5 rounded border
+                              className={`flex-1 text-xs font-bold min-h-11 rounded border
                                 ${regimeEdit.regime === v ? 'bg-polo-navy text-polo-gold border-polo-navy' : 'bg-white text-gray-600 border-gray-200'}`}>
                               {l}
                             </button>
@@ -2565,9 +2675,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                         </>)}
                         <div className="flex gap-2">
                           <button onClick={() => setRegimeEdit(null)}
-                            className="flex-1 text-xs font-semibold text-gray-600 border border-gray-200 rounded py-1.5 bg-white">Cancelar</button>
+                            className="flex-1 text-xs font-semibold text-gray-600 border border-gray-200 rounded min-h-11 bg-white">Cancelar</button>
                           <button onClick={() => salvarRegime(r)}
-                            className="flex-1 text-xs font-bold text-polo-gold bg-polo-navy rounded py-1.5">Salvar</button>
+                            className="flex-1 text-xs font-bold text-polo-gold bg-polo-navy rounded min-h-11">Salvar</button>
                         </div>
                       </div>
                     )}
@@ -2612,14 +2722,14 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                       CONSEGUIU usar. Números só, nunca conteúdo (M36). */}
                   <div className="px-4 py-2.5 border-b border-gray-50">
                     <button onClick={() => alternarUso(r)}
-                      className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 py-1">
+                      className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 min-h-11">
                       {uso?.id === r.id ? 'Fechar uso' : 'Uso da conta'}
                     </button>
                     {/* ⚠️ Ao lado do uso de propósito: as duas respondem "o que
                         andou acontecendo nesta conta" — uma pelo lado do
                         cliente, outra pelo nosso. */}
                     <button onClick={() => alternarLog(r)}
-                      className="ml-2 text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 py-1">
+                      className="ml-2 text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 min-h-11">
                       {log?.id === r.id ? 'Fechar registro' : 'O que fizemos aqui'}
                     </button>
                     {log?.id === r.id && (
@@ -2682,7 +2792,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                       é só onde se devolve. */}
                   <div className="px-4 py-2.5 border-b border-gray-50">
                     <button onClick={() => alternarHistorico(r)}
-                      className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 py-1">
+                      className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 min-h-11">
                       {historico?.id === r.id ? 'Fechar histórico' : 'Histórico e restaurar'}
                     </button>
                     {historico?.id === r.id && (
@@ -2710,7 +2820,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                                 </p>
                               </div>
                               <button onClick={() => restaurar(r, h)}
-                                className="text-xs font-bold text-polo-navy border border-gray-300 rounded-lg px-2 py-1 flex-shrink-0">
+                                className="text-xs font-bold text-polo-navy border border-gray-300 rounded-lg px-2 min-h-11 flex-shrink-0">
                                 Restaurar
                               </button>
                             </div>
@@ -2731,7 +2841,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                         <button onClick={() => setEditandoCadastro({
                           id: r.id, cnpj: r.cnpj || '', whatsapp: r.whatsapp || '',
                           cidade: r.cidade || '', uf: r.uf || '',
-                        })} className="text-xs text-gray-600 border border-gray-300 rounded px-1.5 py-0.5">
+                        })} className="text-xs text-gray-600 border border-gray-300 rounded px-1.5 min-h-11">
                           editar
                         </button>
                       )}
@@ -2764,9 +2874,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                         </div>
                         <div className="flex gap-2">
                           <button onClick={() => salvarCadastro(r)}
-                            className="text-xs font-bold bg-polo-navy text-polo-gold rounded px-3 py-1.5">Salvar</button>
+                            className="text-xs font-bold bg-polo-navy text-polo-gold rounded px-3 min-h-11">Salvar</button>
                           <button onClick={() => setEditandoCadastro(null)}
-                            className="text-xs text-gray-600 px-2">Cancelar</button>
+                            className="min-h-11 text-xs text-gray-600 px-2">Cancelar</button>
                         </div>
                         <p className="text-xs text-gray-500">Campo em branco não apaga o que já está gravado.</p>
                       </div>
@@ -2786,7 +2896,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                         const sel = (r.produto || 'completo') === id;
                         return (
                           <button key={id} onClick={() => mudarProduto(r, id)} disabled={sel}
-                            className={`text-xs font-bold rounded-lg px-2.5 py-1.5 border
+                            className={`text-xs font-bold rounded-lg px-2.5 min-h-11 border
                               ${sel ? 'bg-polo-navy text-polo-gold border-polo-navy' : 'text-polo-navy border-gray-300'}`}>
                             {produtoDe(id).label} · R$ {fmtPreco(produtoDe(id).precoMes)}
                           </button>
@@ -2795,17 +2905,22 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                     </div>
                   </div>
 
-                  {/* Ativar plano pago (após confirmar o Pix) */}
+                  {/* ⚠️ ATIVAR PLANO PAGO É REGISTRAR O PAGAMENTO (22/12/2026).
+                      Estes botões só somavam dias: o histórico ficava sem o
+                      pagamento, e a parcela da impressora e os juros, já pagos,
+                      voltavam no Pix do mês seguinte. Agora abrem o formulário
+                      do Financeiro com o plano, o valor e os dias. Dia de graça
+                      é a linha de baixo. */}
                   <div className="px-4 py-2.5 border-b border-gray-50">
                     <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Ativar plano pago</p>
                     <div className="flex flex-wrap items-center gap-1.5 mb-2">
                       {/* ⚠️ O preço mostrado é o DESTE restaurante. Com dois produtos,
                           "Semestral" sozinho não diz se o Pix esperado é R$1.458 ou
                           R$2.700 — e é aqui que o dono confere o que caiu na conta. */}
-                      {PLANOS.map(p => (
-                        <button key={p.id} onClick={() => liberarDias(r, p.dias)}
-                          className="text-xs font-bold text-polo-gold bg-polo-navy rounded-lg px-2.5 py-1.5">
-                          {p.label} (+{p.dias}d) · {brlAdmin(precoPlano(p, r.produto, extrasDe(r), descontoDe(r)))}
+                      {planosDaConta(r).map(p => (
+                        <button key={p.id} onClick={() => abrirCobranca(r, p.id)}
+                          className="text-xs font-bold text-polo-gold bg-polo-navy rounded-lg px-2.5 min-h-11">
+                          {p.label} (+{p.dias}d) · {brlAdmin(cobrancaDe(r, { planoId: p.id }).valor)}
                         </button>
                       ))}
                     </div>
@@ -2813,20 +2928,20 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                     <div className="flex flex-wrap items-center gap-1.5">
                       {[7, 14, 30, 90].map(d => (
                         <button key={d} onClick={() => liberarDias(r, d)}
-                          className="text-xs font-bold text-polo-navy border border-polo-navy rounded-lg px-2.5 py-1.5">
+                          className="text-xs font-bold text-polo-navy border border-polo-navy rounded-lg px-2.5 min-h-11">
                           +{d}d
                         </button>
                       ))}
                       <input aria-label="dias" type="number" min="1" max="400" inputMode="numeric" placeholder="dias"
                         value={diasCustom[r.id] || ''}
                         onChange={e => setDiasCustom(p => ({ ...p, [r.id]: e.target.value }))}
-                        className="w-16 border border-gray-200 rounded-lg px-2 py-1.5 text-xs" />
+                        className="w-16 border border-gray-200 rounded-lg px-2 text-xs min-h-11" />
                       <button onClick={() => {
                           const d = parseInt(diasCustom[r.id]);
                           if (!d || d < 1 || d > 400) { toast('Digite entre 1 e 400 dias.', 'aviso'); return; }
                           liberarDias(r, d);
                         }}
-                        className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-2.5 py-1.5">
+                        className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-2.5 min-h-11">
                         Liberar
                       </button>
                     </div>
@@ -2841,15 +2956,15 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                     <div className="flex flex-wrap items-center gap-1.5">
                       <input type="date"
                         aria-label={`Data de vencimento de ${r.nome}`}
-                        value={vencCustom[r.id] ?? (r.assinatura_ate ? String(r.assinatura_ate).slice(0, 10) : '')}
+                        value={vencCustom[r.id] ?? diaDoBanco(r.assinatura_ate)}
                         onChange={e => setVencCustom(p => ({ ...p, [r.id]: e.target.value }))}
                         className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs" />
-                      <button onClick={() => definirVencimento(r, vencCustom[r.id] ?? (r.assinatura_ate ? String(r.assinatura_ate).slice(0, 10) : ''))}
-                        className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-2.5 py-1.5">
+                      <button onClick={() => definirVencimento(r, vencCustom[r.id] ?? diaDoBanco(r.assinatura_ate))}
+                        className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-2.5 min-h-11">
                         Gravar data
                       </button>
                       <button onClick={() => definirVencimento(r, '')}
-                        className="text-xs font-bold text-red-700 border border-red-300 rounded-lg px-2.5 py-1.5">
+                        className="text-xs font-bold text-red-700 border border-red-300 rounded-lg px-2.5 min-h-11">
                         Tirar assinatura
                       </button>
                     </div>
@@ -2860,7 +2975,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                       que se conta agora são os APARELHOS (bloco acima). */}
                   <div className="px-4 py-2.5 border-b border-gray-50 flex items-center justify-end gap-2">
                     <button onClick={() => alternarBloqueio(r)}
-                      className={`text-xs font-bold rounded-lg px-2.5 py-1.5 ${r.bloqueado ? 'bg-green-600 text-white' : 'bg-red-100 text-red-700'}`}>
+                      className={`text-xs font-bold rounded-lg px-2.5 min-h-11 ${r.bloqueado ? 'bg-green-600 text-white' : 'bg-red-100 text-red-700'}`}>
                       {r.bloqueado ? 'Reativar conta' : 'Suspender conta'}
                     </button>
                   </div>
@@ -2899,7 +3014,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                         onChange={e => setNotasLocal(p => ({ ...p, [r.id]: e.target.value }))}
                         className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs" />
                       <button onClick={() => salvarNotas(r)}
-                        className="text-xs font-semibold text-gray-600 border border-gray-200 rounded-lg px-2.5">Salvar</button>
+                        className="min-h-11 text-xs font-semibold text-gray-600 border border-gray-200 rounded-lg px-2.5">Salvar</button>
                     </div>
                   </div>
 

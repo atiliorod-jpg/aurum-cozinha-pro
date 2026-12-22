@@ -14,7 +14,8 @@ import { limparCacheLocal } from '../../lib/cache';
 
 const H = 60 * 60 * 1000;
 const D = 24 * H;
-const ler = (caminho) => readFileSync(new URL(caminho, import.meta.url), 'utf8');
+// sem o \r do Windows: a cópia do projeto pode vir com ele, e a busca é por \n
+const ler = (caminho) => readFileSync(new URL(caminho, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 describe('sem internet: até 72 horas depois da última confirmação', () => {
   const confirmadoEm = Date.parse('2026-09-23T10:00:00Z');

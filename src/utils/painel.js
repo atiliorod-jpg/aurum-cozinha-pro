@@ -11,7 +11,7 @@
 //  (quem precisa de atenção, quanto a operação fatura), não desenho de tela.
 // =====================================================================
 
-import { statusRestaurante, mensalCombinado, descontoDaLinha } from './assinatura';
+import { statusRestaurante, mensalCombinado, descontoDaLinha, PLANOS, precoPlano, parcelaDasImpressoras } from './assinatura';
 
 // Aviso primeiro: é o único caso em que o CLIENTE está esperando resposta —
 // ele avisou que pagou e está olhando para uma conta que ainda não liberou.
@@ -25,10 +25,66 @@ import { statusRestaurante, mensalCombinado, descontoDaLinha } from './assinatur
 // só entra no QR do cliente depois do toque.
 // ⚠️ O PIX DO APARELHO A MAIS (M64) junto do aviso de pagamento: há um
 // aparelho PARADO na tela de espera até a Aurum confirmar.
-const ORDEM = { aviso: 0, aparelho: 1, feedback: 2, atraso: 3, teste: 4, vencido: 5 };
+// ⚠️ CADASTRO NOVO logo em seguida (22/12/2026): quem se cadastra sozinho cai
+// na tela "Falta liberarmos o seu acesso" e espera. O painel não dizia nada:
+// nem a fila, nem os números, e o selo do cartão era "Vencido".
+const ORDEM = { aviso: 0, aparelho: 1, novo: 2, feedback: 3, atraso: 4, teste: 5, vencido: 6 };
 
 /** Quantos dias antes do fim do teste a conta entra na fila. */
 export const DIAS_TESTE_ACABANDO = 2;
+/**
+ * Por quantos dias um cadastro sem liberação fica na fila. Depois disso é gente
+ * que desistiu: continua no placar ("Falta liberar"), mas uma fila com item que
+ * nunca sai é uma fila que se aprende a ignorar.
+ */
+export const DIAS_CADASTRO_NOVO = 30;
+
+/**
+ * As situações do placar: a chave do filtro e o rótulo. O selo do filtro ligado
+ * usa a mesma lista — cortesia não estava na dele, e o selo saía só com o X.
+ */
+export const SITUACOES = [
+  ['pagantes', 'Pagando'], ['teste', 'Em teste'], ['aguardando', 'Falta liberar'],
+  ['vencidos', 'Vencidos'], ['bloqueados', 'Suspensos'], ['cortesia', 'Cortesia'],
+];
+
+// ─────────────────────────────────────────────────────────────────────
+//  Os recados dos clientes (22/12/2026)
+//
+//  ⚠️ O QUE IMPORTA É QUEM FALOU POR ÚLTIMO. A tela perguntava se a Aurum já
+//  tinha respondido alguma vez (`resposta`, que nunca volta a ficar vazia), e a
+//  segunda mensagem do cliente ia para "Aguardando o cliente": ele esperando a
+//  Aurum, a Aurum esperando por ele.
+// ─────────────────────────────────────────────────────────────────────
+const falasDe = (f) => (Array.isArray(f?.mensagens) ? f.mensagens : []);
+
+/** Em que aba o recado fica: 'abertos' (espera a Aurum), 'respondidos' ou 'resolvidos'. */
+export function abaDoFeedback(f) {
+  if (f?.status === 'resolvido') return 'resolvidos';
+  // 'novo' é o que o banco grava quando o cliente escreve, e o que o "Reabrir"
+  // grava aqui; responder troca para 'visto'.
+  if (f?.status === 'novo') return 'abertos';
+  const falas = falasDe(f);
+  const ultimo = falas.length ? falas[falas.length - 1]?.de : (f?.resposta ? 'aurum' : 'cliente');
+  return ultimo === 'aurum' ? 'respondidos' : 'abertos';
+}
+
+/**
+ * O recado em uma linha, para a fila: { rotulo, texto, quando }. Vale a última
+ * mensagem do cliente; sem conversa, o que ele escreveu no formulário (cada tipo
+ * tem o seu campo: BotaoFeedback.jsx). Procurava-se `mensagem` e `texto`, que
+ * nenhum formulário manda, e a fila dizia "sem texto" para todos.
+ */
+export function resumoDoFeedback(f) {
+  const d = f?.dados || {};
+  const ultima = falasDe(f).filter(m => m?.de === 'cliente').pop();
+  const texto = String(ultima?.texto || d.aconteceu || d.pedido || d.ideia || d.onde || d.porque || '').replace(/\s+/g, ' ').trim();
+  return {
+    rotulo: { bug: 'Problema', pedido: 'Pedido', sugestao: 'Sugestão' }[f?.tipo] || 'Recado',
+    texto: texto.length > 70 ? `${texto.slice(0, 69).trimEnd()}…` : texto,
+    quando: new Date(ultima?.em || f?.created_at || 0).getTime(),
+  };
+}
 
 /**
  * A fila de trabalho do dia.
@@ -46,31 +102,40 @@ export function filaDoPainel(restaurantes, agora = Date.now(), feedbacks = []) {
   // Uma fila que diz "o que fazer hoje" e omite metade do que há para fazer
   // é pior que fila nenhuma: ela ensina a confiar num número incompleto.
   for (const f of feedbacks || []) {
-    if (f?.status === 'resolvido') continue;
+    // já respondido espera o cliente: não é coisa para hoje
+    if (abaDoFeedback(f) !== 'abertos') continue;
     itens.push({
       // `restaurante_nome` é como a RPC `feedback_todos` (M15) devolve.
       r: { id: f.restaurante_id, nome: f.restaurante_nome || 'Restaurante' },
       tipo: 'feedback',
-      quando: new Date(f.created_at || 0).getTime(),
+      quando: resumoDoFeedback(f).quando,
       feedback: f,
     });
   }
 
   for (const r of restaurantes || []) {
     const st = statusRestaurante(r, agora);
-    // ⚠️ CORTESIA NÃO ENTRA NA FILA. É o ponto do regime existir: sem isso, a
-    // conta que a Aurum decidiu não cobrar apareceria todo dia entre as que
-    // precisam de cobrança — e uma fila com item que nunca sai é uma fila que
-    // se aprende a ignorar inteira.
-    if (st.tipo === 'cortesia') continue;
     // ⚠️ O AVISO VALE MESMO COM A CONTA ATIVA, e é de propósito: quem paga
     // adiantado avisa antes de vencer. Descartar o aviso porque "está em dia"
     // deixaria o cliente esperando confirmação que nunca vem.
+    // ⚠️ E VALE NA CORTESIA (22/12/2026). O piloto em cortesia até o dia 31 que
+    // pagava no dia 28 não aparecia aqui: a cortesia acabava, a conta era
+    // bloqueada, e só então o aviso surgia. O mesmo com o Pix do aparelho.
     if (r.aviso_pagamento_em) {
       itens.push({ r, tipo: 'aviso', quando: new Date(r.aviso_pagamento_em).getTime() });
     }
     for (const a of r.aparelhos || []) {
       if (a?.pedido_em) itens.push({ r, tipo: 'aparelho', quando: new Date(a.pedido_em).getTime(), aparelho: a });
+    }
+    // ⚠️ DAQUI PARA BAIXO É COBRANÇA, E CORTESIA NÃO SE COBRA. É o ponto do
+    // regime existir: sem isso, a conta que a Aurum decidiu não cobrar
+    // apareceria todo dia entre as que precisam de cobrança — e uma fila com
+    // item que nunca sai é uma fila que se aprende a ignorar inteira.
+    if (st.tipo === 'cortesia') continue;
+    // quem já avisou que pagou está na fila por esse aviso: uma linha só
+    if (st.tipo === 'aguardando' && !r.aviso_pagamento_em) {
+      const criado = new Date(r.created_at || 0).getTime();
+      if (agora - criado <= DIAS_CADASTRO_NOVO * 86400000) itens.push({ r, tipo: 'novo', quando: criado });
     }
     if (st.tipo === 'teste' && st.diasRestantes <= DIAS_TESTE_ACABANDO) {
       itens.push({ r, tipo: 'teste', quando: st.ate });
@@ -85,6 +150,65 @@ export function filaDoPainel(restaurantes, agora = Date.now(), feedbacks = []) {
   return itens.sort((a, b) => ORDEM[a.tipo] - ORDEM[b.tipo] || a.quando - b.quando);
 }
 
+// ─────────────────────────────────────────────────────────────────────
+//  O próximo pagamento da conta: plano, dias e valor (22/12/2026)
+//
+//  ⚠️ É A CONTA DO PIX QUE O CLIENTE VÊ (src/pages/Pagamento.jsx). A fila, os
+//  botões de "Ativar plano pago" e o "Registrar pagamento" saem todos daqui: o
+//  número que o dono procura no extrato tem de ser o que o cliente pagou.
+// ─────────────────────────────────────────────────────────────────────
+
+const temContrato = (r) => Number(r?.parcela_contrato) > 0;
+// Contrato parcelado não escolhe plano: é a parcela, e ela vale 30 dias.
+const PARCELA_DO_CONTRATO = { id: 'mensal', label: 'Parcela do contrato', meses: 1, dias: 30, desconto: 0 };
+
+/** Os planos que o painel oferece a esta conta (com contrato, só a parcela). */
+export const planosDaConta = (r) => (temContrato(r) ? [PARCELA_DO_CONTRATO] : PLANOS);
+
+// ⚠️ O AVISO GUARDA UM TEXTO, NÃO SÓ PLANO (22/12/2026). O "Já paguei" da
+// cobrança à parte manda "cobrança à parte" no mesmo campo, e `planoPorId`
+// devolve o mensal para o que não conhece: um Pix de R$ 150 de outra coisa
+// chegava à fila como a mensalidade, com 30 dias prontos para liberar.
+// Aviso antigo, sem nada escrito, era sempre o mensal.
+const textoDoAviso = (r) => String(r?.aviso_pagamento_plano || 'mensal').trim();
+const planoDoAviso = (r) => PLANOS.find(p => p.id === textoDoAviso(r)) || null;
+
+/**
+ * O que esta conta paga agora: { plano, valor, incluiEncargo, incluiImpressora }.
+ *
+ * `encargo` e `impressoras` são os da conta. Sem `planoId`, vale o plano da
+ * impressora em pagamento (a tela do cliente só oferece esse), depois o do
+ * aviso, depois o mensal. Os juros e a parcela da impressora entram sempre que
+ * existem; passar `false` tira — o cliente pagou só a mensalidade.
+ *
+ * ⚠️ COM CONTRATO, A FORMA DA IMPRESSORA NÃO MUDA O PLANO. Vendida no anual,
+ * ela fazia o painel sugerir R$ 1.638,92 e 365 dias para quem tinha pago a
+ * parcela do mês mais a impressora (R$ 659,90).
+ */
+export function cobrancaDaConta(r, { encargo, impressoras, planoId, incluiEncargo = true, incluiImpressora = true } = {}) {
+  const daImpressora = parcelaDasImpressoras(impressoras);
+  const id = planoId || daImpressora.forma || planoDoAviso(r)?.id;
+  const planos = planosDaConta(r);
+  const plano = planos.find(p => p.id === id) || planos[0];
+  const comEncargo = !!encargo && incluiEncargo;
+  const comImpressora = daImpressora.total > 0 && incluiImpressora;
+  const base = temContrato(r) ? Number(r.parcela_contrato)
+    : precoPlano(plano, r?.produto, r?.aparelhos_extras, descontoDaLinha(r));
+  const valor = base + (comEncargo ? Number(encargo.valor) || 0 : 0) + (comImpressora ? daImpressora.total : 0);
+  return { plano, valor: Math.round(valor * 100) / 100, incluiEncargo: comEncargo, incluiImpressora: comImpressora };
+}
+
+/**
+ * O aviso "Já paguei" como a fila e o cartão mostram: { aParte, texto, valor }.
+ * `aParte`: o Pix foi de outra coisa, não do plano. Aí não há valor — quem sabe
+ * quanto era é a lista de cobranças à parte do cliente.
+ */
+export function avisoDaConta(r, contas = {}) {
+  if (!planoDoAviso(r)) return { aParte: true, texto: textoDoAviso(r), valor: null };
+  const { plano, valor } = cobrancaDaConta(r, contas);
+  return { aParte: false, texto: plano.label.toLowerCase(), valor };
+}
+
 /**
  * Os números do negócio.
  *
@@ -96,7 +220,7 @@ export function filaDoPainel(restaurantes, agora = Date.now(), feedbacks = []) {
  * número responde "quanto deveria entrar", nunca "quanto entrou".
  */
 export function numerosDoPainel(restaurantes, agora = Date.now()) {
-  const n = { total: 0, pagantes: 0, teste: 0, vencidos: 0, bloqueados: 0, cortesia: 0, mrr: 0 };
+  const n = { total: 0, pagantes: 0, teste: 0, aguardando: 0, vencidos: 0, bloqueados: 0, cortesia: 0, mrr: 0 };
   for (const r of restaurantes || []) {
     n.total++;
     const st = statusRestaurante(r, agora);
@@ -112,6 +236,7 @@ export function numerosDoPainel(restaurantes, agora = Date.now()) {
       continue;
     }
     if (st.tipo === 'teste') { n.teste++; continue; }
+    if (st.tipo === 'aguardando') { n.aguardando++; continue; }
     // ⚠️ Contrato em atraso conta como VENCIDO no número do topo: o dinheiro
     // já venceu, e é o número que manda cobrar. O acesso aberto (tolerância)
     // é detalhe do cartão, não do placar.
@@ -135,6 +260,7 @@ export function passaNoFiltro(r, situacao, agora = Date.now()) {
   const st = statusRestaurante(r, agora).tipo;
   if (situacao === 'pagantes') return st === 'assinatura';
   if (situacao === 'teste') return st === 'teste';
+  if (situacao === 'aguardando') return st === 'aguardando';
   if (situacao === 'vencidos') return st === 'vencido' || st === 'atraso';
   if (situacao === 'bloqueados') return st === 'bloqueado';
   if (situacao === 'cortesia') return st === 'cortesia';

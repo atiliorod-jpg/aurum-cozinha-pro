@@ -10,6 +10,7 @@ import {
   PRODUTOS, IMPRESSORA_PARCELADA, totalDaImpressora, impressoraEmPagamento,
   parcelaDasImpressoras, saldoDaImpressora, precoPlano, planoPorId, ADICIONAL_APARELHO,
 } from '../assinatura';
+import { cobrancaDaConta } from '../painel';
 
 const ler = (caminho) => readFileSync(new URL(caminho, import.meta.url), 'utf8');
 const imp = (extra = {}) => ({
@@ -91,7 +92,11 @@ describe('as telas usam a mesma conta', () => {
   });
 
   it('o registro de pagamento soma a parcela e só avança a impressora se a caixa dizia que ela veio junto', () => {
-    expect(adm).toMatch(/const imp = incluiImpressora \? parcelaDasImpressoras\(impressoras\[r\.id\]\)\.total : 0;/);
+    // ⚠️ 22/12/2026: a conta saiu do Admin para utils/painel.js. Aqui se lia o
+    // texto do código; agora se confere o resultado. A regra é a mesma.
+    const conta = { produto: 'etiquetas' };
+    expect(cobrancaDaConta(conta, { impressoras: [imp()] }).valor).toBe(159.9);
+    expect(cobrancaDaConta(conta, { impressoras: [imp()], incluiImpressora: false }).valor).toBe(99.9);
     expect(adm).toMatch(/if \(c\.incluiImpressora && parcelaDasImpressoras\(impressoras\[r\.id\]\)\.total > 0\) \{/);
     expect(adm).toMatch(/supabase\.rpc\('pagar_parcela_impressora', \{ p_restaurante: r\.id \}\)/);
   });
