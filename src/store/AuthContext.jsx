@@ -1,5 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
+import { eContaDaAurum } from '../lib/superAdmin';
+import { erroDaTrocaDeSenha, erroDoPedidoDeCodigo } from '../utils/erroDaSenha';
 import { nomeDoAparelho, decidirAparelho, lerAparelhoGuardado, guardarAparelho, INTERVALO_APARELHO_MS, INTERVALO_ESPERANDO_MS } from '../lib/aparelhos';
 import { emailDeLogin } from '../utils/contas';
 import { limparCacheLocal, cacheGet, cacheSet } from '../lib/cache';
@@ -17,6 +19,9 @@ import {
 // (502/503/504) o Supabase devolve a mensagem "{}". Vira falha de rede, e a
 // tela pergunta se é a internet ou o servidor (utils/conexao.js).
 const mensagemDoErroAuth = (error) => (error?.name === 'AuthRetryableFetchError' ? FALHA_DE_REDE : error?.message);
+
+// a troca de senha pediu o código do e-mail: ver utils/erroDaSenha.js
+export { SENHA_PRECISA_CODIGO } from '../utils/erroDaSenha';
 
 // ⚠️ ESTES TRÊS SÃO NÍVEIS DE SEGURANÇA, não rótulos. Estão numa trava da
 // tabela `perfis` e em mais de cem verificações das regras de acesso do banco
@@ -302,7 +307,7 @@ export function AuthProvider({ children }) {
       setConfirmacao({ confirmadoEm: inst.confirmadoEm || null, desvioMs: inst.desvioMs || 0, semInternet: true });
     } else {
       setSessao({ usuarioId: userId, email, nome: null, cargo: null, restauranteId: null, semConexao: true,
-        eSuperAdmin: email === 'atiliopinpolho@gmail.com', ts: Date.now() });
+        eSuperAdmin: eContaDaAurum(userId), ts: Date.now() });
       setUsuarios([]);
     }
     setCarregando(false);
@@ -431,7 +436,7 @@ export function AuthProvider({ children }) {
         // (id nulo = a principal). Quem define é a conta dona.
         unidadeFixa:      unidadeFixaDe(perfil),
         ...doRestaurante,
-        eSuperAdmin:      email === 'atiliopinpolho@gmail.com',
+        eSuperAdmin:      eContaDaAurum(userId),
         ts:               Date.now(),
       };
       if (saiu()) return false;
@@ -446,7 +451,7 @@ export function AuthProvider({ children }) {
       else if (usarInst) setConfirmacao({ confirmadoEm: usarInst.confirmadoEm || null, desvioMs: usarInst.desvioMs || 0, semInternet: true });
     } else {
       // Auth criado mas perfil ainda não existe (setup incompleto)
-      setSessao({ usuarioId: userId, email, nome: null, cargo: null, restauranteId: null, eSuperAdmin: email === 'atiliopinpolho@gmail.com', ts: Date.now() });
+      setSessao({ usuarioId: userId, email, nome: null, cargo: null, restauranteId: null, eSuperAdmin: eContaDaAurum(userId), ts: Date.now() });
       setUsuarios([]);
     }
     setCarregando(false);
@@ -1130,10 +1135,20 @@ export function AuthProvider({ children }) {
   }, [sessao]);
 
   // ── Definir/trocar a própria senha ───────────────────────────
-  const atualizarSenha = useCallback(async (novaSenha) => {
+  //
+  // ⚠️ DEPOIS DE 24 H, SÓ COM O CÓDIGO DO E-MAIL (21/12/2026). A "troca segura
+  // de senha" está LIGADA no Supabase: quem entrou há mais de 24 h só troca a
+  // senha com um código que o Supabase manda para o e-mail da conta. No jeito
+  // do Magurō o login da casa fica aberto no aparelho por semanas, então
+  // "Trocar senha" da Administração falhava SEMPRE, com uma mensagem em
+  // inglês. A trava é boa (quem pega o aparelho da cozinha não troca a senha
+  // do dono): o app só precisava pedir o código. Ver pedirCodigoDaSenha.
+  // A recuperação por e-mail nunca cai aqui: o link cria uma sessão nova.
+  const atualizarSenha = useCallback(async (novaSenha, codigo) => {
     if (sessao?.demo) return 'Indisponível na demonstração.';
-    const { error } = await supabase.auth.updateUser({ password: novaSenha });
-    if (error) return mensagemDoErroAuth(error);
+    const nonce = String(codigo ?? '').trim();
+    const { error } = await supabase.auth.updateUser(nonce ? { password: novaSenha, nonce } : { password: novaSenha });
+    if (error) return erroDaTrocaDeSenha(error) || mensagemDoErroAuth(error);
     setRecuperando(false);
     // ⚠️ AVISA AS OUTRAS ABAS. O app é instalável, então o link do e-mail abre
     // em DOIS lugares no celular: a aba do navegador e a janela do app já
@@ -1156,6 +1171,16 @@ export function AuthProvider({ children }) {
     }
     return null;
   }, [sessao, carregarPerfil]);
+
+  // Manda o código de 6 números para o e-mail da conta (ver atualizarSenha).
+  // ⚠️ O Supabase aceita um pedido por minuto por conta, e o e-mail sai da
+  // mesma cota dos outros (30 por hora no projeto inteiro).
+  const pedirCodigoDaSenha = useCallback(async () => {
+    if (sessao?.demo) return 'Indisponível na demonstração.';
+    const { error } = await supabase.auth.reauthenticate();
+    if (!error) return null;
+    return erroDoPedidoDeCodigo(error) || mensagemDoErroAuth(error);
+  }, [sessao]);
 
   // ── Administração com senha: o que vale AGORA neste aparelho ───────────
   const idDaSessao = sessao ? (sessao.demo ? 'demo' : sessao.usuarioId) : null;
@@ -1326,7 +1351,7 @@ export function AuthProvider({ children }) {
       // ⚠️ a sessão EFETIVA (ver sessaoEfetiva): o cargo segue a Administração
       sessao: sessaoEfetiva, carregando, usuarios, recuperando, erroDoLink: erroNaURL,
       convites, carregarConvites, revogarConvite,
-      login, logout, entrarDemo, esqueceuSenha, atualizarSenha,
+      login, logout, entrarDemo, esqueceuSenha, atualizarSenha, pedirCodigoDaSenha,
       criarPrimeiroAdmin, reenviarConfirmacao, cadastroPendenteErro,
       criarConvite, usarConvite, alterarCargo,
       desativarUsuario, reativarUsuario, avisarPagamento,
@@ -1346,7 +1371,7 @@ export function AuthProvider({ children }) {
     // componente na lista não faz o memo recalcular — só engana quem lê.
     sessaoEfetiva, carregando, usuarios, recuperando,
     convites, carregarConvites, revogarConvite, login, logout,
-    entrarDemo, esqueceuSenha, atualizarSenha, criarPrimeiroAdmin, reenviarConfirmacao,
+    entrarDemo, esqueceuSenha, atualizarSenha, pedirCodigoDaSenha, criarPrimeiroAdmin, reenviarConfirmacao,
     cadastroPendenteErro, criarConvite, usarConvite, alterarCargo, desativarUsuario,
     reativarUsuario, avisarPagamento, criarConta, trocarSenhaDe, removerConta,
     definirApelido, temPermissao, impersonando, verComoRestaurante, sairImpersonacao,

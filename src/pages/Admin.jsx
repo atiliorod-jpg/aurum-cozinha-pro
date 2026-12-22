@@ -15,8 +15,8 @@ import { formatarCNPJ, formatarTelefone, UFS } from '../utils/documentos';
 import Icon from '../components/Icons';
 import { plural, fmtDataDoBanco, hoje } from '../utils/formatters';
 import { textoDaFalhaDeRede } from '../utils/conexao';
+import { eContaDaAurum } from '../lib/superAdmin';
 
-const SUPER_ADMIN_EMAIL = 'atiliopinpolho@gmail.com';
 
 // dia sozinho (coluna `date`) sem voltar um dia no Brasil — ver fmtDataDoBanco
 const dataBR = fmtDataDoBanco;
@@ -1422,7 +1422,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
             <p className="text-sm font-bold text-red-700">Sem acesso aos dados ({erro})</p>
             <p className="text-xs text-red-600">
               Confira no README a ordem dos scripts SQL (migrations 1–11) e as policies do super-admin
-              (e-mail {SUPER_ADMIN_EMAIL}) no Supabase.
+              (a conta da Aurum, com a verificação em duas etapas) no Supabase.
             </p>
           </div>
         )}
@@ -2249,7 +2249,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os tablets do
                               {/* ⚠️ SÓ A CONTA DONA, e nunca a da Aurum — a
                                   função recusa as duas de novo; aqui só não
                                   mostra um botão que daria erro. */}
-                              {u.cargo === 'diretoria' && u.email && u.email !== SUPER_ADMIN_EMAIL && trocaEmail?.id !== u.id && (
+                              {u.cargo === 'diretoria' && u.email && !eContaDaAurum(u.id) && trocaEmail?.id !== u.id && (
                                 <button onClick={() => setTrocaEmail({ id: u.id, email: '', repetir: '' })}
                                   className="text-xs font-semibold text-polo-navy underline underline-offset-2">
                                   trocar e-mail

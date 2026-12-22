@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Botao from '../Botao';
-import { useAuth } from '../../store/AuthContext';
+import { useAuth, SENHA_PRECISA_CODIGO } from '../../store/AuthContext';
 
 const MIN = 8; // o mesmo mínimo do projeto (C3, scripts/travas-de-senha.mjs)
 
@@ -18,27 +18,51 @@ const MIN = 8; // o mesmo mínimo do projeto (C3, scripts/travas-de-senha.mjs)
  * Contas da equipe — é assim que ele tira alguém que saiu. E o super-admin no
  * modo suporte não vê o cartão: ali a sessão é a DELE, e o cartão trocaria a
  * senha da Aurum a partir da tela do cliente.
+ *
+ * ⚠️ CÓDIGO DO E-MAIL (21/12/2026). Com o login aberto há mais de 24 h, o
+ * Supabase só troca a senha com um código mandado ao e-mail da conta (a
+ * "troca segura" está ligada). O cartão pede o código na mesma tela e
+ * guarda as duas senhas digitadas: a pessoa só digita o código e confirma.
  */
 export default function CartaoMinhaSenha({ toast }) {
-  const { sessao, atualizarSenha } = useAuth();
+  const { sessao, atualizarSenha, pedirCodigoDaSenha } = useAuth();
   const [aberto, setAberto] = useState(false);
   const [senha, setSenha] = useState('');
   const [repetir, setRepetir] = useState('');
   const [ver, setVer] = useState(false);
   const [ocupado, setOcupado] = useState(false);
+  // o Supabase pediu o código do e-mail: a partir daqui o botão confirma com ele
+  const [pediuCodigo, setPediuCodigo] = useState(false);
+  const [codigo, setCodigo] = useState('');
 
   if (!sessao || sessao.demo || sessao.eSuperAdmin || sessao.cargo !== 'diretoria') return null;
 
-  const fechar = () => { setAberto(false); setSenha(''); setRepetir(''); setVer(false); };
+  const fechar = () => {
+    setAberto(false); setSenha(''); setRepetir(''); setVer(false);
+    setPediuCodigo(false); setCodigo('');
+  };
+
+  const mandarCodigo = async () => {
+    setOcupado(true);
+    const erro = await pedirCodigoDaSenha();
+    setOcupado(false);
+    if (erro) { toast(`O código não foi enviado: ${erro}`, 'erro'); return; }
+    setPediuCodigo(true);
+    toast('Mandamos um código para o e-mail da conta. Digite-o abaixo.', 'sucesso', { duracao: 7000 });
+  };
 
   const salvar = async () => {
     if (senha.length < MIN) { toast(`A senha precisa de ao menos ${MIN} caracteres.`, 'aviso'); return; }
     // ⚠️ DIGITADA DUAS VEZES: não existe "senha antiga" para conferir depois.
     // Um erro de digitação aqui tranca o dono fora da própria conta.
     if (senha !== repetir) { toast('As duas senhas não são iguais.', 'aviso'); return; }
+    if (pediuCodigo && !/^\d{6,10}$/.test(codigo.trim())) {
+      toast('Digite o código de números que chegou no e-mail.', 'aviso'); return;
+    }
     setOcupado(true);
-    const erro = await atualizarSenha(senha);
+    const erro = await atualizarSenha(senha, pediuCodigo ? codigo : undefined);
     setOcupado(false);
+    if (erro === SENHA_PRECISA_CODIGO) { await mandarCodigo(); return; }
     if (erro) { toast(`A senha não foi trocada: ${erro}`, 'erro'); return; }
     fechar();
     toast('Senha trocada. Use a nova no próximo acesso.', 'sucesso', { duracao: 7000 });
@@ -66,13 +90,24 @@ export default function CartaoMinhaSenha({ toast }) {
           <input type={ver ? 'text' : 'password'} autoComplete="new-password" value={repetir}
             onChange={e => setRepetir(e.target.value)} placeholder="Repita a nova senha"
             aria-label="Repita a nova senha" className={inputCls} />
+          {pediuCodigo && (
+            <div className="space-y-1">
+              <input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={10}
+                value={codigo} onChange={e => setCodigo(e.target.value.replace(/\D/g, ''))}
+                placeholder="Código do e-mail" aria-label="Código que chegou no e-mail" className={inputCls} />
+              <button type="button" onClick={mandarCodigo} disabled={ocupado}
+                className="text-sm font-semibold text-polo-navy underline min-h-11">
+                Mandar outro código
+              </button>
+            </div>
+          )}
           <label className="flex items-center gap-2 text-sm text-polo-tinta min-h-12">
             <input type="checkbox" checked={ver} onChange={e => setVer(e.target.checked)} />
             Mostrar o que estou digitando
           </label>
           <div className="flex gap-2">
             <Botao variante="secundario" tamanho="sm" onClick={fechar} disabled={ocupado}>Cancelar</Botao>
-            <Botao tamanho="sm" onClick={salvar} disabled={ocupado}>{ocupado ? 'Salvando…' : 'Salvar senha'}</Botao>
+            <Botao tamanho="sm" onClick={salvar} disabled={ocupado}>{ocupado ? 'Salvando…' : pediuCodigo ? 'Confirmar' : 'Salvar senha'}</Botao>
           </div>
         </div>
       )}
