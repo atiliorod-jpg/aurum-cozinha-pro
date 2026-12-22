@@ -34,6 +34,8 @@ import { produtoAtivo, soEtiquetas as ehSoEtiquetas } from './utils/produto';
 import Icon from './components/Icons';
 import FaixaTopo from './components/FaixaTopo';
 import { ComSenha } from './components/SenhaDaAdministracao';
+import BloqueioAssinatura from './components/BloqueioAssinatura';
+import CadastroIncompleto from './components/CadastroIncompleto';
 // Páginas pesadas carregam sob demanda (code-split): primeiro load menor no tablet
 // ⚠️ AS TELAS DO PLANO COMPLETO SÓ BAIXAM QUANDO ALGUÉM ABRE UMA DELAS.
 // Elas eram importadas direto, então o cliente do Aurum Etiquetas — que nunca
@@ -105,80 +107,6 @@ function BannerSuporte({ nome, podeMexer, onSair }) {
         Sair do modo suporte
       </button>
     </FaixaTopo>
-  );
-}
-
-// Tela cheia quando teste/assinatura venceram OU a conta foi suspensa —
-// só a página Assinatura fica acessível (dados sempre preservados)
-function BloqueioAssinatura({ podeAssinar, bloqueado, aguardando, eraAssinante = false, onSair }) {
-  // ⚠️ EXPORTAR PRECISA FUNCIONAR AQUI DENTRO. Os Termos prometem, em duas
-  // cláusulas, que a conta exporta a íntegra dos dados "a qualquer momento" e
-  // que, encerrada a relação, o cliente leva o que é dele. Só que o vencimento
-  // trancava TODAS as rotas menos a de pagamento — ou seja, a exportação
-  // sumia exatamente no momento em que o contrato mais a promete. Contrato que
-  // promete o que o app não faz é problema de verdade, não de texto.
-  //
-  // ⚠️ E ela funciona mesmo bloqueado porque o corte é de ESCRITA: os dados
-  // continuam no aparelho e o banco continua deixando ler.
-  const { exportarBackup } = useApp();
-  return (
-    <div className="min-h-screen bg-polo-navy flex flex-col items-center justify-center gap-4 p-6 text-center">
-      {/* ⚠️ TRÊS SITUAÇÕES DIFERENTES, e antes duas delas diziam a mesma coisa.
-          Desde a M41 a conta nasce SEM acesso, esperando a Aurum liberar — e
-          essa pessoa via "Seu período de teste terminou / continue de onde
-          parou", uma frase sobre um passado que ela não tem, logo depois de
-          pagar. Quem nunca entrou não é quem foi embora. */}
-      <span className="w-14 h-14 rounded-2xl bg-polo-gold/15 text-polo-gold flex items-center justify-center" aria-hidden="true"><Icon name={bloqueado ? 'cadeado' : aguardando ? 'suporte' : 'relogio'} size={28} /></span>
-      <p className="text-polo-gold font-bold text-lg">
-        {bloqueado ? 'Conta suspensa'
-          : aguardando ? 'Falta liberarmos o seu acesso'
-          // quem PAGOU e deixou vencer não fez "teste" nenhum (28/09/2026)
-          : eraAssinante ? 'Sua assinatura venceu'
-          : 'Seu período de teste terminou'}
-      </p>
-      <p className="text-white/80 text-sm max-w-xs">
-        {bloqueado
-          ? 'O acesso desta conta foi suspenso pela administração. Os seus dados estão guardados e seguros — fale com o suporte Aurum para reativar.'
-          : aguardando
-            ? 'Sua conta foi criada. Chame a Aurum no WhatsApp que liberamos na hora — normalmente em minutos, no horário comercial.'
-            : eraAssinante
-              ? 'Os seus dados estão guardados e seguros. Renove o plano para continuar exatamente de onde parou.'
-              : 'Os seus dados estão guardados e seguros. Assine o plano para continuar usando o sistema exatamente de onde parou.'}
-      </p>
-      {/* ⚠️ Quem está esperando precisa de um caminho, não de um botão de
-          pagar: ele já pagou, ou combinou de pagar. O caminho é o WhatsApp,
-          que é onde a venda acontece de verdade. */}
-      {aguardando && (
-        <a href="https://wa.me/5581998184489?text=Ol%C3%A1%21%20Criei%20minha%20conta%20no%20Aurum%20e%20preciso%20liberar%20o%20acesso."
-          target="_blank" rel="noopener noreferrer"
-          className="bg-polo-gold text-polo-navy font-bold px-6 py-3 rounded-xl min-h-11 flex items-center">
-          Falar com a Aurum no WhatsApp
-        </a>
-      )}
-      {/* ⚠️ NÃO CITE CAMINHO DE TELA no ramo de baixo. Antes dizia "assinar em
-          Configurações → Assinatura", e esse caminho não existe em nenhum dos
-          dois produtos: a Assinatura é um cartão da Administração, que só a
-          conta dona abre — justamente quem NÃO está lendo esta frase. Mandar a
-          pessoa procurar um menu que ela não alcança faz ela concluir que o
-          app está quebrado. */}
-      {aguardando ? null : podeAssinar ? (
-        <Link to="/pagamento" className="bg-polo-gold text-polo-navy font-bold px-6 py-2.5 rounded-xl">
-          Ver plano e assinar
-        </Link>
-      ) : (
-        <p className="text-white/80 text-xs max-w-xs">Só a conta dona do restaurante consegue assinar. Avise a diretoria para liberar o acesso.</p>
-      )}
-      <div className="flex flex-col items-center gap-2.5 mt-2 pt-4 border-t border-white/15 w-full max-w-xs">
-        <p className="text-white/70 text-xs">
-          Seus dados continuam seus. Baixe uma cópia quando quiser.
-        </p>
-        <button onClick={exportarBackup}
-          className="border border-white/40 text-white font-semibold text-xs px-5 py-2.5 rounded-xl min-h-11">
-          ↓ Baixar meus dados
-        </button>
-      </div>
-      <button onClick={onSair} className="text-white/70 text-xs underline underline-offset-2 mt-1">Sair da conta</button>
-    </div>
   );
 }
 
@@ -300,28 +228,7 @@ function Rotas() {
   // Conta autenticada mas sem perfil/cargo (cadastro interrompido).
   // Super-admin é exceção: acessa o painel mesmo sem restaurante próprio.
   if (!sessao.cargo && !sessao.eSuperAdmin) {
-    // ⚠️ Com a confirmação de e-mail ligada, o restaurante é criado quando a
-    // pessoa volta do link — e essa criação pode falhar (o CNPJ pode ter sido
-    // tomado no intervalo). Antes esta tela dizia sempre "peça um convite à
-    // diretoria", que para quem acabou de se cadastrar não quer dizer nada.
-    // Agora, quando há motivo conhecido, ele é mostrado.
-    const motivo = cadastroPendenteErro || '';
-    const cnpjTomado = /cnpj/i.test(motivo);
-    return (
-      <div className="min-h-screen bg-polo-navy flex flex-col items-center justify-center gap-4 p-6 text-center">
-        <p className="text-polo-gold font-bold text-lg">
-          {motivo ? 'Não consegui criar o restaurante' : 'Cadastro incompleto'}
-        </p>
-        <p className="text-white/80 text-sm max-w-xs">
-          {cnpjTomado
-            ? 'Já existe uma conta usando este CNPJ. Se o restaurante é seu, entre com a conta que já existe; se foi engano, fale com o suporte Aurum pelo WhatsApp.'
-            : motivo
-              ? `${motivo} Sua conta de acesso está criada — fale com o suporte Aurum pelo WhatsApp que resolvemos sem você perder nada.`
-              : 'Sua conta foi criada mas ainda não está vinculada a um restaurante. Saia e entre novamente, ou peça um novo convite à diretoria.'}
-        </p>
-        <button onClick={logout} className="bg-polo-gold text-polo-navy font-bold px-6 py-2.5 rounded-xl">Sair</button>
-      </div>
-    );
+    return <CadastroIncompleto motivo={cadastroPendenteErro || ''} aoTentar={reconfirmar} aoSair={logout} />;
   }
 
   // Teste de TESTE_DIAS dias: vencido → bloqueio visual (dados preservados).
@@ -340,12 +247,16 @@ function Rotas() {
   if (!plano.ok) {
     const bloqueado = plano.tipo === 'bloqueado';
     // conta suspensa: nem a página de assinatura resolve (reativação é com o suporte)
-    if (bloqueado) return <BloqueioAssinatura bloqueado podeAssinar={false} onSair={logout} />;
+    if (bloqueado) return <BloqueioAssinatura bloqueado onSair={logout} />;
+    // ⚠️ PAGAR PRECISA FUNCIONAR AQUI (22/12/2026, auditoria: acesso-1): a tela
+    // de pagamento pede a senha da Administração, como no resto do app. Antes
+    // exigia o cargo, que com a Administração fechada é sempre 'cozinha' —
+    // conta vencida não tinha como pagar.
     return (
       <Suspense fallback={<Splash />}>
       <Routes>
-        <Route path="/pagamento" element={temPermissao('gerencia') ? <Pagamento /> : <BloqueioAssinatura podeAssinar={false} onSair={logout} />} />
-        <Route path="*" element={<BloqueioAssinatura aguardando={plano.tipo === 'aguardando'} eraAssinante={!!sessao?.assinaturaAte} podeAssinar={temPermissao('gerencia')} onSair={logout} />} />
+        <Route path="/pagamento" element={<Restrito titulo="Planos e pagamento"><Pagamento /></Restrito>} />
+        <Route path="*" element={<BloqueioAssinatura aguardando={plano.tipo === 'aguardando'} eraAssinante={!!sessao?.assinaturaAte} onSair={logout} />} />
       </Routes>
       </Suspense>
     );

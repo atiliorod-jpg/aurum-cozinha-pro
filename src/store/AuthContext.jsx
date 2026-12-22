@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { supabase } from '../lib/supabase';
+import { supabase, clienteAvulso, soltarAvulso } from '../lib/supabase';
 import { eContaDaAurum } from '../lib/superAdmin';
 import { erroDaTrocaDeSenha, erroDoPedidoDeCodigo } from '../utils/erroDaSenha';
 import { nomeDoAparelho, decidirAparelho, lerAparelhoGuardado, guardarAparelho, INTERVALO_APARELHO_MS, INTERVALO_ESPERANDO_MS } from '../lib/aparelhos';
@@ -12,7 +12,7 @@ import { statusAssinatura } from '../utils/assinatura';
 import { FALHA_DE_REDE, textoDaFalhaDeRede, ehFalhaDeRede } from '../utils/conexao';
 import {
   cargoEfetivo, senhaAdmValida, ehFuncaoAusente, textoDaRecusa, SENHA_DA_DEMO, MINUTOS_PARADA_ADM,
-  ERROS_ANTES_DE_ESPERAR, SEGUNDOS_DE_ESPERA_DEMO, MIN_DIGITOS_ADM, MAX_DIGITOS_ADM,
+  ERROS_ANTES_DE_ESPERAR, SEGUNDOS_DE_ESPERA_DEMO, MIN_DIGITOS_ADM, MAX_DIGITOS_ADM, PROVA_VENCEU, provaVencida,
 } from '../utils/senhaAdministracao';
 
 // ⚠️ SERVIDOR FORA DO AR (03/11/2026): com o projeto pausado ou acordando
@@ -138,8 +138,10 @@ const lerNivelDoLogin = async () => {
 async function sairDoSupabase() {
   // ⚠️ A VAGA DO APARELHO VOLTA NA HORA (M64): avisa o banco antes de sair.
   // Sem internet, segue sem esperar — a vaga se solta sozinha em 30 dias.
+  // A Administração deste aparelho fecha no banco junto.
   await Promise.race([
-    Promise.resolve(supabase.rpc('sair_do_aparelho')).catch(() => null),
+    Promise.all(['sair_do_aparelho', 'fechar_administracao']
+      .map(f => Promise.resolve(supabase.rpc(f)).catch(() => null))),
     new Promise(r => setTimeout(r, 1500)),
   ]);
   // ⚠️ SÓ ESTE APARELHO (scope 'local', 24/11/2026). O padrão do Supabase é
@@ -159,22 +161,39 @@ async function sairDoSupabase() {
 
 const COLUNAS_RESTAURANTE ='nome, created_at, assinatura_ate, max_usuarios, bloqueado, produto, apelido, cnpj, regime, cortesia_ate, teste_ate, produto_teste, produto_teste_ate, parcela_contrato, desconto_tipo, desconto_valor, desconto_ate, desconto_motivo';
 
-/**
- * O endereço já traz a recuperação de senha?
- *
- * ⚠️ Lido ANTES do React montar qualquer coisa. O Supabase limpa o endereço
- * assim que troca o token por uma sessão, então quem ler tarde não acha mais
- * nada — e o `type=recovery` some junto.
- */
 // Chave que uma aba usa para contar às outras que a senha já foi trocada.
 const AVISO_SENHA_TROCADA = 'aurum_senha_trocada';
 
-const recuperacaoNaURL = (() => {
+/**
+ * O link de "esqueci minha senha" entrou?
+ *
+ * ⚠️ QUEM RESPONDE É O SUPABASE, NÃO O ENDEREÇO (22/12/2026, auditoria:
+ * acesso-3). Bastava o endereço dizer `#type=recovery` para a tela de senha
+ * nova abrir, com a conta da casa já aberta no aparelho e sem saída. O aviso
+ * PASSWORD_RECOVERY só sai depois de o link entrar de verdade.
+ * ⚠️ A ESCUTA COMEÇA AQUI, fora do React: o aviso pode sair antes de a tela
+ * montar (era por isso que o endereço era lido). Este arquivo roda junto com
+ * a criação do cliente, antes de qualquer resposta da rede.
+ */
+const recuperacao = { chegou: false };
+const marcarRecuperacao = (sim) => { recuperacao.chegou = sim; };
+supabase.auth.onAuthStateChange?.((evento) => { if (evento === 'PASSWORD_RECOVERY') marcarRecuperacao(true); });
+
+// O endereço veio de um link desses? Serve só para explicar quando ele falha.
+const enderecoDeRecuperacao = (() => {
   try {
     const h = new URLSearchParams(String(window.location.hash || '').replace(/^#/, ''));
     return h.get('type') === 'recovery';
   } catch { return false; }
 })();
+// link que não entrou: o Supabase deixa o endereço (e o código) na barra
+const limparEndereco = () => {
+  try { window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search); }
+  catch { /* sem histórico */ }
+};
+
+// A senha da demonstração, do zero: cada visita começa igual.
+const senhaDaDemoNova = () => ({ senha: SENHA_DA_DEMO, erros: 0, esperaAte: 0 });
 
 /**
  * O link veio quebrado? (expirado, já usado, endereço não autorizado)
@@ -211,18 +230,11 @@ export function AuthProvider({ children }) {
   const [carregando, setCarregando] = useState(true);
   const [usuarios,   setUsuarios]   = useState([]);
   const [convites,   setConvites]   = useState([]); // convites pendentes (não usados/não expirados)
-  // ⚠️ LIDO DO ENDEREÇO, NÃO DO EVENTO — e isto conserta um defeito que só
-  // aparecia no cliente. O link do e-mail chega como
-  // `https://app.aurumcozinha.com.br/#type=recovery&access_token=...`, e o
-  // Supabase avisa por um evento (`PASSWORD_RECOVERY`). Só que ele processa o
-  // endereço quando o CLIENTE é criado, no carregamento do arquivo, e a gente
-  // só se inscreve para ouvir depois — dentro de um efeito do React, que roda
-  // após a primeira renderização. Quando o aviso chega cedo demais, ninguém
-  // está escutando: a pessoa clicava no link do e-mail e caía na tela de
-  // login, sem nunca ver onde digitar a senha nova.
-  // Ler o endereço é síncrono e não depende de ordem nenhuma. O evento
-  // continua ouvido logo abaixo, como segundo caminho.
-  const [recuperando, setRecuperando] = useState(recuperacaoNaURL);
+  // Na tela de senha nova? O aviso do Supabase pode ter chegado antes de a
+  // tela montar (ver `recuperacao`), entre a montagem e a escuta (o getSession
+  // confere) ou depois (o onAuthStateChange ouve). Os três caminhos contam.
+  const [recuperando, setRecuperando] = useState(() => recuperacao.chegou);
+  const [erroDoLink, setErroDoLink] = useState(erroNaURL);
   // Modo suporte: super-admin vendo os dados de OUTRO restaurante
   const [impersonando, setImpersonando] = useState(null); // { restauranteId, restauranteNome } | null (suporte = só leitura)
   // Cadastro que confirmou o e-mail mas a criação do restaurante falhou
@@ -245,7 +257,7 @@ export function AuthProvider({ children }) {
   // O banco tem a M62? Lido do servidor (e guardado para abrir sem internet).
   const [admInfo, setAdmInfo] = useState({ uid: null });
   // Na demonstração a senha mora no aparelho (começa 1234, como no Magurō)
-  const demoAdmRef = useRef({ senha: SENHA_DA_DEMO, erros: 0, esperaAte: 0 });
+  const demoAdmRef = useRef(senhaDaDemoNova());
 
   // Carrega o perfil do banco e monta a sessão
   // Semeia prefs.estabelecimento com os dados do cadastro. Esses campos saem
@@ -365,17 +377,23 @@ export function AuthProvider({ children }) {
         p_cidade: c.cidade || null,
         p_uf: c.uf || null,
       });
-      if (!errPend) {
-        await semearEstabelecimento(userId, c);
-        ({ data: perfil } = await supabase.from('perfis').select('*').eq('id', userId).maybeSingle());
-      } else {
-        // Falhou (ex.: CNPJ que outra conta pegou nesse intervalo). A pessoa
-        // fica autenticada e SEM restaurante — a tela precisa dizer o que
-        // houve, não mandar "fale com o suporte" e deixar a conta morta.
-        setCadastroPendenteErro(errPend.message);
+      if (!errPend) await semearEstabelecimento(userId, c);
+      // ⚠️ RELÊ O PERFIL MESMO QUANDO FALHOU (22/12/2026, auditoria: acesso-4).
+      // O link do e-mail aberto em duas abas cria a casa duas vezes: uma
+      // consegue e a outra ouvia "já existe uma conta com este CNPJ" — que era
+      // ela mesma. E a resposta pode se perder na rede com a casa já criada.
+      ({ data: perfil } = await supabase.from('perfis').select('*').eq('id', userId).maybeSingle());
+      if (!perfil && errPend) {
+        // Falhou de verdade (ex.: CNPJ que outra conta pegou nesse intervalo).
+        // A pessoa fica autenticada e SEM restaurante: a tela diz o que houve
+        // e oferece tentar de novo (components/CadastroIncompleto.jsx).
+        const motivo = ehFalhaDeRede(errPend) ? await textoDaFalhaDeRede() : errPend.message;
+        if (saiu()) return false;
+        setCadastroPendenteErro(motivo);
       }
     }
     if (saiu()) return false;
+    if (perfil) setCadastroPendenteErro(null);
 
     if (perfil) {
       // select completo → fallback progressivo p/ bancos sem as colunas novas
@@ -512,7 +530,8 @@ export function AuthProvider({ children }) {
     // Entrou sem internet (sem cópia, ou com a cópia): a volta da internet
     // refaz a entrada inteira — perfil, equipe, sessão única, confirmação.
     if (s.semConexao || s.restauradaSemInternet) return carregarPerfil(s.usuarioId);
-    if (!s.restauranteId) return false;
+    // cadastro que não terminou: tenta de novo. O super-admin não tem casa
+    if (!s.restauranteId) return s.eSuperAdmin ? false : carregarPerfil(s.usuarioId);
     const geracao = geracaoRef.current;
     const { data: rest, error } = await supabase
       .from('restaurantes').select(COLUNAS_RESTAURANTE).eq('id', s.restauranteId).maybeSingle();
@@ -583,6 +602,8 @@ export function AuthProvider({ children }) {
       : null;
     supabase.auth.getSession().then(({ data: { session }, error }) => {
       respondeu = true; if (atalho) clearTimeout(atalho);
+      if (recuperacao.chegou) setRecuperando(true);
+      if (enderecoDeRecuperacao) limparEndereco();
       if (session?.user) {
         const uid = session.user.id;
         carregadoRef.current = uid;
@@ -604,6 +625,9 @@ export function AuthProvider({ children }) {
       // confirmada (até 72 h). `carregadoRef` fica vazio DE PROPÓSITO: quando a
       // internet voltar e o token renovar, o aviso do Supabase refaz a entrada.
       if (error && guardado?.id) { entrarSemInternet(guardado.id, guardado.email); return; }
+      if (enderecoDeRecuperacao && !recuperacao.chegou) {
+        setErroDoLink(e => e || 'O link não funcionou. Peça um novo em "Esqueci minha senha".');
+      }
       setCarregando(false);
     });
 
@@ -649,6 +673,7 @@ export function AuthProvider({ children }) {
           carregadoRef.current = null;
           limparCacheLocal();
           setSessao(null); setUsuarios([]); setCarregando(false); setNivelLogin(null);
+          marcarRecuperacao(false); setRecuperando(false); // sem sessão, a senha nova não salvaria
         }
       }, 0);
     });
@@ -697,6 +722,7 @@ export function AuthProvider({ children }) {
   // que o dono abre numa visita comercial, e é também como o plano menor fica
   // testável sem criar conta no banco.
   const entrarDemo = useCallback((produto = 'completo') => {
+    demoAdmRef.current = senhaDaDemoNova(); // o visitante anterior pode ter trocado
     setSessao({
       usuarioId: 'demo', email: '', nome: 'Visitante',
       cargo: 'diretoria', restauranteId: 'demo', restauranteNome: 'Restaurante Exemplo',
@@ -1146,6 +1172,22 @@ export function AuthProvider({ children }) {
     return error ? error.message : null;
   }, [sessao]);
 
+  // Fecha a tela de senha nova: a senha foi trocada, ou a pessoa tocou em
+  // "Agora não" (ela já entrou pelo link; a senha antiga continua valendo).
+  // ⚠️ ENTRA NO APP, não só sai da tela. Quem chegou pelo link do e-mail já
+  // tem sessão válida, mas o perfil pode não ter sido carregado — o caminho da
+  // recuperação sai cedo justamente para mostrar a tela de senha. Sem esta
+  // parte, a pessoa ficava parada numa tela que não é mais nada: nem senha,
+  // nem app.
+  const sairDaRecuperacao = useCallback(async () => {
+    marcarRecuperacao(false);
+    setRecuperando(false);
+    if (sessao) return;
+    const { data } = await supabase.auth.getSession();
+    const uid = data?.session?.user?.id;
+    if (uid) { carregadoRef.current = uid; carregarPerfil(uid); }
+  }, [sessao, carregarPerfil]);
+
   // ── Definir/trocar a própria senha ───────────────────────────
   //
   // ⚠️ DEPOIS DE 24 H, SÓ COM O CÓDIGO DO E-MAIL (21/12/2026). A "troca segura
@@ -1171,18 +1213,9 @@ export function AuthProvider({ children }) {
     // abas da mesma origem, que é exatamente quem precisa saber.
     try { localStorage.setItem(AVISO_SENHA_TROCADA, String(Date.now())); }
     catch { /* aparelho sem storage — a aba órfã continua, mas nada quebra */ }
-    // ⚠️ ENTRA NO APP, não só sai da tela. Quem chegou pelo link do e-mail já
-    // tem sessão válida, mas o perfil nunca foi carregado — o caminho da
-    // recuperação sai cedo justamente para mostrar a tela de senha. Sem esta
-    // parte, trocar a senha deixava a pessoa parada numa tela que não é mais
-    // nada: nem senha, nem app.
-    if (!sessao) {
-      const { data } = await supabase.auth.getSession();
-      const uid = data?.session?.user?.id;
-      if (uid) { carregadoRef.current = uid; carregarPerfil(uid); }
-    }
+    await sairDaRecuperacao();
     return null;
-  }, [sessao, carregarPerfil]);
+  }, [sessao, sairDaRecuperacao]);
 
   // Manda o código de 6 números para o e-mail da conta (ver atualizarSenha).
   // ⚠️ O Supabase aceita um pedido por minuto por conta, e o e-mail sai da
@@ -1197,6 +1230,10 @@ export function AuthProvider({ children }) {
   // ── Administração com senha: o que vale AGORA neste aparelho ───────────
   const idDaSessao = sessao ? (sessao.demo ? 'demo' : sessao.usuarioId) : null;
   const admAberta = !!idDaSessao && admAbertaDe === idDaSessao;
+  // ⚠️ SAIU DA CONTA, FECHOU (22/12/2026, auditoria: acesso-6). O nome de quem
+  // abriu ficava guardado: sair e entrar de novo com a mesma conta, sem fechar
+  // o app, trazia a Administração já aberta, sem senha.
+  if (admAbertaDe && !admAberta) setAdmAbertaDe(null);
   // a conta real (não a demonstração, não o super-admin) que pergunta ao banco
   const uidAdm = sessao && !sessao.demo && !sessao.eSuperAdmin && sessao.restauranteId ? sessao.usuarioId : null;
   const infoAdm = admInfo.uid === uidAdm ? admInfo : ((uidAdm && cacheGet('_adm', uidAdm, null)) || {});
@@ -1304,39 +1341,68 @@ export function AuthProvider({ children }) {
   // A primeira senha, e o "esqueci a senha": quem prova que é o dono digitando
   // a senha do LOGIN desta conta. O banco confere que esse login acabou de
   // acontecer (M62) antes de aceitar a senha nova.
+  // ⚠️ NUM CLIENTE À PARTE (22/12/2026, auditoria: acesso-2 — ver
+  // clienteAvulso): a sessão deste aparelho não muda, então ele continua sendo
+  // o mesmo aparelho para o banco. A prova vive só na memória, até a senha
+  // nova ser salva, a pessoa sair ou confirmar de novo.
+  const provaDoLoginRef = useRef(null);
+  const soltarProva = useCallback(() => {
+    const cliente = provaDoLoginRef.current;
+    provaDoLoginRef.current = null;
+    soltarAvulso(cliente);
+  }, []);
+  // saiu da conta (ou trocou) no meio: a prova era da outra
+  useEffect(() => () => soltarProva(), [idDaSessao, soltarProva]);
+
   const confirmarSenhaDoLogin = useCallback(async (senhaLogin) => {
     if (!sessao || sessao.demo) return 'Indisponível na demonstração.';
     if (sessao.cargo !== 'diretoria') return 'Só a conta dona cria ou troca a senha da Administração.';
+    soltarProva();
+    let cliente = null;
     try {
-      const { data: u } = await supabase.auth.getUser();
-      const email = u?.user?.email;
+      // (o e-mail já vem na sessão; a consulta cobre uma cópia antiga sem ele)
+      const email = sessao.email || (await supabase.auth.getUser()).data?.user?.email;
       if (!email) return 'Sua sessão expirou. Entre de novo.';
-      const { error } = await supabase.auth.signInWithPassword({ email, password: senhaLogin });
-      if (!error) return null;
+      cliente = clienteAvulso();
+      const { error } = await cliente.auth.signInWithPassword({ email, password: senhaLogin });
+      if (!error) { provaDoLoginRef.current = cliente; return null; }
+      soltarAvulso(cliente);
       return /invalid login|invalid credentials/i.test(error.message || '')
         ? 'Senha do login errada.' : (ehFalhaDeRede(error) ? await textoDaFalhaDeRede() : (error.message || 'Não consegui conferir.'));
     } catch {
+      soltarAvulso(cliente);
       return textoDaFalhaDeRede();
     }
-  }, [sessao]);
+  }, [sessao, soltarProva]);
 
-  const definirSenhaAdministracao = useCallback(async (nova) => {
+  /**
+   * Grava a senha da Administração. Com ela aberta (o cartão "Trocar a senha"),
+   * vale a sessão deste aparelho; `peloLogin` usa a prova de
+   * confirmarSenhaDoLogin (a primeira senha, ou "esqueci"). Devolve o erro, ou
+   * null — PROVA_VENCEU quando é preciso confirmar o login de novo.
+   */
+  const definirSenhaAdministracao = useCallback(async (nova, { peloLogin = false } = {}) => {
     if (!senhaAdmValida(nova)) return `A senha da Administração tem de ${MIN_DIGITOS_ADM} a ${MAX_DIGITOS_ADM} números.`;
     if (!sessao) return 'Sem sessão.';
-    if (sessao.demo) { demoAdmRef.current = { senha: nova, erros: 0, esperaAte: 0 }; return null; }
+    if (sessao.demo) { demoAdmRef.current = { ...senhaDaDemoNova(), senha: nova }; return null; }
+    const cliente = peloLogin ? provaDoLoginRef.current : supabase;
+    if (!cliente) return PROVA_VENCEU;
     try {
-      const { error } = await supabase.rpc('definir_senha_administracao', { p_nova: nova });
+      const { error } = await cliente.rpc('definir_senha_administracao', { p_nova: nova });
       if (error) {
         if (ehFuncaoAusente(error)) return textoDaRecusa({ motivo: 'sem_servidor' });
-        return ehFalhaDeRede(error) ? await textoDaFalhaDeRede() : (error.message || 'Não salvou.');
+        if (ehFalhaDeRede(error)) return await textoDaFalhaDeRede();
+        if (peloLogin && provaVencida(error)) { soltarProva(); return PROVA_VENCEU; }
+        return error.message || 'Não salvou.';
       }
     } catch {
       return textoDaFalhaDeRede();
     }
+    if (peloLogin) soltarProva();
     const v = { uid: sessao.usuarioId, servidor: true, temSenha: true };
     setAdmInfo(v); cacheSet('_adm', sessao.usuarioId, v);
     return null;
-  }, [sessao]);
+  }, [sessao, soltarProva]);
 
   // ⚠️ A SESSÃO QUE O APP ENXERGA: com a senha da Administração ligada, o
   // `cargo` é o EFETIVO ('diretoria' aberta, 'cozinha' fechada) e o gravado
@@ -1361,7 +1427,7 @@ export function AuthProvider({ children }) {
   // o eslint confere.
   const valor = useMemo(() => ({
       // ⚠️ a sessão EFETIVA (ver sessaoEfetiva): o cargo segue a Administração
-      sessao: sessaoEfetiva, carregando, usuarios, recuperando, erroDoLink: erroNaURL,
+      sessao: sessaoEfetiva, carregando, usuarios, recuperando, sairDaRecuperacao, erroDoLink,
       convites, carregarConvites, revogarConvite,
       login, logout, entrarDemo, esqueceuSenha, atualizarSenha, pedirCodigoDaSenha,
       criarPrimeiroAdmin, reenviarConfirmacao, cadastroPendenteErro,
@@ -1378,10 +1444,7 @@ export function AuthProvider({ children }) {
       administracaoComSenha: comSenhaAdm, administracaoAberta: admAberta, temSenhaAdministracao: temSenhaAdm,
       abrirAdministracao, fecharAdministracao, confirmarSenhaDoLogin, definirSenhaAdministracao, admFechaEm,
     }), [
-    // `erroNaURL` fica de fora de propósito: é constante de MÓDULO, lida uma
-    // vez do endereço quando o arquivo carrega. Pôr uma variável de fora do
-    // componente na lista não faz o memo recalcular — só engana quem lê.
-    sessaoEfetiva, carregando, usuarios, recuperando,
+    sessaoEfetiva, carregando, usuarios, recuperando, sairDaRecuperacao, erroDoLink,
     convites, carregarConvites, revogarConvite, login, logout,
     entrarDemo, esqueceuSenha, atualizarSenha, pedirCodigoDaSenha, criarPrimeiroAdmin, reenviarConfirmacao,
     cadastroPendenteErro, criarConvite, usarConvite, alterarCargo, desativarUsuario,

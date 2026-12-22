@@ -129,7 +129,8 @@ describe('o app usa os aparelhos', () => {
   it('"Sair" sai SÓ deste aparelho e devolve a vaga (o login da casa fica nos outros)', () => {
     expect(auth).toMatch(/supabase\.auth\.signOut\(\{ scope: 'local' \}\)/);
     expect(auth).not.toMatch(/supabase\.auth\.signOut\(\)\.catch/);
-    expect(auth).toMatch(/supabase\.rpc\('sair_do_aparelho'\)/);
+    // o comportamento está em store/__tests__/AuthContext.test.jsx
+    expect(auth).toMatch(/\['sair_do_aparelho', 'fechar_administracao'\]/);
   });
 
   it('o aparelho se apresenta ao abrir, a cada 5 min, e a cada 30 s enquanto espera', () => {

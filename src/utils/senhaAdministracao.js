@@ -67,6 +67,13 @@ export function textoDaRecusa(r) {
   return r.mensagem || 'Não consegui conferir a senha. Tente de novo.';
 }
 
+// Criar a senha pelo login (a primeira, ou "esqueci"): o banco só aceita quem
+// digitou a senha do login há menos de 10 minutos. Passou disso, a tela volta
+// a pedir a senha do login em vez de ficar parada num erro sem saída.
+export const PROVA_VENCEU = 'A confirmação passou do tempo. Digite de novo a senha do login.';
+export const provaVencida = (erro) =>
+  /confirme a senha do login|jwt expired|entre com o login da casa/i.test(String(erro?.message || ''));
+
 // A resposta de "esta função não existe no banco" (banco sem a M62)
 export const ehFuncaoAusente = (erro) =>
   /does not exist|schema cache|could not find|not find the function|PGRST202/i.test(String(erro?.message || erro?.code || ''));

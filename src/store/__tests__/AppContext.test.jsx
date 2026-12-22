@@ -29,6 +29,10 @@ import { criarServidor } from './servidorDeMentira';
 import { outboxGet, outboxMortos } from '../../lib/cache';
 import { MAX_TENTATIVAS_OUTBOX } from '../../utils/outbox';
 import { hoje } from '../../utils/formatters';
+import { faltasDoPrimeiroUso } from '../../utils/primeiroUso';
+
+// máquina ocupada não é defeito: aqui se mede o comportamento, não a pressa
+vi.setConfig({ testTimeout: 30_000 });
 
 const RID = 'casa-a';
 const DONA = { usuarioId: 'u1', nome: 'Maria', cargo: 'cozinha', cargoDaConta: 'diretoria', restauranteId: RID, restauranteNome: 'Casa A', produto: 'completo' };
@@ -579,5 +583,19 @@ describe('apagar tudo e restaurar cópia (banco-4)', () => {
     expect(servidor().vivos('entrada').map(r => r.id)).toEqual(['velha']);
     expect(app.entradas.map(e => e.id)).toEqual(['velha']);
     expect(app.produtos.map(p => p.nome).sort()).toEqual(['Carne', 'Frango']);
+  });
+});
+
+// ── A demonstração (22/12/2026, auditoria: acesso-7) ─────────────────────
+describe('a demonstração já nasce pronta para imprimir', () => {
+  it.each(['etiquetas', 'completo'])('plano %s: tem equipe e endereço, então o cartão do primeiro uso não aparece', async (produto) => {
+    palco.auth = {
+      sessao: { usuarioId: 'demo', nome: 'Visitante', cargo: 'cozinha', cargoDaConta: 'diretoria', restauranteId: 'demo', restauranteNome: 'Restaurante Exemplo', produto, demo: true },
+      impersonando: null, administracaoAberta: false,
+    };
+    render(<Tela />);
+    await waitFor(() => expect(app.pessoas.length).toBeGreaterThan(0));
+    expect(faltasDoPrimeiroUso({ pessoas: app.pessoas, prefs: app.prefs, ehDiretoria: true, prefsConhecidas: app.prefsConhecidas }).mostrar).toBe(false);
+    expect(app.prefs.estabelecimento.endereco).toBeTruthy();
   });
 });

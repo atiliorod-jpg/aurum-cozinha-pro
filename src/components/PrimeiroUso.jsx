@@ -19,23 +19,27 @@ import { faltasDoPrimeiroUso } from '../utils/primeiroUso';
 //  vai, se perde no meio dos cartões e volta sem ter feito. São dois campos —
 //  cabem no caminho.
 //
-//  ⚠️ SÓ PARA A CONTA DONA. A cozinha não alcança nem a equipe nem os dados do
-//  estabelecimento; mostrar o formulário para ela seria oferecer um botão que
-//  leva a uma recusa, que é exatamente o defeito do "Meus itens" negado.
+//  ⚠️ SÓ PARA O LOGIN DA CASA. Um login antigo da equipe não alcança os dados
+//  do estabelecimento; mostrar o formulário para ele seria oferecer um botão
+//  que leva a uma recusa.
+//  ⚠️ PELO CARGO DA CONTA, não pelo que vale agora (22/12/2026, auditoria:
+//  acesso-7): com a senha da Administração, quem está na tela Imprimir é
+//  sempre 'cozinha', e este cartão nunca mais apareceu para conta nova. Os
+//  dois campos o banco aceita com a Administração fechada.
 //
 //  Some sozinho quando as duas coisas existem — e dá para adiar, porque é
 //  aviso, não portão: quem está com o pote na mão pode resolver depois.
 // =====================================================================
 export default function PrimeiroUso() {
   const { pessoas, addPessoa, prefs, setPref, prefsConhecidas } = useApp();
-  const { temPermissao } = useAuth();
+  const { sessao, temPermissao } = useAuth();
   const [nome, setNome] = useState('');
   const est = prefs.estabelecimento || {};
   const [endereco, setEndereco] = useState(est.endereco || '');
   const [cidade, setCidade] = useState(est.cidade || '');
 
   const { mostrar, faltaPessoa, faltaEndereco } =
-    faltasDoPrimeiroUso({ pessoas, prefs, ehDiretoria: temPermissao('diretoria'), prefsConhecidas });
+    faltasDoPrimeiroUso({ pessoas, prefs, ehDiretoria: sessao?.cargoDaConta === 'diretoria' || temPermissao('diretoria'), prefsConhecidas });
   if (!mostrar) return null;
 
   const salvarPessoa = () => {

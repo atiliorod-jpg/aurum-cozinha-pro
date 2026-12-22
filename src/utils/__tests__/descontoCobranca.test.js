@@ -101,7 +101,7 @@ describe('achados da análise de 28/09 corrigidos na hora', () => {
     expect(ler('../../pages/Login.jsx')).not.toMatch(/text-white\/60 -mt-1/);
     expect(ler('../../pages/Registrar.jsx')).toMatch(/\{ to: '\/itens', icone: 'caixa', titulo: 'Produtos do estoque'/);
     expect(ler('../../pages/Dashboard.jsx')).not.toMatch(/to="\/configuracoes\?secao=produtos"/);
-    expect(ler('../../App.jsx')).toMatch(/eraAssinante \? 'Sua assinatura venceu'/);
+    expect(ler('../../components/BloqueioAssinatura.jsx')).toMatch(/eraAssinante \? 'Sua assinatura venceu'/);
   });
 
   it('M55: conta sem liberação não grava etiqueta; teto por dia; 2 KB por etiqueta', () => {

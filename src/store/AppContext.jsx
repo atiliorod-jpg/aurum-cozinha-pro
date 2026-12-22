@@ -1441,7 +1441,9 @@ export function AppProvider({ children }) {
             etiquetasAvulsas: [],
             prefs: { ...seed.catalogos.prefs, ...PREFS_DEMO_ETIQUETAS },
           }
-        : seed.catalogos;
+        // o Pro usa a mesma casa de exemplo: sem o endereço, a etiqueta saía
+        // sem rodapé e a tela Imprimir pedia para cadastrar (22/12/2026)
+        : { ...seed.catalogos, prefs: { ...seed.catalogos.prefs, estabelecimento: PREFS_DEMO_ETIQUETAS.estabelecimento } };
       // O seed de movimentos vale só para a instância RAIZ. Uma instância criada
       // pelo visitante tem que começar VAZIA — herdar as entradas e saídas de
       // exemplo da raiz faria dois estoques distintos mostrarem o mesmo

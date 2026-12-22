@@ -7,7 +7,7 @@ import Dialogo from './Dialogo';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
 import {
-  MIN_DIGITOS_ADM, MAX_DIGITOS_ADM, MINUTOS_PARADA_ADM, SENHA_DA_DEMO, textoDaRecusa, senhaAdmValida,
+  MIN_DIGITOS_ADM, MAX_DIGITOS_ADM, MINUTOS_PARADA_ADM, SENHA_DA_DEMO, textoDaRecusa, senhaAdmValida, PROVA_VENCEU,
 } from '../utils/senhaAdministracao';
 
 // =====================================================================
@@ -63,15 +63,17 @@ export function TecladoVariavel({
   // ⚠️ REDESIGN (25/11/2026): teclas de 72 px (64 no celular), borda na cor de
   // linha; "Apagar" tracejado; "Entrar" desligado em bege escuro legível. As
   // bolinhas acompanham o que foi digitado (a senha tem de 4 a 8 números).
-  const numero = 'h-16 sm:h-[4.5rem] text-3xl rounded-2xl font-black bg-white border-2 border-polo-linha text-polo-navy active:scale-95 transition-transform disabled:opacity-40';
-  const acao = 'h-16 sm:h-[4.5rem] rounded-2xl font-bold text-base active:scale-95 transition-transform';
+  // ⚠️ `baixo:`/`curto:` como em QuemImprime: no celular baixo, o "Esqueci a
+  // senha" ficava escondido debaixo da barra de navegação (22/12/2026).
+  const numero = 'h-16 baixo:h-14 curto:h-12 sm:h-[4.5rem] text-3xl rounded-2xl font-black bg-white border-2 border-polo-linha text-polo-navy active:scale-95 transition-transform disabled:opacity-40';
+  const acao = 'h-16 baixo:h-14 curto:h-12 sm:h-[4.5rem] rounded-2xl font-bold text-base active:scale-95 transition-transform';
   const pontos = Math.max(min, pin.length);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 curto:space-y-2">
       <div className={cadeado ? 'text-center' : ''}>
         {cadeado && (
-          <span aria-hidden="true" className="mx-auto mb-2 w-16 h-16 rounded-full bg-polo-navy text-polo-gold flex items-center justify-center">
+          <span aria-hidden="true" className="mx-auto mb-2 w-16 h-16 curto:hidden rounded-full bg-polo-navy text-polo-gold flex items-center justify-center">
             <Icon name="cadeado" size={28} />
           </span>
         )}
@@ -187,7 +189,9 @@ export default function SenhaDaAdministracao() {
           aoEnviar={async (pin) => {
             if (faseVista === 'criar1') { setPrimeira(pin); setFase('criar2'); return ''; }
             if (pin !== primeira) { setPrimeira(''); setFase('criar1'); return 'As duas não ficaram iguais. Crie de novo.'; }
-            const erro = await definirSenhaAdministracao(pin);
+            const erro = await definirSenhaAdministracao(pin, { peloLogin: true });
+            // demorou mais de 10 minutos aqui: volta a pedir a senha do login
+            if (erro === PROVA_VENCEU) { setPrimeira(''); setErroLogin(erro); setFase('login'); return ''; }
             if (erro) return erro;
             const r = await abrirAdministracao(pin);
             return r?.ok ? '' : textoDaRecusa(r);

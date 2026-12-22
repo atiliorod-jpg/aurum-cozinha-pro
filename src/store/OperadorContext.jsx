@@ -59,6 +59,10 @@ export function OperadorProvider({ children }) {
   // nenhum: o estado guarda de quem ele é, e a leitura confere.
   const dono = rid ? `${rid}::${sessao?.usuarioId || ''}` : '';
   const [estado, setEstado] = useState({ dono: '', nome: '' });
+  // ⚠️ E ELE SAI JUNTO COM A CONTA (22/12/2026, auditoria: acesso-5). Só
+  // comparar o dono não bastava: sair e entrar de novo com a MESMA conta, sem
+  // fechar o app, trazia o nome de volta assinando, sem pedir a senha dele.
+  if (estado.nome && estado.dono !== dono) setEstado({ dono: '', nome: '' });
   const ultimoUsoRef = useRef(0);
   const comEquipe = (pessoas || []).length > 0;
   // nome removido da equipe (pelo dono, em outro aparelho) deixa de assinar

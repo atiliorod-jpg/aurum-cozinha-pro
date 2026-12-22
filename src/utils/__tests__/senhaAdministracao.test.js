@@ -128,9 +128,11 @@ describe('o app usa a senha', () => {
   });
 
   it('abre, renova, fecha e cria a senha pelo banco; fecha sozinha com 3 minutos parada', () => {
-    for (const rpc of ['abrir_administracao', 'renovar_administracao', 'fechar_administracao', 'definir_senha_administracao', 'tem_senha_administracao']) {
+    for (const rpc of ['abrir_administracao', 'renovar_administracao', 'fechar_administracao', 'tem_senha_administracao']) {
       expect(auth).toContain(`supabase.rpc('${rpc}'`);
     }
+    // pode ser o cliente à parte (a prova do login): store/__tests__/AuthContext.test.jsx
+    expect(auth).toContain("cliente.rpc('definir_senha_administracao'");
     expect(auth).toMatch(/if \(agora - ultimoToque >= MINUTOS_PARADA_ADM \* 60_000\) \{ fecharAdministracao\(\); return; \}/);
     expect(auth).toMatch(/sessao: sessaoEfetiva,/);
   });
