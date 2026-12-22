@@ -72,7 +72,7 @@ Tailwind 3. Backend Supabase (Postgres + RLS + Auth + Realtime). Deploy
 automático no GitHub Pages a cada push na `main`.
 
 **Modelo:** R$149/mês, 7 dias grátis, pagamento por **Pix** com ativação manual
-pelo super-admin (`atiliopinpolho@gmail.com`). O Stripe existe no código mas
+pelo super-admin (`(e-mail da conta da Aurum, fora do repositório)`). O Stripe existe no código mas
 está inerte.
 
 **⚠️ O app ainda NÃO tem uso real.** "Polo Beer" é conta de exemplo. Não vale
@@ -183,6 +183,37 @@ Cada cópia impressa ganha um `loteId` único. O QR tem **orçamento apertado**
 O nome impresso vem do **estoque** (opcional) com queda para o da conta.
 
 ---
+
+## Onde paramos (21/12/2026) — 4ª AUDITORIA GERAL (segurança, permissões, Termos/LGPD, painel)
+
+Commits `70cdd9a` e `9755be6`, publicados. O relatório completo
+(`AUDITORIA_GERAL_2026-12-21.md`) **fica só no computador do dono**, fora do
+repositório (`.git/info/exclude`), porque o repositório é público e o relatório
+lista pontos ainda abertos. Peça a ele, ou abra o arquivo na pasta.
+
+**Corrigido e no ar:**
+- **"Trocar minha senha" (Administração) pede o código do e-mail.** A "troca segura
+  de senha" está LIGADA no Supabase: sessão com mais de 24 h só troca a senha com o
+  código (`supabase.auth.reauthenticate()` + `updateUser({ password, nonce })`). O login
+  da casa fica aberto por semanas, então o botão falhava sempre. ⚠️ Não desligar a
+  troca segura para "resolver": ela é o que impede quem pega o aparelho da cozinha de
+  trocar a senha do dono. Mensagens em `src/utils/erroDaSenha.js` (com teste).
+- **A conta da Aurum é reconhecida pelo identificador** (`src/lib/superAdmin.js`), o
+  mesmo de `sou_super_admin()`. ⚠️ Nunca escrever e-mail pessoal no código da tela: ele
+  vai no JavaScript público. O teste `semEmailPessoal.test.js` trava a volta. A função
+  `restaurante` do servidor ainda compara o e-mail (proposta A1, junto com fechar o
+  repositório).
+- **vite 8.4.5 e jsdom 31.3.0.** O deploy foi barrado pelo `audit-check` (avisos novos
+  do vite e do jsdom/parse5). ⚠️ Os testes de componente usam jsdom
+  (`@vitest-environment jsdom`): a anotação antiga "projeto sem jsdom" não vale mais.
+
+**Esperando o dono (nada aplicado sem ele):** P1–P9 (de 10/12) e P10–P24 + A1 (de
+21/12), resumidos no relatório local: endurecer a senha da Administração e o painel,
+leitura do suporte com registro garantido pelo banco, restaurar versão só com
+autorização, aceite dos Termos no 1º acesso (contas abertas pela Aurum não têm aceite)
+e a cada versão, Termos 1.5 com advogado (dados nos EUA, suboperadores, voz pelo
+Google, incidente, canal do titular), Supabase Pro + São Paulo antes do 1º cliente.
+Estado do banco em 21/12: 2 casas (1 com a senha da Administração), 0 contas de teste.
 
 ## Onde paramos (10–11/12/2026) — 3ª AUDITORIA GERAL (tela + servidor); 1 BRECHA FECHADA
 
@@ -2542,7 +2573,7 @@ contas no banco, todas reais (a do dono e mais duas); nenhuma de teste.
 
 ## Pendências do DONO (não são código)
 
-- **Ligar a verificação em duas etapas** na conta `atiliopinpolho@gmail.com`
+- **Ligar a verificação em duas etapas** na conta `(e-mail da conta da Aurum, fora do repositório)`
   do Supabase. Conferido no banco: **nenhuma das três contas tem MFA**. Essa
   conta abre a de todos os clientes.
 - **A6 da auditoria**: conferir a CVS 3/2026 (vale a partir de 04/10) na
