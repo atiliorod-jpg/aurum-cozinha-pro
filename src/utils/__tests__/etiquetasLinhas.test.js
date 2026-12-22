@@ -35,8 +35,8 @@ describe('o peso: cada etiqueta manda uma linha, não a lista', () => {
 
   it('imprimir chama o banco só com as NOVAS (e a cozinha), em lotes', () => {
     const app = ler('../../store/AppContext.jsx');
-    expect(app).toMatch(/for \(const lote of emLotes\(novas\.map\(e => \(\{ \.\.\.e, cozinha \}\)\)\)\) \{/);
-    expect(app).toMatch(/supabase\.rpc\('registrar_etiquetas', \{ p_itens: lote \}\)/);
+    expect(app).toMatch(/outboxAddVarios\(r, emLotes\(novas\.map\(e => \(\{ \.\.\.e, cozinha \}\)\)\)\.map\(itens => \(\{ kind: 'etiquetas', op: 'rpc', payload: \{ itens \} \}\)\)\)/);
+    expect(ler('../../lib/envioDosItens.js')).toMatch(/supabase\.rpc\('registrar_etiquetas', \{ p_itens: itens \}\)/);
     // e a lista inteira não é mais gravada como documento
     expect(app).not.toMatch(/persistCatalogo\('etiquetasImpressas'/);
     expect(app).not.toMatch(/setEtiquetasImpressas = /);
@@ -112,26 +112,20 @@ describe('o app usa as linhas em todos os caminhos', () => {
     expect(app).toMatch(/\.eq\('restaurante_id', rid\)\.eq\('cozinha', moduloEfetivo\)\.is\('apagada_em', null\)/);
     expect(app).toMatch(/\.or\(`impresso_em\.gte\.\$\{impressasDesde\},validade\.gte\.\$\{vencidasDesde\}`\)/);
     // sem internet: a lista do cache fica (só troca quando a busca deu certo)
-    expect(app).toMatch(/if \(!errEtq\) \{/);
+    expect(app).toMatch(/if \(!ativo \|\| error\) return false;\s*linhas = todas \|\| \[\];/);
   });
 
   it('o que um aparelho com a versão velha gravou no documento é absorvido', () => {
-    expect(app).toMatch(/etiquetasDoDocumentoAntigo\(mapaDocs\?\.\[k\('etiquetasImpressas'\)\]/);
-    expect(app).toMatch(/const absorverImpressas = async \(item\) => \{/);
-    expect(app).toMatch(/ehChaveImpressas\(item\.payload\?\.chave\)\)\s*\(\{ error \} = await absorverImpressas\(item\)\);/);
-  });
-
-  it('sem internet vai para a fila e sobe depois (etiquetas e situação)', () => {
-    expect(app).toMatch(/outboxAdd\(r, \{ kind: 'etiquetas', op: 'rpc', payload: \{ itens: lote \} \}\)/);
-    expect(app).toMatch(/item\.kind === 'etiquetas' && item\.op === 'rpc'\)\s*\(\{ error \} = await supabase\.rpc\('registrar_etiquetas'/);
-    expect(app).toMatch(/item\.kind === 'etiquetaStatus' && item\.op === 'rpc'\)\s*\(\{ error \} = await supabase\.rpc\('mudar_status_etiqueta'/);
+    expect(app).toMatch(/etiquetasDoDocumentoAntigo\(legado\?\.dados, new Set\(daNuvem\.map\(e => e\.id\)\), hojeISO\)/);
+    // e o que ficou na fila de um aparelho com o app velho: lib/__tests__/envioDosItens.test.js
+    expect(ler('../../lib/envioDosItens.js')).toMatch(/ehChaveImpressas\(item\.payload\?\.chave\) \? absorverImpressas/);
   });
 
   it('as telas usam os gestos novos', () => {
     expect(ler('../../components/EtiquetaPrint.jsx')).toMatch(/adicionarEtiquetas\(novas\);/);
     // Validades dá baixa pela folha da leitura do QR (M59): por embalagem
     expect(ler('../../pages/Validades.jsx')).toMatch(/<BaixaEtiqueta etq=\{baixando\}/);
-    expect(ler('../../pages/etiquetas/Impressas.jsx')).toMatch(/tirarEtiquetaDaLista\(e\.id\);/);
+    expect(ler('../../pages/etiquetas/Impressas.jsx')).toMatch(/tirarEtiquetaDaLista\(e\);/);
     for (const tela of ['../../components/EtiquetaPrint.jsx', '../../pages/Validades.jsx', '../../pages/etiquetas/Impressas.jsx']) {
       expect(ler(tela), tela).not.toMatch(/setEtiquetasImpressas/);
     }

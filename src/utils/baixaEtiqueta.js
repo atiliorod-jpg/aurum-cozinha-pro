@@ -38,6 +38,14 @@ export function embalagensRestantes(etq) {
   return Math.max(0, copias - baixadas);
 }
 
+/** A etiqueta com uma baixa (`sinal` +1) ou sem ela (-1, desfeita). */
+export function etiquetaComBaixa(etq, baixa, sinal) {
+  const copias = copiasDaEtiqueta(etq);
+  const baixadas = Math.min(copias, Math.max(0, (parseInt(etq.baixadas, 10) || 0) + sinal * baixa.potes));
+  const status = baixadas >= copias ? (baixa.acao === 'perda' ? 'descartada' : 'consumida') : 'valida';
+  return { ...etq, baixadas, status };
+}
+
 /** Qual é a próxima embalagem: "2 de 5". */
 export const proximaEmbalagem = (etq) => ({
   numero: Math.min(copiasDaEtiqueta(etq), copiasDaEtiqueta(etq) - embalagensRestantes(etq) + 1),

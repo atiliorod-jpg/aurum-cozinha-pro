@@ -19,9 +19,13 @@
 //  documento novo e aplica os mesmos patches outra vez — nada se perde, e
 //  uma chave que este aparelho não mexeu nunca é sobrescrita por ele.
 //
-//  ⚠️ Mora aqui, e não no AppContext, para ter teste sem navegador (o projeto
-//  não tem jsdom): a parte que decide o que sobe é a parte que erra.
+//  ⚠️ Mora aqui, e não no AppContext, para ter teste sem navegador: a parte
+//  que decide o que sobe é a parte que erra.
+//  Os outros documentos da conta (itens, equipe, custos…) seguem a mesma ideia
+//  desde 22/12/2026 — ver docsNaFila.js — e sobem por este mesmo caminho.
 // =====================================================================
+
+import { igual } from './diferencaDeDoc';
 
 /** Item da fila com uma mudança de prefs (o formato novo). */
 export const ehPatchDePrefs = (i) => !!i && i.kind === 'prefs' && i.op === 'mesclar'
@@ -62,28 +66,39 @@ export function aplicarPatches(doc, patches) {
  *   este aparelho não sabe o que o servidor tem — aí LÊ antes (`ler`), em vez
  *   de subir às cegas.
  * - `padrao`: o documento de uma conta que ainda não tem nenhum.
+ * - `aplicar(dados)`: põe as mudanças por cima do documento (null = a conta
+ *   ainda não tem). Sem ele, valem os `patches` e o `padrao`.
  * - `salvar(dados, versao)`: o RPC `salvar_documento` → `{ data, error }`.
  *   Documento que ainda não existe é criado com qualquer versão; versão
  *   diferente da do servidor volta `conflito` com o documento dele.
  * - `ler()`: `{ data: { dados, versao } | null, error }`.
  *
- * Devolve `{ ok: true, dados, versao }` ou `{ ok: false, error }`.
+ * Devolve `{ ok: true, dados, versao }` ou `{ ok: false, error, status }`.
  */
-export async function subirPatches({ servidor, patches, padrao = {}, salvar, ler, tentativas = 4 }) {
+export async function subirPatches({
+  servidor, patches, padrao = {}, aplicar = (dados) => aplicarPatches(dados ?? padrao, patches), salvar, ler, tentativas = 4,
+}) {
   let srv = servidor;
+  let acabouDeLer = false;
   if (!srv) {
-    const { data, error } = await ler();
-    if (error) return { ok: false, error };
+    const { data, error, status } = await ler();
+    if (error) return { ok: false, error, status };
     srv = { dados: data?.dados ?? null, versao: data?.versao ?? 0 };
+    acabouDeLer = true;
   }
   for (let vez = 0; vez < tentativas; vez++) {
-    const dados = aplicarPatches(srv.dados ?? padrao, patches);
-    const { data, error } = await salvar(dados, srv.versao ?? 0);
-    if (error) return { ok: false, error };
+    const dados = aplicar(srv.dados);
+    // já está lá (a resposta da primeira vez se perdeu): não grava de novo.
+    // ⚠️ Só com o documento lido AGORA — o que este aparelho lembra pode estar
+    // velho, e aí a gravação é que resolve (o banco responde com o conflito).
+    if (acabouDeLer && srv.dados !== null && igual(dados, srv.dados)) return { ok: true, dados: srv.dados, versao: srv.versao };
+    const { data, error, status } = await salvar(dados, srv.versao ?? 0);
+    if (error) return { ok: false, error, status };
     if (data?.ok) return { ok: true, dados, versao: data.versao };
     if (!data?.conflito) return { ok: false, error: { message: 'O servidor respondeu de um jeito inesperado.' } };
     // outro aparelho gravou antes: os mesmos patches, por cima do que ele gravou
     srv = { dados: data.dados ?? null, versao: data.versao ?? 0 };
+    acabouDeLer = true;
   }
   return { ok: false, error: { message: 'Outros aparelhos gravaram ao mesmo tempo. Tenta de novo sozinho.' } };
 }

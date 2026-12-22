@@ -30,7 +30,7 @@ const LOGO = `${import.meta.env.BASE_URL}logo-aurum.png`;
  */
 export default function Layout({ title, children, actions, area = 'estoque', voltar = null }) {
   const { sessao, logout, impersonando, administracaoAberta, fecharAdministracao } = useAuth();
-  const { pendencias, online, estoqueAtual, unidades, unidadeAtual, unidadeFixa } = useApp();
+  const { pendencias, online, mortos, retentarMortos, esvaziarFila, estoqueAtual, unidades, unidadeAtual, unidadeFixa } = useApp();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const emAdmin = area === 'admin';
@@ -80,7 +80,8 @@ export default function Layout({ title, children, actions, area = 'estoque', vol
       : { icone: estoqueAtual?.icone || 'caixa', label: estoqueAtual?.nome || 'Estoque' };
   const [trocandoModulo, setTrocandoModulo] = useState(false);
   const [vendoConta, setVendoConta] = useState(false);
-  const { confirm } = useUI();
+  const [saindo, setSaindo] = useState(false);
+  const { confirm, toast } = useUI();
   // ⚠️ ONDE ESTOU, ESCRITO (Lote 3 da auditoria, 14/10/2026). A troca de área
   // era só um ícone (faca, frigideira) e o nome da cozinha ficava escondido no
   // celular — o título dizia "Entradas", mas não de qual cozinha. Agora a linha
@@ -99,30 +100,31 @@ export default function Layout({ title, children, actions, area = 'estoque', vol
   // Nome de exibição: o super-admin não tem perfil (nome null) → "Administrador".
   const nomeExibicao = sessao?.nome || (sessao?.eSuperAdmin ? 'Administrador' : 'sua conta');
 
+  // Lançamentos que o servidor recusou de vez: ficam guardados só neste
+  // aparelho. ⚠️ O aviso vermelho morava só na Administração, que a cozinha não
+  // abre: ninguém ficava sabendo (22/12/2026, auditoria: sync-3).
+  const recusados = mortos?.length || 0;
+
   const sair = async () => {
+    // O logout LIMPA o cache local do aparelho (era vazamento em tablet
+    // compartilhado). A fila é preservada, mas quem sai precisa saber que tem
+    // lançamento sem subir: a tela mostrou "salvo" na hora em que foi feito.
+    // ⚠️ Primeiro tenta mandar (alguns segundos). Sem nada faltando, o toque em
+    // "Sair da conta" já é a confirmação.
+    setSaindo(true);
+    const falta = await esvaziarFila();
+    setSaindo(false);
     setVendoConta(false);
-    // O logout agora LIMPA o cache local do aparelho (era vazamento em tablet
-    // compartilhado). A fila pendente é preservada, mas quem sai precisa saber
-    // que tem lançamento sem subir — neste app a tela mostra sucesso mesmo
-    // quando o servidor recusou, então a pessoa não tem outro jeito de saber.
-    // ⚠️ Sem nada pendente, o toque em "Sair da conta" dentro do menu já é a
-    // confirmação: antes o próprio nome no cabeçalho saía, e a pergunta era o
-    // que segurava o toque acidental.
-    if (pendencias === 0) { logout(); return; }
-    const mensagem = pendencias > 0
-      ? `Encerrar a sessão de ${nomeExibicao}?
-
-Há ${plural(pendencias, 'lançamento que ainda não subiu', 'lançamentos que ainda não subiram')} para a nuvem. Eles ficam guardados neste aparelho e sobem no próximo login com internet — mas só NESTE aparelho.
-
-Se der para esperar, conecte antes de sair.`
-      : `Encerrar a sessão de ${nomeExibicao}?
-
-Os dados em cache neste aparelho serão apagados (o próximo usuário não vê nada da sua conta).`;
+    if (!falta.vivos && !falta.mortos) { logout(); return; }
     const ok = await confirm({
       titulo: 'Sair',
-      mensagem,
-      perigo: pendencias > 0,
-      confirmar: pendencias > 0 ? 'Sair mesmo assim' : 'Sair',
+      mensagem: [
+        `Encerrar a sessão de ${nomeExibicao}?`,
+        falta.vivos > 0 && `Ainda não ${falta.vivos === 1 ? 'subiu' : 'subiram'} para a nuvem: ${plural(falta.vivos, 'lançamento', 'lançamentos')}. Fica tudo guardado neste aparelho e sobe no próximo login com internet, mas só NESTE aparelho. Se der para esperar, conecte antes de sair.`,
+        falta.mortos > 0 && `O servidor não aceitou ${plural(falta.mortos, 'lançamento', 'lançamentos')}. Continua guardado neste aparelho: a Administração mostra quais são, para tentar de novo ou descartar.`,
+      ].filter(Boolean).join('\n\n'),
+      perigo: true,
+      confirmar: 'Sair mesmo assim',
     });
     if (ok) logout();
   };
@@ -187,6 +189,16 @@ Os dados em cache neste aparelho serão apagados (o próximo usuário não vê n
               {!online ? <><Icon name="semInternet" size={12} /> Sem internet</> : <Icon name="relogio" size={12} />}{pendencias > 0 && ` ${pendencias}`}
             </span>
           )}
+          {recusados > 0 && (
+            <button type="button" onClick={() => setVendoConta(true)}
+              aria-label={`${plural(recusados, 'lançamento não foi aceito', 'lançamentos não foram aceitos')} pelo servidor. Tocar para ver`}
+              className="min-h-11 min-w-11 flex items-center justify-center flex-shrink-0 rounded-full
+                         focus-visible:outline focus-visible:outline-2 focus-visible:outline-polo-gold">
+              <span className="flex items-center gap-1 bg-red-700 text-white text-xs font-bold rounded-full px-2 py-1">
+                <Icon name="alerta" size={12} /> {recusados}
+              </span>
+            </button>
+          )}
           {actions}
           {sessao && (
             <div className="flex items-center gap-1.5">
@@ -239,9 +251,21 @@ Os dados em cache neste aparelho serão apagados (o próximo usuário não vê n
                 {plural(pendencias, 'lançamento ainda não subiu', 'lançamentos ainda não subiram')} para a nuvem.
               </p>
             )}
-            <button type="button" onClick={sair}
-              className="w-full min-h-11 rounded-xl border-2 border-red-700 text-red-700 font-bold text-sm">
-              Sair da conta
+            {recusados > 0 && (
+              <div className="text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-2 space-y-2">
+                <p>
+                  {plural(recusados, 'lançamento não foi aceito', 'lançamentos não foram aceitos')} pelo servidor.
+                  Está guardado só neste aparelho. A Administração mostra o motivo.
+                </p>
+                <button type="button" onClick={() => { retentarMortos(); toast('Tentando enviar de novo…', 'info'); }}
+                  className="w-full min-h-11 rounded-xl bg-polo-navy text-polo-gold font-bold text-sm">
+                  Tentar de novo
+                </button>
+              </div>
+            )}
+            <button type="button" onClick={sair} disabled={saindo}
+              className="w-full min-h-11 rounded-xl border-2 border-red-700 text-red-700 font-bold text-sm disabled:opacity-60">
+              {saindo ? 'Enviando o que falta…' : 'Sair da conta'}
             </button>
           </>
         </Dialogo>

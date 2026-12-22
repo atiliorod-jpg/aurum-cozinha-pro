@@ -9,15 +9,9 @@ import { Link } from 'react-router-dom';
 import { useApp } from '../../store/AppContext';
 import { useUI } from '../../store/UIContext';
 import { usePwaInstall } from '../../lib/pwaInstall';
-import { fmtData, plural } from '../../utils/formatters';
+import { plural } from '../../utils/formatters';
+import { rotuloDoItem } from '../../utils/outbox';
 import Icon from '../Icons';
-
-// A fila de erro mostrava `kind`/`op` crus — nomes internos do banco. Quem lê
-// precisa reconhecer o lançamento, não o esquema.
-const ROTULO_FILA = {
-  compra: 'Compra', entrada: 'Entrada', saida: 'Saída',
-  apara: 'Apara', perda: 'Perda', ajuste: 'Contagem', doc: 'Cadastro',
-};
 
 /**
  * Lançamentos que pararam de tentar subir. Fica no TOPO da Administração (e
@@ -32,12 +26,12 @@ export function CartaoFilaComErro() {
     <div className="bg-red-50 border border-red-200 rounded-xl p-4 mb-4">
       <h2 className="text-sm font-bold text-red-800">{plural(mortos.length, 'lançamento não sincronizou', 'lançamentos não sincronizaram')}</h2>
       <p className="text-xs text-red-800 mt-0.5">
-        Estes itens falharam várias vezes ao subir para a nuvem e pararam de tentar sozinhos.
+        O servidor não aceitou, e eles estão guardados só neste aparelho.
         Toque em <strong>Tentar de novo</strong>; se persistir, chame o suporte pela Ajuda.
       </p>
       <ul className="text-xs text-red-800 mt-1.5 space-y-0.5 max-h-24 overflow-y-auto">
-        {mortos.slice(0, 6).map((m, i) => (
-          <li key={m.id || i}>• {ROTULO_FILA[m.kind] || 'Lançamento'}{m.dados?.data ? ` de ${fmtData(m.dados.data)}` : ''}</li>
+        {mortos.map((m, i) => (
+          <li key={m._uid || i}>• {rotuloDoItem(m)}{m._motivo ? `: ${m._motivo}` : ''}</li>
         ))}
       </ul>
       <div className="flex gap-2 mt-2">

@@ -138,9 +138,12 @@ describe('erros antigos que apareceram no caminho', () => {
     expect(app).toMatch(/i\.kind === 'registro' && i\.op === 'insert' && i\.payload\?\.id === id/);
   });
 
-  it('recebimento só do banco: o resto velho do aparelho não volta para o saldo', () => {
+  it('só do banco (mais a fila): o resto velho do aparelho não volta para o saldo, em tipo nenhum', () => {
+    // desde 22/12/2026 vale para todos os lançamentos, não só o recebimento
+    // (o comportamento: "a saída apagada no outro aparelho" em store/__tests__)
     const app = ler('../../store/AppContext.jsx');
-    expect(app).toMatch(/let localOnly = tipo === 'recebimento' \? \[\] : prev\.filter/);
+    expect(app).toMatch(/const vivos = juntarRegistros\(\{ doServidor: regs, fila,/);
+    expect(app).not.toMatch(/localOnly/);
   });
 
   it('Finalização arquivada sai dos botões de destino (e fora da Produção não há destino Finalização)', () => {

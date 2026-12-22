@@ -5,16 +5,25 @@ import { iniciarPresenca } from '../lib/presenca';
 import { gerarDemoSeed, PRODUTOS_DEMO_ETIQUETAS, PREFS_DEMO_ETIQUETAS, SENHAS_EQUIPE_DEMO, PRECOS_DEMO } from '../data/demo';
 import { comSenha, semOrfas, temSenha } from '../utils/senhaEquipe';
 import { marcarUso, completarUso, nomesParados, semUso, podarUso, DIAS_SEM_USO } from '../utils/usoEquipe';
-import { ehFalhaDeRede, temInternet } from '../utils/conexao';
+import { ehFalhaDeRede, temInternet, aparelhoSemRede } from '../utils/conexao';
 import { calcSugestoesMinMax, DIAS_MIN, DIAS_MAX } from '../utils/sugestoes';
 import { consumoComoSaidas } from '../utils/turno';
-import { conciliarAuditoria } from '../utils/auditoria';
+import { conciliarAuditoria, confirmarAuditoria } from '../utils/auditoria';
 import { calcEstoquePuro } from '../utils/estoque';
 import { useAuth } from './AuthContext';
 import { supabase } from '../lib/supabase';
-import { cacheGet, cacheSet, outboxGet, outboxSet, outboxAdd, outboxCount, outboxMortos, outboxGarantirUids, definirUsuarioDaFila } from '../lib/cache';
-import { registrarFalha, ressuscitar, ehErroDefinitivo } from '../utils/outbox';
-import { ehMudancaDePrefs, itensDePrefs, patchDoItem, aplicarPatches, subirPatches } from '../utils/prefsDaConta';
+import {
+  cacheGet, cacheSet, outboxGet, outboxMudar, outboxAdd, outboxAddVarios, outboxCount, outboxMortos, outboxSoNaMemoria, definirUsuarioDaFila,
+} from '../lib/cache';
+import { criarFilaDeEnvio, criarNovaTentativa, doServidor } from '../lib/filaDeEnvio';
+import { criarEnvio } from '../lib/envioDosItens';
+import { trocarRegistros, COPIA_SEM_INTERNET } from '../lib/restaurarCopia';
+import { estaMorto, ressuscitar, morreuPorFaltaDeRede } from '../utils/outbox';
+import { diferenca, aplicarDiferenca, igual } from '../utils/diferencaDeDoc';
+import { ehMudancaDeDoc, itensDoDoc, comMudancas, vistasDosDocs, opcoesDaDiferenca, esperaAAdministracao } from '../utils/docsNaFila';
+import { itensDePrefs, patchDoItem, aplicarPatches, subirPatches } from '../utils/prefsDaConta';
+import { juntarRegistros, criarRecentes, linhaDaBaixa } from '../utils/registrosNaTela';
+import { juntarEtiquetas, temEstaEtiqueta, semEstaEtiqueta } from '../utils/etiquetasNaTela';
 import { MODULO_PADRAO, moduloValido, chaveModulo, tipoModulo, lerTipo, ehTipoGlobal, catalogoDe, mesclarFixos, tipoBase, temRecurso, ehIdInstancia } from '../utils/modulos';
 import { listarEstoques, moduloUtilizavel, acharEstoque, locaisPadrao } from '../utils/instancias';
 import { cozinhaDeEtiquetas, acharUnidade, baseDoCatalogo, cozinhaDaFixa, cozinhasDaFixa } from '../utils/unidades';
@@ -27,7 +36,7 @@ import { cozinhaDeEtiquetas, acharUnidade, baseDoCatalogo, cozinhaDaFixa, cozinh
 // antes"). A tabela `unidades` continua no banco, sem uso — e sem linhas.
 const SEM_UNIDADES = [];
 import {
-  ehChaveImpressas, cozinhaDaChaveImpressas, linhaParaEtiqueta, janelaDaLista, etiquetasDoDocumentoAntigo,
+  ehChaveImpressas, linhaParaEtiqueta, janelaDaLista, etiquetasDoDocumentoAntigo,
   juntarNaLista, aplicarLinhaNaLista, emLotes,
 } from '../utils/etiquetasLinhas';
 import { buscarTodas, buscarTodasPorId } from '../lib/paginar';
@@ -41,7 +50,7 @@ import { calcLotes } from '../utils/lotes';
 import { SECO_BASE, SECO_CATEGORIAS } from '../data/seco';
 import { armazenamentosAtivos, comEspelhoDePrazos } from '../utils/armazenamento';
 import { hoje, fmtHora } from '../utils/formatters';
-import { registroDaBaixa, novaBaixaId, copiasDaEtiqueta, codigoLegivel, candidatosDoCodigo } from '../utils/baixaEtiqueta';
+import { registroDaBaixa, novaBaixaId, etiquetaComBaixa, codigoLegivel, candidatosDoCodigo } from '../utils/baixaEtiqueta';
 import { pode } from '../utils/permissoes';
 
 // Valores iniciais (usados ao criar um restaurante novo / sem internet no 1º uso)
@@ -140,30 +149,51 @@ const PREFS_APARELHO = ['responsavel', 'turno', 'destino', 'ultimoArmazenamento'
 const soRestaurante = (p) => { const o = { ...p }; PREFS_APARELHO.forEach(k => delete o[k]); return o; };
 const soAparelho = (p) => { const o = {}; PREFS_APARELHO.forEach(k => { if (p[k] !== undefined) o[k] = p[k]; }); return o; };
 
-// Avisa a UI quando uma escrita do usuário é barrada pelo modo suporte (somente
-// leitura), para não exibir um "sucesso" enganoso ao super-admin (AUR-SUP-002).
-const avisaBloqueioLeitura = () => { try { window.dispatchEvent(new Event('escrita-bloqueada')); } catch { /* sem window (SSR/teste) */ } };
+// ── Avisos para a tela (o UIContext escuta) ─────────────────
+const avisa = (nome, detail) => { try { window.dispatchEvent(new CustomEvent(nome, { detail })); } catch { /* sem window (SSR/teste) */ } };
+
+// Uma escrita foi barrada pelo modo suporte (só leitura, ou o que é só da casa),
+// para não exibir um "sucesso" enganoso ao super-admin (AUR-SUP-002).
+const avisaBloqueioLeitura = () => avisa('escrita-bloqueada');
 
 // O servidor recusou em DEFINITIVO e o lançamento foi desfeito. A UI escuta e
 // mostra — este app tem histórico de mostrar sucesso quando o banco recusou, e
 // esse é o evento que quebra o silêncio.
-const avisaErroDefinitivo = (msg) => {
-  try { window.dispatchEvent(new CustomEvent('registro-recusado', { detail: msg })); }
-  catch { /* sem window (SSR/teste) */ }
-};
+const avisaErroDefinitivo = (msg) => avisa('registro-recusado', msg);
 
-// A baixa pela etiqueta (M59) voltou atrás sozinha: o banco recusou (outro
-// aparelho levou a última embalagem, conta travada). A UI mostra o porquê.
-const avisaBaixaDesfeita = (msg) => {
-  try { window.dispatchEvent(new CustomEvent('baixa-desfeita', { detail: msg })); }
-  catch { /* sem window (SSR/teste) */ }
-};
+// O que a fila mandou voltou com má notícia: a baixa pela etiqueta foi desfeita
+// (outro aparelho levou a última embalagem), a alteração do desperdício chegou
+// tarde. ⚠️ Até 22/12/2026 ninguém escutava o aviso da baixa, e ela voltava
+// atrás calada.
+const avisaDaFila = (texto) => avisa('aviso-da-fila', texto);
 const MOTIVO_BAIXA_DESFEITA = {
   ja_baixada: 'Esta embalagem já tinha saído por outro aparelho. A baixa repetida foi desfeita.',
   poucos_potes: 'Não há tantas embalagens com este código. A baixa foi desfeita.',
   avulsa: 'Esta etiqueta não tem item do estoque. A baixa foi desfeita.',
   nao_encontrada: 'O banco não achou esta etiqueta. A baixa foi desfeita.',
 };
+
+// De quem é cada documento (utils/docsNaFila.js conta como eles sobem):
+//  • da CONTA inteira → chave crua. A equipe e a matriz de permissões valem em
+//    todas as cozinhas. Pôr o nome da cozinha em 'permissoes' era grave:
+//    'seco::permissoes' escapava do filtro da policy (que olha a chave) e
+//    qualquer membro conseguia reescrever a matriz por ali.
+//  • do CATÁLOGO → a chave de onde vem a lista de itens (a Finalização lê a da
+//    Produção).
+//  • o resto → a chave da própria cozinha.
+const DOCS_DA_CONTA = ['pessoas', 'permissoes', 'precos', 'estoques', 'senhasEquipe', 'usoEquipe'];
+const DOCS_DO_CATALOGO = ['produtos', 'categorias', 'fichas'];
+// o nome dele em dadosRef, quando não é o mesmo
+const NOME_NA_TELA = { produtos: 'produtosCat', estoques: 'estoquesDoc' };
+
+// tipo do lançamento → a lista onde ele mora
+const LISTA_DO_TIPO = { compra: 'compras', entrada: 'entradas', saida: 'saidas', apara: 'aparas', perda: 'desperdicio', ajuste: 'ajustes' };
+const linhaDoRegistro = (rid, cozinha, tipo, reg) => ({
+  // tipo com a cozinha embutida ('seco:entrada') — é o que separa os estoques
+  id: reg.id, restaurante_id: rid, tipo: tipoModulo(cozinha, tipo), ts: reg.ts || Date.now(), dados: semIdTs(reg), deleted: false,
+});
+const semEle = (id) => (lista) => lista.filter(x => x.id !== id);
+const novoIdDeRegistro = () => `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
 // Modo demonstração: rid 'demo' NUNCA fala com o Supabase — tudo fica só no
 // cache local do navegador (apagado ao sair). Retorna o rid quando é de nuvem.
@@ -231,6 +261,7 @@ export function AppProvider({ children }) {
   const [pendencias,  setPendencias]     = useState(0);
   const [mortos,      setMortos]         = useState([]); // itens que falharam demais (erro permanente)
   const [online,      setOnline]         = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
+  const [rodadaSync, setRodadaSync]      = useState(0); // +1 = ler o banco de novo (ver "O aparelho acordou")
 
   // refs estáveis para callbacks não dependerem de closures velhas.
   // A atribuição DURANTE o render é deliberada: os callbacks (useCallback [])
@@ -243,7 +274,14 @@ export function AppProvider({ children }) {
   definirUsuarioDaFila(sessao?.demo ? null : sessao?.usuarioId);
   // o suporte da Aurum não guarda os lançamentos do cliente no próprio aparelho (M53)
   const guardaLocalRef = useRef(!impersonando); guardaLocalRef.current = !impersonando;
-  const flushandoRef = useRef(false); // impede dois flushes simultâneos (mount + 'online')
+  // ⚠️ SUPORTE COM EDIÇÃO AUTORIZADA conserta cadastro e lançamento, e só: a
+  // etiqueta, a baixa, o relatório e a trilha são da casa, e o banco não os
+  // aceita de quem não é dela (nem as preferências, os custos e as permissões).
+  const emSuporteRef = useRef(!!impersonando); emSuporteRef.current = !!impersonando;
+  const administracaoRef = useRef(!!administracaoAberta); administracaoRef.current = !!administracaoAberta;
+  // o que mudou no banco e este aparelho soube por fora da leitura (utils/registrosNaTela.js)
+  const recentesRef = useRef(null);
+  if (!recentesRef.current) recentesRef.current = criarRecentes();
 
   // ── Módulo ativo (multi-cozinha) ───────────────────────────
   // Qual estoque está aberto: produção, seco… Fica por APARELHO (quem só
@@ -327,9 +365,9 @@ export function AppProvider({ children }) {
     try { localStorage.setItem('pe::modulo', id); } catch { /* storage indisponível */ }
     setModuloRaw(id);
   }, []);
-  // k() = chave de catálogo/cache do módulo ativo; t() = tipo do registro.
-  // No módulo padrão os dois devolvem o valor original — é o que mantém os
-  // dados de quem já usa o app exatamente onde sempre estiveram.
+  // k() = chave de catálogo/cache do módulo ativo. No módulo padrão devolve o
+  // valor original — é o que mantém os dados de quem já usa o app exatamente
+  // onde sempre estiveram.
   const k = useCallback((chave) => chaveModulo(moduloRef.current, chave), []);
   // Tipos que pertencem AO MÓDULO ABERTO. "Apagar todos os registros" e a
   // restauração de backup usavam só restaurante_id e varriam os outros
@@ -342,7 +380,6 @@ export function AppProvider({ children }) {
   // dois lados e a ponte nunca casaria. Com lista própria da unidade (M48), a
   // base é a da unidade — ver baseDoCatalogo.
   const kc = useCallback((chave) => chaveModulo(catalogoRef.current, chave), []);
-  const t = useCallback((tipo) => tipoModulo(moduloRef.current, tipo), []);
   // ── O que o app inteiro enxerga como `produtos` ────────────
   // Catálogo COMPARTILHADO entre estoques do mesmo tipo + as METAS deste
   // estoque. É o ponto único de injeção: os oito consumidores de p.min/p.max
@@ -374,8 +411,16 @@ export function AppProvider({ children }) {
   // devolvia sempre { catalogo: <lista com mín/máx dentro>, metas: null }, e o
   // documento `metas` nunca era gravado — o mín/máx de um restaurante ia para a
   // chave compartilhada por tipo e sobrescrevia o do outro, em silêncio.
-  dadosRef.current = { produtos, produtosCat, metas, categorias, pessoas, senhasEquipe, usoEquipe, destinos, fichas, producoes, locais, listaManual, etiquetasAvulsas, prefs, compras, entradas, saidas, aparas, desperdicio, ajustes, auditoria, unidades };
+  dadosRef.current = { produtos, produtosCat, metas, categorias, pessoas, senhasEquipe, usoEquipe, destinos, fichas, producoes, locais, listaManual, etiquetasAvulsas, permissoes, precos, estoquesDoc, prefs, compras, entradas, saidas, aparas, desperdicio, ajustes, auditoria, unidades };
   /* eslint-enable react-hooks/refs */
+
+  // nome do documento → quem põe na tela
+  const SET_DOC = useMemo(() => ({
+    produtos: setProdutosRaw, metas: setMetasRaw, categorias: setCategoriasRaw, pessoas: setPessoasRaw, destinos: setDestinosRaw,
+    fichas: setFichasRaw, producoes: setProducoesRaw, locais: setLocaisRaw, listaManual: setListaManualRaw,
+    etiquetasAvulsas: setEtiquetasAvulsasRaw, permissoes: setPermissoesRaw, precos: setPrecosRaw, estoques: setEstoquesDocRaw,
+    senhasEquipe: setSenhasEquipeRaw, usoEquipe: setUsoEquipeRaw,
+  }), []);
 
   // Só lê refs (estáveis) — identidade fixa para entrar nos deps dos callbacks.
   const nomeProduto = useCallback((id) => dadosRef.current.produtos.find(p => p.id === id)?.nome || id, []);
@@ -391,9 +436,67 @@ export function AppProvider({ children }) {
     'contagem física': (r) => `${nomeProduto(r.produtoId)} → ${r.quantidade}`,
   }), [resumoItens, nomeProduto]);
 
+  // ── AS LISTAS DA COZINHA ABERTA, E AS DAS OUTRAS ───────────
+  // Quem muda uma lista é o lançamento DE UMA COZINHA, que pode não ser mais a
+  // aberta (a fila responde depois, a pessoa já trocou). Aberta: muda a tela e
+  // o cache. Senão: só o cache dela.
+  const SET_LISTA = useMemo(() => ({
+    compras: setComprasRaw, entradas: setEntradasRaw, saidas: setSaidasRaw,
+    aparas: setAparasRaw, desperdicio: setDesperdicioRaw, ajustes: setAjustesRaw,
+    etiquetasImpressas: setEtiquetasImpressasRaw,
+  }), []);
+  const mudarLista = useCallback((r, cozinha, key, mudar) => {
+    if (!r) return;
+    const chave = chaveModulo(cozinha, key);
+    if (ridRef.current !== r || moduloRef.current !== cozinha) { cacheSet(r, chave, mudar(cacheGet(r, chave, []))); return; }
+    SET_LISTA[key](prev => { const lista = mudar(prev || []); cacheSet(r, chave, lista); return lista; });
+  }, [SET_LISTA]);
+
+  // ⚠️ A CÓPIA BRUTA ACOMPANHA (28/09/2026, achado da análise): Relatório,
+  // Financeiro e Balanço leem `brutos`, que só era preenchido na abertura — o
+  // que se lançava depois não aparecia neles até reabrir o app.
+  const acompanharBrutos = useCallback((row) => {
+    if (!row?.id || !row.restaurante_id) return;
+    setBrutos(b => ({ ...b, registros: juntarDelta(b.registros, [row], row.restaurante_id) }));
+  }, []);
+
+  // ── A FILA DESTE APARELHO (22/12/2026) ─────────────────────
+  // ⚠️ TUDO O QUE VAI PARA A NUVEM ENTRA NELA, com ou sem internet, e uma
+  // subida só manda, em ordem (lib/filaDeEnvio.js). Antes cada gesto tentava
+  // mandar direto e só guardava se desse erro: fechar o app com o pedido no
+  // caminho perdia o lançamento, e o que ia direto passava na frente do que
+  // já esperava na fila. A subida mora num efeito, mais abaixo.
+  const subidaRef = useRef(null); // { pedir, noCaminho, leitura }
+
+  /**
+   * Tira da fila o que ainda não subiu. Devolve true se o banco PODE ter
+   * recebido (já foi, está indo agora, ou foi e a resposta se perdeu): aí quem
+   * chamou manda apagar lá também — apagar o que não existe não faz mal.
+   */
+  const tirarDaFila = useCallback((r, ehEle) => {
+    let podeEstarLa = true;
+    outboxMudar(r, fila => {
+      const item = fila.find(ehEle);
+      if (!item || subidaRef.current?.noCaminho(item._uid)) return fila;
+      podeEstarLa = !!item._semResposta;
+      return fila.filter(i => i !== item);
+    });
+    return podeEstarLa;
+  }, []);
+
+  /** Antes de sair da conta: alguns segundos para a fila subir. Devolve o que sobrou. */
+  const esvaziarFila = useCallback(async (prazoMs = 5000) => {
+    const r = nuvemDe(ridRef.current);
+    if (!r) return { vivos: 0, mortos: 0 };
+    if (outboxCount(r) && subidaRef.current) await comPrazo(subidaRef.current.pedir({ completa: true }), prazoMs);
+    return { vivos: outboxCount(r), mortos: outboxMortos(r).length };
+  }, []);
+
   // ── Trilha de auditoria (registro tipo 'auditoria') ────────
   const logAudit = useCallback((acao, detalhe = '') => {
-    if (soLeituraRef.current) return; // modo suporte = só leitura
+    // suporte: só leitura. E, com a edição autorizada, o banco também não
+    // assina a trilha do cliente em nome de quem não é da casa.
+    if (soLeituraRef.current || emSuporteRef.current) return;
     const r = ridRef.current;
     const reg = {
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -407,117 +510,139 @@ export function AppProvider({ children }) {
       if (r) cacheSet(r, 'auditoria', next);
       return next;
     });
-    if (!nuvemDe(r)) return;
     // A trilha é gravada por RPC (migração 18): o `usuario`/`cargo` da linha
     // definitiva vem do BANCO, não daqui. Antes a linha era montada no
     // navegador e dava para forjar uma entrada assinada pela diretoria — e,
     // como a policy proíbe apagar auditoria, ninguém conseguia removê-la.
-    // O objeto local acima continua valendo só para a tela responder na hora.
-    supabase.rpc('registrar_auditoria', { p_acao: acao, p_detalhe: detalhe || null })
-      .then(({ error }) => {
-        if (error) outboxAdd(r, { kind: 'auditoria', op: 'rpc', payload: { acao, detalhe: detalhe || null } });
-      });
+    // O objeto local acima vale só para a tela responder na hora; `local` diz
+    // qual é, para ela não aparecer duas vezes quando a definitiva chegar.
+    if (nuvemDe(r)) outboxAdd(r, { kind: 'auditoria', op: 'rpc', payload: { acao, detalhe: detalhe || null, local: reg.id } });
   }, []);
 
   // ── Relatório de etiquetas (M43) ───────────────────────────
   // Cada impressão vira uma linha no banco, e é o que alimenta o relatório do
-  // dono por dia, semana e mês.
-  //
-  // ⚠️ ENTRA NA FILA OFFLINE, ao contrário do contador antigo da M42. Aquele
-  // era estatística da Aurum e podia perder um lote; este é o relatório do
-  // CLIENTE, e um mês com buraco nos dias em que a internet caiu seria um
-  // número errado com cara de certo. O reenvio não conta em dobro: cada linha
-  // leva um id gerado no aparelho, e o banco ignora o que já recebeu.
+  // dono por dia, semana e mês. Vai pela fila: um mês com buraco nos dias em
+  // que a internet caiu seria um número errado com cara de certo. O reenvio não
+  // conta em dobro: cada linha leva um id gerado no aparelho.
   //
   // ⚠️ Em lotes de 200, o teto por chamada do banco. Um lote maior que isso
   // seria recusado inteiro e morreria na fila.
   const registrarImpressoes = useCallback((eventos) => {
-    if (soLeituraRef.current) return; // modo suporte = só leitura
+    if (soLeituraRef.current || emSuporteRef.current) return; // a impressão do suporte não é da casa
     const r = nuvemDe(ridRef.current);
-    if (!r || !eventos?.length) return;
-    for (let i = 0; i < eventos.length; i += 200) {
-      const lote = eventos.slice(i, i + 200);
-      const enfileirar = () => outboxAdd(r, { kind: 'impressao', op: 'rpc', payload: { itens: lote } });
-      supabase.rpc('registrar_impressoes', { p_itens: lote })
-        .then(({ error }) => { if (error) enfileirar(); })
-        .catch(enfileirar);
+    if (r) outboxAddVarios(r, emLotes(eventos, 200).map(itens => ({ kind: 'impressao', op: 'rpc', payload: { itens } })));
+  }, []);
+
+  // ── DOCUMENTOS DA CONTA (itens, grupos, equipe, destinos, custos…) ──
+  // `espelhoRef`: o que o servidor mostrou por último de cada um, com a versão
+  // (dados null = a conta ainda não tem). A tela é o espelho com as mudanças
+  // deste aparelho que ainda não subiram por cima — ver utils/docsNaFila.js.
+  // `docsDaTelaRef`: os que a cozinha aberta mostra (o efeito de sincronização
+  // monta): chave completa → { setRaw, padrao, reparar }.
+  const espelhoRef = useRef({ rid: null, docs: {} }); // docs: chave → { dados, versao, em }
+  const docsDaTelaRef = useRef({});
+  const docsDoServidor = useCallback((r) => (espelhoRef.current.rid === r ? espelhoRef.current.docs : {}), []);
+  const receberDoc = useCallback((r, chave, dados, versao) => {
+    const docs = docsDoServidor(r);
+    // de uma conta que já não está aberta, ou o eco atrasado de uma gravação
+    // já superada: não volta a tela para trás
+    if (espelhoRef.current.rid !== r || versao < (docs[chave]?.versao ?? 0)) return;
+    docs[chave] = { dados, versao, em: Date.now() };
+  }, [docsDoServidor]);
+
+  // Põe na tela (e no cache) o documento como ele está agora.
+  const mostrarDoc = useCallback((r, chave) => {
+    const srv = docsDoServidor(r)[chave];
+    // nunca visto do servidor: a tela fica com o que o aparelho guardou
+    if (!srv || ridRef.current !== r) return;
+    const fila = outboxGet(r);
+    if (chave === 'prefs') {
+      const vista = aplicarPatches(srv.dados ?? soRestaurante(CAT.prefs), itensDePrefs(fila).map(patchDoItem));
+      cacheSet(r, 'prefs', vista);
+      const tudo = { ...vista, ...cacheGet(r, '_prefs_device', {}) };
+      setPrefsRaw(prev => (igual(prev, tudo) ? prev : tudo));
+      return;
     }
-  }, []);
+    const doc = comMudancas(srv.dados, itensDoDoc(fila, chave));
+    setBrutos(b => (igual(b.docs[chave] ?? null, doc) ? b : { ...b, docs: { ...b.docs, [chave]: doc } }));
+    const tela = docsDaTelaRef.current[chave];
+    if (!tela) return; // de outra cozinha: só os relatórios usam
+    const vista = tela.reparar ? tela.reparar(doc ?? tela.padrao) : doc ?? tela.padrao;
+    cacheSet(r, chave, vista);
+    tela.setRaw(prev => (igual(prev, vista) ? prev : vista));
+  }, [docsDoServidor]);
 
-  // ── Catálogos (documentos JSONB, 1 linha por lista) ────────
-  // Versão conhecida de cada documento (anti-sobrescrita entre 2 tablets —
-  // migração 8). Atualizada na hidratação, no realtime e a cada gravação ok.
-  const versoesRef = useRef({});
+  const salvarNoServidor = useCallback((r, chave, dados, versao) => supabase.rpc('salvar_documento', {
+    p_restaurante: r, p_chave: chave, p_dados: dados, p_versao: versao,
+  }), []);
 
-  // Gravação versionada: o servidor compara a versão que ESTE aparelho conhece.
-  // Conflito (outro tablet gravou antes) → aplicamos o conteúdo vigente aqui e
-  // avisamos, em vez de sobrescrever o trabalho do outro em silêncio.
-  const salvarDocNuvem = useCallback((r, chave, dadosDoc, aplicarServidor) => {
-    const payload = { restaurante_id: r, chave, dados: dadosDoc, updated_at: new Date().toISOString() };
-    supabase.rpc('salvar_documento', { p_restaurante: r, p_chave: chave, p_dados: dadosDoc, p_versao: versoesRef.current[chave] ?? 0 })
-      .then(({ data, error }) => {
-        if (error) {
-          // migração 8 não rodada → caminho antigo (upsert); erro de rede → fila offline
-          if (/salvar_documento|function|does not exist|schema cache|not find/i.test(error.message || '')) {
-            supabase.from('documentos').upsert(payload).then(({ error: e2 }) => {
-              if (e2) outboxAdd(r, { kind: 'doc', op: 'upsert', payload });
-            });
-          } else {
-            outboxAdd(r, { kind: 'doc', op: 'upsert', payload });
-          }
-          return;
-        }
-        if (data?.ok) { versoesRef.current[chave] = data.versao; return; }
-        if (data?.conflito) {
-          versoesRef.current[chave] = data.versao;
-          aplicarServidor?.(data.dados);
-          try { window.dispatchEvent(new CustomEvent('catalogo-conflito', { detail: { chave } })); } catch { /* sem window */ }
-        }
-      });
-  }, []);
-
-  const persistCatalogo = useCallback((chaveBase, setRaw, valor) => {
-    if (soLeituraRef.current) { avisaBloqueioLeitura(); return; } // modo suporte = só leitura
-    setRaw(valor);
-    const r = ridRef.current;
-    // Três escopos diferentes:
-    //  • GLOBAIS  → chave crua. A equipe e a matriz de permissões valem para a
-    //    CONTA inteira. Namespacear 'permissoes' era grave: 'seco::permissoes'
-    //    escapa do filtro da policy (que olha a chave) e qualquer membro
-    //    conseguia reescrever a matriz por ali.
-    //  • COMPARTILHADOS → chave do módulo de CATÁLOGO (finalização lê o da produção)
-    //  • resto → chave do próprio módulo
-    // `senhasEquipe` e `usoEquipe` são da conta: o nome vale em todas as cozinhas.
-    const GLOBAIS = ['pessoas', 'permissoes', 'precos', 'estoques', 'senhasEquipe', 'usoEquipe'];
-    const COMPARTILHADOS = ['produtos', 'categorias', 'fichas'];
-    const chaveDe = () => (GLOBAIS.includes(chaveBase) ? chaveBase
-      : COMPARTILHADOS.includes(chaveBase) ? kc(chaveBase)
-      : k(chaveBase));
-    const chave = chaveDe();
-    cacheSet(r, chave, valor);
-    if (!nuvemDe(r)) return;
-    salvarDocNuvem(r, chave, valor, (dadosSrv) => {
-      cacheSet(r, chave, dadosSrv);
-      // ⚠️ A resposta chega depois: se a pessoa trocou de cozinha (ou de conta)
-      // nesse meio-tempo, a lista que voltou é da ANTERIOR — pôr na tela a
-      // mostraria na cozinha errada, e a próxima gravação a copiaria para lá.
-      if (ridRef.current === r && chaveDe() === chave) setRaw(dadosSrv);
+  // A subida da fila chama para cada documento com mudança: TODAS as mudanças
+  // dele de uma vez, por cima do que o servidor tem (utils/prefsDaConta.js).
+  const subirDocumento = useCallback(async (r, chave) => {
+    const fila = outboxGet(r);
+    const itens = chave === 'prefs' ? itensDePrefs(fila) : itensDoDoc(fila, chave).filter(i => !i._morto);
+    const uids = itens.map(i => i._uid);
+    if (!itens.length) return { fim: 'ok', uids };
+    const res = await subirPatches({
+      servidor: docsDoServidor(r)[chave] || null,
+      aplicar: chave === 'prefs'
+        ? (dados) => aplicarPatches(dados ?? soRestaurante(CAT.prefs), itens.map(patchDoItem))
+        : (dados) => comMudancas(dados, itens),
+      salvar: (dados, versao) => salvarNoServidor(r, chave, dados, versao),
+      ler: () => supabase.from('documentos').select('dados, versao').eq('restaurante_id', r).eq('chave', chave).maybeSingle(),
     });
-  }, [salvarDocNuvem, k, kc]);
+    if (!res.ok) return { ...doServidor({ error: res.error, status: res.status }), uids };
+    receberDoc(r, chave, res.dados, res.versao);
+    mostrarDoc(r, chave);
+    return { fim: 'ok', uids };
+  }, [docsDoServidor, receberDoc, mostrarDoc, salvarNoServidor]);
 
-  // ── Gravar MESCLANDO, com a versão do servidor (23/11/2026) ───────────
+  // Fora da fila: o documento que a conta ainda não tem (nasce com o padrão) ou
+  // o conserto de um antigo. Falhou? Tenta de novo na próxima abertura.
+  const gravarSemFila = useCallback(async (r, chave, dados, versao) => {
+    const { data } = await salvarNoServidor(r, chave, dados, versao);
+    if (data?.ok) receberDoc(r, chave, dados, data.versao);
+    else if (data?.conflito) receberDoc(r, chave, data.dados, data.versao);
+    else return;
+    mostrarDoc(r, chave);
+  }, [salvarNoServidor, receberDoc, mostrarDoc]);
+
+  const chaveDoDoc = useCallback((nome) => (DOCS_DA_CONTA.includes(nome) ? nome
+    : DOCS_DO_CATALOGO.includes(nome) ? kc(nome) : k(nome)), [k, kc]);
+
+  // ⚠️ SÓ O QUE MUDOU VAI PARA A FILA (22/12/2026). `valor` é a lista inteira,
+  // como as telas sempre mandaram; daqui sai a diferença para o que está na
+  // tela, e é ela que sobe. A cópia inteira apagava o que outro aparelho tinha
+  // salvado enquanto este estava sem internet.
+  const persistCatalogo = useCallback((nome, setRaw, valor) => {
+    const chave = chaveDoDoc(nome);
+    // suporte: só leitura — e custos, estoques e permissões o banco não aceita
+    // dele nem com a edição autorizada
+    if (soLeituraRef.current || (emSuporteRef.current && esperaAAdministracao(chave))) { avisaBloqueioLeitura(); return; }
+    const r = ridRef.current;
+    const antes = dadosRef.current[NOME_NA_TELA[nome] || nome];
+    const dif = diferenca(antes, valor, opcoesDaDiferenca(chave));
+    if (!dif) return;
+    cacheSet(r, chave, aplicarDiferenca(cacheGet(r, chave, antes), dif));
+    setRaw(prev => aplicarDiferenca(prev, dif));
+    setBrutos(b => ({ ...b, docs: { ...b.docs, [chave]: aplicarDiferenca(b.docs[chave] ?? antes, dif) } }));
+    if (!nuvemDe(r)) return;
+    // o servidor não tem este documento, ou este aparelho ainda não sabe: a
+    // primeira mudança leva como ele era, para ele nascer inteiro
+    const semDoc = (docsDoServidor(r)[chave]?.dados ?? null) === null && !itensDoDoc(outboxGet(r), chave).length;
+    outboxAdd(r, { kind: 'doc', op: 'mesclar', payload: { restaurante_id: r, chave, dif, ...(semDoc ? { semente: antes } : {}) } });
+  }, [chaveDoDoc, docsDoServidor]);
+
+  // ── Gravar COM A PESSOA ESPERANDO, mesclando (23/11/2026) ─────────────
   // Para os documentos da equipe que a cozinha inteira grava: a senha que a
   // pessoa cria, o uso de cada nome e a saída de quem ficou parado.
   // `mudar(doc)` devolve o documento novo, ou o MESMO se não há o que mudar.
   // ⚠️ CONFLITO NÃO VIRA AVISO NEM SOBRESCREVE: outro aparelho gravou antes →
   // pega o que está no servidor e aplica a mudança de novo, por cima (até 3
-  // vezes). O caminho de sempre (persistCatalogo) mostraria "Refaça sua
-  // alteração" à cozinha toda vez que dois aparelhos gravassem juntos.
-  // ⚠️ SEM INTERNET, NÃO GRAVA NADA (nem no aparelho): a fila offline sobe o
-  // documento inteiro POR CIMA do servidor (versão -1) e apagaria a senha
-  // que alguém criou no outro aparelho enquanto este estava fora.
-  // ⚠️ A base é o CACHE, não o estado: ele muda na mesma hora (aqui e no
-  // tempo real), e o estado só depois do próximo desenho da tela.
+  // vezes).
+  // ⚠️ SEM INTERNET, NÃO GRAVA NADA (nem no aparelho): a senha só vale depois
+  // que o servidor guardou — duas pessoas criando a do mesmo nome em dois
+  // aparelhos sem internet ficariam com senhas diferentes.
   // ⚠️ RESPOSTA EM SEGUNDOS, NÃO EM MEIO MINUTO: com o login vencido e sem
   // internet, o Supabase tenta renovar o login por até 30 s antes de
   // desistir, e a pessoa ficaria olhando "Guardando a senha…". Por isso a
@@ -531,21 +656,27 @@ export function AppProvider({ children }) {
     if (soLeituraRef.current) return { ok: false, soLeitura: true };
     const r = ridRef.current;
     if (!r) return { ok: false, erro: 'Nenhuma conta aberta.' };
-    let base = cacheGet(r, chave, dadosRef.current[chave]);
+    // O documento como ele está agora. ⚠️ Do espelho (e, antes de a nuvem
+    // responder, do CACHE), não do estado: esse só muda no próximo desenho da tela.
+    const agora = () => {
+      const srv = docsDoServidor(r)[chave];
+      return srv ? comMudancas(srv.dados, itensDoDoc(outboxGet(r), chave)) ?? CAT[chave] : cacheGet(r, chave, dadosRef.current[chave]);
+    };
     if (!nuvemDe(r)) { // demonstração: só no aparelho
+      const base = agora();
       const novo = mudar(base);
       if (novo !== base) { setRaw(novo); cacheSet(r, chave, novo); }
       return { ok: true, doc: novo };
     }
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, semRede: true };
-    if (mudar(base) === base) return { ok: true, doc: base };
+    if (aparelhoSemRede()) return { ok: false, semRede: true };
+    const primeira = agora();
+    if (mudar(primeira) === primeira) return { ok: true, doc: primeira };
     if (!(await temInternet())) return { ok: false, semRede: true };
     for (let vez = 0; vez < 3; vez++) {
+      const base = agora();
       const novo = mudar(base);
       if (novo === base) return { ok: true, doc: base };
-      const resposta = await comPrazo(supabase.rpc('salvar_documento', {
-        p_restaurante: r, p_chave: chave, p_dados: novo, p_versao: versoesRef.current[chave] ?? 0,
-      }), PRAZO_DO_SERVIDOR_MS);
+      const resposta = await comPrazo(salvarNoServidor(r, chave, novo, docsDoServidor(r)[chave]?.versao ?? 0), PRAZO_DO_SERVIDOR_MS);
       if (!resposta) return { ok: false, semRede: true }; // o servidor não respondeu a tempo
       const { data, error } = resposta;
       // trocou de conta no meio do caminho: a resposta é da anterior
@@ -556,18 +687,13 @@ export function AppProvider({ children }) {
         if (/duplicate key|unique/i.test(error.message || '')) continue;
         return ehFalhaDeRede(error) ? { ok: false, semRede: true } : { ok: false, erro: error.message || 'Não foi possível salvar.' };
       }
-      if (data?.ok) {
-        versoesRef.current[chave] = data.versao;
-        setRaw(novo); cacheSet(r, chave, novo);
-        return { ok: true, doc: novo };
-      }
-      if (!data?.conflito) return { ok: false, erro: 'O servidor respondeu de um jeito inesperado.' };
-      versoesRef.current[chave] = data.versao;
-      base = data.dados;
-      setRaw(base); cacheSet(r, chave, base);
+      if (!data?.ok && !data?.conflito) return { ok: false, erro: 'O servidor respondeu de um jeito inesperado.' };
+      receberDoc(r, chave, data.ok ? novo : data.dados, data.versao);
+      mostrarDoc(r, chave);
+      if (data.ok) return { ok: true, doc: novo };
     }
     return { ok: false, erro: 'Outros aparelhos gravaram ao mesmo tempo. Tente de novo.' };
-  }, []);
+  }, [docsDoServidor, receberDoc, mostrarDoc, salvarNoServidor]);
 
   const setMetas = useCallback((v) => persistCatalogo('metas', setMetasRaw, v), [persistCatalogo]);
 
@@ -596,210 +722,67 @@ export function AppProvider({ children }) {
   // ── ETIQUETAS IMPRESSAS (M49): uma linha por etiqueta ───────────────
   // ⚠️ NÃO EXISTE MAIS "GRAVAR A LISTA INTEIRA". Eram três gestos, e cada um
   // regravava até 1,5 MB: imprimir, mudar a situação (Validades) e a conta
-  // dona apagar. Agora cada um manda só o que mudou. Sem internet, vai para a
-  // fila (idempotente pelo id) e a tela já mostra na hora.
+  // dona apagar. Agora cada um manda só o que mudou, pela fila (idempotente
+  // pelo id), e a tela já mostra na hora.
   const adicionarEtiquetas = useCallback((novas) => {
-    if (soLeituraRef.current) { avisaBloqueioLeitura(); return; }
+    // a etiqueta impressa pelo suporte não é da casa (e o banco não a aceita)
+    if (soLeituraRef.current || emSuporteRef.current) { avisaBloqueioLeitura(); return; }
     if (!novas?.length) return;
     const r = ridRef.current;
     const cozinha = moduloRef.current;
-    const chave = k('etiquetasImpressas');
-    setEtiquetasImpressasRaw(prev => {
-      const lista = juntarNaLista(prev, novas, hoje());
-      cacheSet(r, chave, lista);
-      return lista;
-    });
-    if (!nuvemDe(r)) return;
-    for (const lote of emLotes(novas.map(e => ({ ...e, cozinha })))) {
-      const naFila = () => outboxAdd(r, { kind: 'etiquetas', op: 'rpc', payload: { itens: lote } });
-      supabase.rpc('registrar_etiquetas', { p_itens: lote })
-        .then(({ error }) => { if (error) naFila(); }, naFila);
-    }
-  }, [k]);
-
-  const mudarStatusEtiqueta = useCallback((id, status) => {
-    if (soLeituraRef.current) { avisaBloqueioLeitura(); return; }
-    const r = ridRef.current;
-    const chave = k('etiquetasImpressas');
-    setEtiquetasImpressasRaw(prev => {
-      const lista = (prev || []).map(e => (e.id === id ? { ...e, status } : e));
-      cacheSet(r, chave, lista);
-      return lista;
-    });
-    if (!nuvemDe(r)) return;
-    const naFila = () => outboxAdd(r, { kind: 'etiquetaStatus', op: 'rpc', payload: { id, status } });
-    // ⚠️ A ETIQUETA AINDA ESTÁ NA FILA (impressa com a internet falhando): o
-    // banco ainda não tem a linha, então mudar direto não mudava nada — e,
-    // quando a fila subia, ela entrava como "válida" e o pote voltava a
-    // aparecer em Validades. Agora a cópia da fila já leva a situação nova, e
-    // a mudança vai para a fila DEPOIS dela (a fila sobe em ordem).
-    const fila = outboxGet(r);
-    const temNaFila = (i) => i.kind === 'etiquetas' && !i._morto && (i.payload?.itens || []).some(e => e.id === id);
-    if (fila.some(temNaFila)) {
-      outboxSet(r, fila.map(i => (temNaFila(i)
-        ? { ...i, payload: { ...i.payload, itens: i.payload.itens.map(e => (e.id === id ? { ...e, status } : e)) } }
-        : i)));
-      naFila();
-      return;
-    }
-    // `false` = o banco não achou a linha (outro aparelho ainda não subiu a
-    // dele): tenta de novo na próxima subida da fila
-    supabase.rpc('mudar_status_etiqueta', { p_id: id, p_status: status })
-      .then(({ data, error }) => { if (error || data === false) naFila(); }, naFila);
-  }, [k]);
+    mudarLista(r, cozinha, 'etiquetasImpressas', lista => juntarNaLista(lista, novas, hoje()));
+    if (nuvemDe(r)) outboxAddVarios(r, emLotes(novas.map(e => ({ ...e, cozinha }))).map(itens => ({ kind: 'etiquetas', op: 'rpc', payload: { itens } })));
+  }, [mudarLista]);
 
   // A etiqueta (ou a linha dela no relatório) ainda está na fila deste
   // aparelho? Apagar agora não acharia nada no banco, e ela voltaria quando a
   // fila subisse — Impressas.jsx espera a fila antes de apagar.
   const etiquetaAindaSubindo = useCallback((e) => {
     const r = nuvemDe(ridRef.current);
-    if (!r || !e?.id) return false;
-    return outboxGet(r).some(i => !i._morto && (i.kind === 'etiquetas' || i.kind === 'impressao')
-      && (i.payload?.itens || []).some(x => x.id === e.id || (e.impressaoId && x.id === e.impressaoId)));
+    return !!r && !!e?.id && outboxGet(r).some(i => !i._morto && temEstaEtiqueta(i, e));
   }, []);
 
   // Só a tela: quem apaga no banco é `apagar_impressao` (conta dona, com
   // internet — Impressas.jsx chama antes). Na demonstração é só isto.
-  const tirarEtiquetaDaLista = useCallback((id) => {
+  const tirarEtiquetaDaLista = useCallback((etq) => {
     const r = ridRef.current;
-    const chave = k('etiquetasImpressas');
-    setEtiquetasImpressasRaw(prev => {
-      const lista = (prev || []).filter(e => e.id !== id);
-      cacheSet(r, chave, lista);
-      return lista;
-    });
-  }, [k]);
+    mudarLista(r, moduloRef.current, 'etiquetasImpressas', semEle(etq.id));
+    if (!nuvemDe(r)) return;
+    recentesRef.current.etiqueta(etq.id);
+    // a que não conseguiu subir sai da fila também, senão voltava na próxima leitura
+    outboxMudar(r, fila => semEstaEtiqueta(fila, etq));
+  }, [mudarLista]);
   const setPermissoes = useCallback((v) => persistCatalogo('permissoes', setPermissoesRaw, v), [persistCatalogo]);
   const setPrecos = useCallback((v) => persistCatalogo('precos', setPrecosRaw, v), [persistCatalogo]);
   const setEstoquesDoc = useCallback((v) => persistCatalogo('estoques', setEstoquesDocRaw, v), [persistCatalogo]);
 
   // ── PREFERÊNCIAS DA CONTA: SOBEM POR CHAVE (23/11/2026) ───────────────
-  // O porquê está em utils/prefsDaConta.js. Em resumo: o que sobe é o
-  // documento do SERVIDOR com as mudanças deste aparelho por cima — nunca a
-  // cópia inteira daqui, que apagava os dados do estabelecimento salvos em
-  // outro aparelho (e, sem internet, subia por cima de tudo na volta).
-  // O que o servidor ainda não confirmou mora em dois lugares: aqui (a
-  // caminho, com internet) e na fila (`prefs`/`mesclar`, sem internet). Uma
-  // subida leva os dois, NA ORDEM em que foram feitos, e uma de cada vez.
-  const prefsNoCaminhoRef = useRef([]);   // [{ rid, patch }]
-  const prefsServidorRef = useRef(null);  // { rid, dados, versao }: o último documento visto do servidor
-  const correntePrefsRef = useRef(Promise.resolve());
-
-  // A tela mostra o documento do servidor com o que ainda não subiu por cima.
-  const mostrarPrefsDoServidor = useCallback((r, dados, versao) => {
-    prefsServidorRef.current = { rid: r, dados, versao };
-    const vista = aplicarPatches(dados, [
-      ...itensDePrefs(outboxGet(r)).map(patchDoItem),
-      ...prefsNoCaminhoRef.current.filter(x => x.rid === r).map(x => x.patch),
-    ]);
-    cacheSet(r, 'prefs', vista);
-    // resposta de uma conta que já não está aberta: fica só no cache dela
-    if (ridRef.current !== r) return;
-    versoesRef.current.prefs = versao;
-    setPrefsRaw({ ...vista, ...cacheGet(r, '_prefs_device', {}) });
-  }, []);
-
-  // Sobe TUDO o que falta de prefs desta conta, num documento só. `semear`: a
-  // conta ainda não tem o documento — nasce com o padrão mesmo sem mudança.
-  // Nunca rejeita: devolve { ok } ou { ok: false, error }.
-  const subirPrefs = useCallback((r, { semear = false } = {}) => {
-    const passo = async () => {
-      if (soLeituraRef.current || !nuvemDe(r)) return { ok: true };
-      const naFila = itensDePrefs(outboxGet(r));
-      const noCaminho = prefsNoCaminhoRef.current.filter(x => x.rid === r);
-      if (!naFila.length && !noCaminho.length && !semear) return { ok: true };
-      let res;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        res = { ok: false, error: { message: 'Sem internet.' } };
-      } else {
-        try {
-          const semResposta = { error: { message: 'O servidor não respondeu a tempo.' } };
-          res = await subirPatches({
-            servidor: prefsServidorRef.current?.rid === r ? prefsServidorRef.current : null,
-            patches: [...naFila.map(patchDoItem), ...noCaminho.map(x => x.patch)],
-            padrao: soRestaurante(CAT.prefs),
-            salvar: async (dados, versao) => (await comPrazo(supabase.rpc('salvar_documento', {
-              p_restaurante: r, p_chave: 'prefs', p_dados: dados, p_versao: versao,
-            }), PRAZO_DO_SERVIDOR_MS)) || semResposta,
-            ler: async () => (await comPrazo(supabase.from('documentos').select('dados, versao')
-              .eq('restaurante_id', r).eq('chave', 'prefs').maybeSingle(), PRAZO_DO_SERVIDOR_MS)) || semResposta,
-          });
-        } catch (e) { res = { ok: false, error: { message: e?.message || 'erro' } }; }
-      }
-      const levados = new Set(noCaminho);
-      prefsNoCaminhoRef.current = prefsNoCaminhoRef.current.filter(x => !levados.has(x));
-      if (res.ok) {
-        // confirmadas: saem da fila as que foram junto
-        const subiram = new Set(naFila.map(i => i._uid));
-        if (subiram.size) outboxSet(r, outboxGet(r).filter(i => !subiram.has(i._uid)));
-        mostrarPrefsDoServidor(r, res.dados, res.versao);
-        return { ok: true };
-      }
-      // ⚠️ NÃO SUBIU: as que estavam a caminho vão para a fila, na ordem, e
-      // sobem quando a internet voltar. Nada fica só na memória.
-      for (const x of noCaminho) outboxAdd(r, { kind: 'prefs', op: 'mesclar', payload: { patch: x.patch } });
-      return { ok: false, error: res.error };
-    };
-    const vez = correntePrefsRef.current.then(passo, passo);
-    correntePrefsRef.current = vez.catch(() => {});
-    return vez;
-  }, [mostrarPrefsDoServidor]);
-
-  // Uma mudança de prefs da CONTA (as de aparelho não passam por aqui).
-  const gravarPrefsDaConta = useCallback((r, patch) => {
-    if (!nuvemDe(r) || !patch || !Object.keys(patch).length) return;
-    prefsNoCaminhoRef.current = [...prefsNoCaminhoRef.current, { rid: r, patch }];
-    subirPrefs(r).catch(() => {});
-  }, [subirPrefs]);
-
-  /**
-   * Grava VÁRIAS preferências de uma vez.
-   *
-   * ⚠️ DUAS CHAMADAS SEGUIDAS DE setPref PERDIAM UMA DAS DUAS, e o sintoma que
-   * apareceu foi outro: "Outro tablet alterou as configurações" ao autorizar o
-   * suporte remoto, sem tablet nenhum por perto.
-   *
-   * O motivo: `dadosRef.current` é preenchido no RENDER. Duas chamadas no mesmo
-   * clique leem o MESMO prefs antigo, então a segunda monta o objeto sem a
-   * mudança da primeira — e as duas sobem para a nuvem disputando a mesma
-   * versão do documento. Uma é recusada, o app recarrega a versão do servidor,
-   * e o valor perdido é justamente o que não venceu a corrida.
-   *
-   * No suporte remoto isso não era cosmético: `suporteAtivo` e
-   * `suportePermissao` são gravados juntos, e o painel da Aurum lê os dois do
-   * servidor. Perder o segundo faz a tela do cliente dizer "autorizado a
-   * editar" enquanto o painel vê só leitura.
-   */
+  // O porquê está em utils/prefsDaConta.js. O que sobe é o documento do
+  // SERVIDOR com as mudanças deste aparelho por cima — nunca a cópia inteira
+  // daqui, que apagava os dados do estabelecimento salvos em outro aparelho.
+  //
+  // ⚠️ VÁRIAS DE UMA VEZ VÃO NUMA CHAMADA SÓ (`setPrefs`), e as que são lidas
+  // juntas do outro lado têm de ser gravadas juntas: `suporteAtivo` e
+  // `suportePermissao` separados faziam a tela do cliente dizer "autorizado a
+  // editar" enquanto o painel da Aurum via só leitura.
+  // ⚠️ A MUDANÇA É SOMADA AO QUE ESTÁ LÁ (`prev` e o cache), não a uma cópia
+  // tirada no desenho da tela: duas chamadas no mesmo toque perdiam uma.
   const setPrefs = useCallback((patch) => {
-    if (soLeituraRef.current) { avisaBloqueioLeitura(); return; }
+    const doAparelho = Object.fromEntries(Object.entries(patch).filter(([c]) => PREFS_APARELHO.includes(c)));
+    const daConta = soRestaurante(patch);
+    const mudaConta = Object.keys(daConta).length > 0;
+    // suporte: só leitura — e as da conta o banco não aceita dele nem com a edição autorizada
+    if (soLeituraRef.current || (emSuporteRef.current && mudaConta)) { avisaBloqueioLeitura(); return; }
     const r = ridRef.current;
-    const next = { ...dadosRef.current.prefs, ...patch };
-    setPrefsRaw(next);
-    // Uma gravação por destino, mesmo quando o patch mistura os dois tipos de
-    // chave: as de aparelho não sobem, as do restaurante sobem juntas.
-    const chaves = Object.keys(patch);
-    if (chaves.some(k => PREFS_APARELHO.includes(k))) cacheSet(r, '_prefs_device', soAparelho(next));
-    if (chaves.some(k => !PREFS_APARELHO.includes(k))) {
-      cacheSet(r, 'prefs', soRestaurante(next));
-      // só as chaves que mudaram sobem (ver gravarPrefsDaConta)
-      gravarPrefsDaConta(r, soRestaurante(patch));
-    }
-  }, [gravarPrefsDaConta]);
-
-  const setPref = useCallback((chave, valor) => {
-    if (soLeituraRef.current) { avisaBloqueioLeitura(); return; } // modo suporte = só leitura
-    const r = ridRef.current;
-    const next = { ...dadosRef.current.prefs, [chave]: valor };
-    setPrefsRaw(next);
-    if (PREFS_APARELHO.includes(chave)) {
-      // só neste aparelho — não sobe para a nuvem
-      cacheSet(r, '_prefs_device', soAparelho(next));
-    } else {
-      // preferência do restaurante → nuvem, SÓ ESTA CHAVE (ver gravarPrefsDaConta)
-      cacheSet(r, 'prefs', soRestaurante(next));
-      gravarPrefsDaConta(r, { [chave]: valor });
-    }
-  }, [gravarPrefsDaConta]);
+    const naTela = dadosRef.current.prefs;
+    setPrefsRaw(prev => ({ ...prev, ...patch }));
+    // as de aparelho não sobem; as da conta sobem, só as chaves que mudaram
+    if (Object.keys(doAparelho).length) cacheSet(r, '_prefs_device', { ...cacheGet(r, '_prefs_device', soAparelho(naTela)), ...doAparelho });
+    if (!mudaConta) return;
+    cacheSet(r, 'prefs', { ...cacheGet(r, 'prefs', soRestaurante(naTela)), ...daConta });
+    if (nuvemDe(r)) outboxAdd(r, { kind: 'prefs', op: 'mesclar', payload: { patch: daConta } });
+  }, []);
+  const setPref = useCallback((chave, valor) => setPrefs({ [chave]: valor }), [setPrefs]);
 
   const addPessoa = useCallback((nome) => {
     const n = (nome || '').trim();
@@ -868,7 +851,7 @@ export function AppProvider({ children }) {
   // chegam ao mesmo resultado. A regra está em utils/usoEquipe.js.
   const podaDaEquipeRef = useRef({ rid: '', em: 0 });
   useEffect(() => {
-    if (!nuvemCarregada || !nuvemDe(rid) || soLeitura) return undefined;
+    if (!nuvemCarregada || !nuvemDe(rid) || soLeitura || emSuporteRef.current) return undefined;
     let vivo = true;
     const SEIS_HORAS = 6 * 60 * 60 * 1000;
     const podar = async () => {
@@ -903,13 +886,6 @@ export function AppProvider({ children }) {
   }, [nuvemCarregada, rid, soLeitura, salvarMesclando, logAudit]);
 
   // ── Registros operacionais (tabela 'registros') ────────────
-  // ⚠️ A CÓPIA BRUTA ACOMPANHA (28/09/2026, achado da análise): Relatório,
-  // Financeiro e Balanço leem `brutos`, que só era preenchido na abertura — o
-  // que se lançava depois não aparecia neles até reabrir o app.
-  const acompanharBrutos = useCallback((row) => {
-    if (!row?.id || !row.restaurante_id) return;
-    setBrutos(b => ({ ...b, registros: juntarDelta(b.registros, [row], row.restaurante_id) }));
-  }, []);
 
   // ── BAIXA PELA ETIQUETA (M59, 30/09/2026) ───────────────────────────
   // Otimista: a tela mostra na hora; o banco confere e grava tudo junto
@@ -917,46 +893,31 @@ export function AppProvider({ children }) {
   // levou a última embalagem, conta travada — o lançamento local é DESFEITO e
   // a tela diz o porquê. Nunca fica um "sucesso" que o banco não tem.
   //
-  // `sinal` +1 aplica, -1 desfaz. A cozinha é a da baixa: se a pessoa trocou
-  // de cozinha no meio, mexe no cache dela, não na lista aberta.
-  const mexerNaBaixaLocal = useCallback((b, sinal) => {
-    const r = ridRef.current;
+  // `sinal` +1 aplica, -1 desfaz, sempre na cozinha DA BAIXA (ver mudarLista).
+  const mexerNaBaixaLocal = useCallback((r, b, sinal) => {
     if (!r || !b) return;
-    const aberta = moduloRef.current === b.cozinha;
-    const chaveEtq = chaveModulo(b.cozinha, 'etiquetasImpressas');
-    const mudaEtq = (lista) => (lista || []).map(e => {
-      if (e.id !== b.etiquetaId) return e;
-      const copias = copiasDaEtiqueta(e);
-      const baixadas = Math.min(copias, Math.max(0, (parseInt(e.baixadas, 10) || 0) + sinal * b.potes));
-      const status = baixadas >= copias ? (b.acao === 'perda' ? 'descartada' : 'consumida') : 'valida';
-      return { ...e, baixadas, status };
-    });
-    if (aberta) setEtiquetasImpressasRaw(prev => { const l = mudaEtq(prev); cacheSet(r, chaveEtq, l); return l; });
-    else cacheSet(r, chaveEtq, mudaEtq(cacheGet(r, chaveEtq, [])));
+    mudarLista(r, b.cozinha, 'etiquetasImpressas', lista => lista.map(e => (e.id === b.etiquetaId ? etiquetaComBaixa(e, b, sinal) : e)));
     if (!b.registro) return;
-    const key = b.acao === 'saida' ? 'saidas' : 'desperdicio';
-    const setRaw = b.acao === 'saida' ? setSaidasRaw : setDesperdicioRaw;
-    const chave = chaveModulo(b.cozinha, key);
-    const muda = (lista) => (sinal > 0
-      ? [...(lista || []).filter(x => x.id !== b.registro.id), b.registro]
-      : (lista || []).filter(x => x.id !== b.registro.id));
-    if (aberta) setRaw(prev => { const l = muda(prev); cacheSet(r, chave, l); return l; });
-    else cacheSet(r, chave, muda(cacheGet(r, chave, [])));
-    if (nuvemDe(r)) {
-      acompanharBrutos(sinal > 0
-        ? { id: b.registro.id, restaurante_id: r, tipo: tipoModulo(b.cozinha, b.acao === 'saida' ? 'saida' : 'perda'), ts: b.registro.ts, dados: semIdTs(b.registro), deleted: false }
-        : { id: b.registro.id, restaurante_id: r, deleted: true });
-    }
-  }, [acompanharBrutos]);
+    const { id } = b.registro;
+    mudarLista(r, b.cozinha, b.acao === 'saida' ? 'saidas' : 'desperdicio',
+      lista => (sinal > 0 ? [...semEle(id)(lista), b.registro] : semEle(id)(lista)));
+    if (ridRef.current === r) acompanharBrutos(sinal > 0 ? linhaDaBaixa(b, r) : { id, restaurante_id: r, deleted: true });
+  }, [mudarLista, acompanharBrutos]);
 
-  // o banco recusou: desfaz aqui e conta o porquê
-  const recusarBaixa = useCallback((b, motivo) => {
-    mexerNaBaixaLocal(b, -1);
-    avisaBaixaDesfeita(MOTIVO_BAIXA_DESFEITA[motivo] || `A baixa não foi aceita: ${motivo}`);
+  // o banco recusou: desfaz aqui e devolve o porquê (a fila mostra)
+  const recusarBaixa = useCallback((r, b, motivo) => {
+    // ⚠️ a pessoa já tinha tocado em Desfazer: a tela já está certa. Desfazer
+    // de novo devolveria uma embalagem que ninguém tirou.
+    let jaDesfeita = false;
+    outboxMudar(r, fila => {
+      const i = fila.find(x => x.kind === 'desfazerBaixa' && x.payload?.p_baixa === b?.baixaId);
+      jaDesfeita = !!i;
+      return i ? fila.filter(x => x !== i) : fila;
+    });
+    if (jaDesfeita) return '';
+    mexerNaBaixaLocal(r, b, -1);
+    return MOTIVO_BAIXA_DESFEITA[motivo] || `A baixa não foi aceita: ${motivo}`;
   }, [mexerNaBaixaLocal]);
-  // a fila (no efeito de sincronização) usa a versão mais nova
-  const recusarBaixaRef = useRef(recusarBaixa);
-  useEffect(() => { recusarBaixaRef.current = recusarBaixa; }, [recusarBaixa]);
 
   /**
    * Dá baixa em `potes` embalagens da etiqueta `etq`.
@@ -964,7 +925,7 @@ export function AppProvider({ children }) {
    * Devolve o que o "Desfazer" precisa, ou null se não pôde.
    */
   const baixarEtiqueta = useCallback(({ etq, acao, potes = 1, quantidade = null, destino = '', responsavel = '', turno = '', motivo = null, produto = null }) => {
-    if (soLeituraRef.current) { avisaBloqueioLeitura(); return null; }
+    if (soLeituraRef.current || emSuporteRef.current) { avisaBloqueioLeitura(); return null; }
     if (!etq?.id || !['saida', 'perda', 'usada'].includes(acao)) return null;
     const r = ridRef.current;
     const cozinha = moduloRef.current;
@@ -972,64 +933,35 @@ export function AppProvider({ children }) {
     let registro = null;
     if (acao !== 'usada') {
       const dados = registroDaBaixa({ acao, etq, produto, quantidade, destino, responsavel, turno, dia: hoje(), hora: fmtHora(), baixaId, motivo });
-      registro = { ...dados, id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`, ts: Date.now() };
+      registro = { ...dados, id: novoIdDeRegistro(), ts: Date.now() };
     }
     const b = { baixaId, etiquetaId: etq.id, nome: etq.nome, potes, acao, registro, cozinha, quando: Date.now() };
-    mexerNaBaixaLocal(b, +1);
+    mexerNaBaixaLocal(r, b, +1);
     logAudit(acao === 'usada' ? 'marcou embalagem como usada' : `registrou ${acao === 'saida' ? 'saída' : 'perda'} pela etiqueta`,
       `${etq.nome || ''} · ${codigoLegivel(etq.id)}${potes > 1 ? ` · ${potes} embalagens` : ''}`);
-    if (!nuvemDe(r)) return b;
-    const args = {
-      p_baixa: baixaId, p_etiqueta: etq.id, p_acao: acao, p_potes: potes,
-      p_registro_id: registro?.id || null, p_dados: registro ? semIdTs(registro) : null, p_ts: registro?.ts || null,
-    };
-    const naFila = () => outboxAdd(r, { kind: 'baixaEtiqueta', op: 'rpc', payload: { args, local: b } });
-    // ⚠️ A ETIQUETA AINDA ESTÁ NA FILA (impressa sem internet): o banco ainda
-    // não a tem. A baixa entra na fila DEPOIS dela — a fila sobe em ordem.
-    if (outboxGet(r).some(i => !i._morto && i.kind === 'etiquetas' && (i.payload?.itens || []).some(e => e.id === etq.id))) {
-      naFila();
-      return b;
+    // ⚠️ entra na fila DEPOIS da etiqueta, se ela também ainda não subiu: a
+    // fila sobe em ordem, então o banco já conhece a etiqueta quando a baixa chega
+    if (nuvemDe(r)) {
+      outboxAdd(r, { kind: 'baixaEtiqueta', op: 'rpc', payload: { local: b, args: {
+        p_baixa: baixaId, p_etiqueta: etq.id, p_acao: acao, p_potes: potes,
+        p_registro_id: registro?.id || null, p_dados: registro ? semIdTs(registro) : null, p_ts: registro?.ts || null,
+      } } });
     }
-    supabase.rpc('baixar_etiqueta', args).then(({ data, error }) => {
-      if (error) {
-        // exceção do banco (conta travada, lançamento inválido) não passa numa
-        // nova tentativa; falta de rede, sim
-        if (error.code === 'P0001' || ehErroDefinitivo(error.message)) recusarBaixa(b, error.message);
-        else naFila();
-        return;
-      }
-      if (data?.ok === false) {
-        // outro aparelho ainda não subiu esta etiqueta: tenta na próxima subida
-        if (data.motivo === 'nao_encontrada') naFila();
-        else recusarBaixa(b, data.motivo);
-      }
-    }, naFila);
     return b;
-  }, [mexerNaBaixaLocal, recusarBaixa, logAudit]);
+  }, [mexerNaBaixaLocal, logAudit]);
 
   /** Desfaz uma baixa (o "Desfazer" do aviso; até 24 horas). */
   const desfazerBaixa = useCallback((b) => {
-    if (soLeituraRef.current) { avisaBloqueioLeitura(); return; }
+    if (soLeituraRef.current || emSuporteRef.current) { avisaBloqueioLeitura(); return; }
     if (!b?.baixaId) return;
     const r = ridRef.current;
-    mexerNaBaixaLocal(b, -1);
+    mexerNaBaixaLocal(r, b, -1);
     logAudit('desfez baixa pela etiqueta', `${b.nome || ''} · ${codigoLegivel(b.etiquetaId)}`);
-    if (!nuvemDe(r)) return;
-    // ainda na fila (sem internet): nunca chegou ao banco — basta tirar de lá
-    const fila = outboxGet(r);
-    const pendente = fila.find(i => !i._morto && i.kind === 'baixaEtiqueta' && i.payload?.args?.p_baixa === b.baixaId);
-    if (pendente) { outboxSet(r, fila.filter(i => i !== pendente)); return; }
-    const naFila = () => outboxAdd(r, { kind: 'desfazerBaixa', op: 'rpc', payload: { p_baixa: b.baixaId } });
-    supabase.rpc('desfazer_baixa', { p_baixa: b.baixaId }).then(({ data, error }) => {
-      if (error) { naFila(); return; }
-      // a baixa ainda está a caminho do banco: desfaz quando ela chegar
-      if (data?.ok === false && data.motivo === 'nao_encontrada') naFila();
-      if (data?.ok === false && data.motivo === 'antiga') {
-        mexerNaBaixaLocal(b, +1);
-        avisaBaixaDesfeita('Passaram mais de 24 horas: corrija esta baixa pelo Histórico.');
-      }
-    }, naFila);
-  }, [mexerNaBaixaLocal, logAudit]);
+    // ainda na fila: nunca chegou ao banco, basta tirar de lá
+    if (nuvemDe(r) && tirarDaFila(r, i => i.kind === 'baixaEtiqueta' && i.payload?.args?.p_baixa === b.baixaId)) {
+      outboxAdd(r, { kind: 'desfazerBaixa', op: 'rpc', payload: { p_baixa: b.baixaId, local: b } });
+    }
+  }, [mexerNaBaixaLocal, logAudit, tirarDaFila]);
 
   /**
    * A etiqueta pelo código, direto do banco — para o QR de uma etiqueta que
@@ -1049,152 +981,120 @@ export function AppProvider({ children }) {
     return linha ? { ...linhaParaEtiqueta(linha), cozinha: linha.cozinha } : null;
   }, []);
 
-  const addRegistro = useCallback((tipo, setRaw, key, registro) => {
+  const addRegistro = useCallback((tipo, registro) => {
     if (soLeituraRef.current) { avisaBloqueioLeitura(); return; } // modo suporte = só leitura
     const r = ridRef.current;
-    const novo = { ...registro, id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`, ts: Date.now() };
-    setRaw(prev => {
-      const next = [...prev, novo];
-      cacheSet(r, k(key), next);
-      return next;
-    });
-    if (nuvemDe(r)) {
-      // tipo com o módulo embutido ('seco:entrada') — é o que separa os estoques
-      const row = { id: novo.id, restaurante_id: r, tipo: t(tipo), ts: novo.ts, dados: semIdTs(novo), deleted: false };
-      acompanharBrutos(row);
-      supabase.from('registros').insert(row).then(({ error }) => {
-        if (!error) return;
-        // ⚠️ ERRO DEFINITIVO NÃO VAI PARA A FILA. Violação de constraint (tipo
-        // de estoque que o banco não conhece, coluna inexistente) NUNCA passa
-        // numa nova tentativa — enfileirar só adia a má notícia enquanto a tela
-        // já mostrou o toast verde. Foi assim que o Estoque Seco passou semanas
-        // gravando só no tablet: o app dizia "salvo", o banco recusava, e o item
-        // ficava preso na fila em silêncio.
-        //
-        // Aqui a gente DESFAZ o lançamento otimista e conta o que houve. Mentir
-        // sobre sucesso é pior que dar erro.
-        if (ehErroDefinitivo(error.message)) {
-          setRaw(prev => {
-            const next = prev.filter(x => x.id !== novo.id);
-            cacheSet(r, k(key), next);
-            return next;
-          });
-          avisaErroDefinitivo(error.message);
-          acompanharBrutos({ ...row, deleted: true });
-          return;
-        }
-        outboxAdd(r, { kind: 'registro', op: 'insert', payload: row });
-      });
-    }
+    const cozinha = moduloRef.current;
+    const novo = { ...registro, id: novoIdDeRegistro(), ts: Date.now() };
+    mudarLista(r, cozinha, LISTA_DO_TIPO[tipo], lista => [...lista, novo]);
+    const row = linhaDoRegistro(r, cozinha, tipo, novo);
+    acompanharBrutos(row);
+    if (nuvemDe(r)) outboxAdd(r, { kind: 'registro', op: 'insert', payload: row });
     logAudit(`registrou ${ROTULO[tipo]}`, RESUMOS[ROTULO[tipo]]?.(novo) || '');
     return novo; // quem oferece "Desfazer" precisa do id
-  }, [logAudit, RESUMOS, k, t, acompanharBrutos]);
+  }, [logAudit, RESUMOS, mudarLista, acompanharBrutos]);
 
-  const removeRegistro = useCallback((tipo, setRaw, key, id) => {
+  // ⚠️ O BANCO NUNCA VAI ACEITAR ESTE LANÇAMENTO (tipo de estoque que ele não
+  // conhece, coluna que não existe): desfaz aqui e conta o que houve. Foi assim
+  // que o Estoque Seco passou semanas gravando só no tablet: a tela dizia
+  // "salvo", o banco recusava. Mentir sobre sucesso é pior que dar erro.
+  const recusarRegistro = useCallback((r, linha, mensagem) => {
+    const { modulo: cozinha, tipo } = lerTipo(linha?.tipo);
+    if (!LISTA_DO_TIPO[tipo]) return;
+    mudarLista(r, cozinha, LISTA_DO_TIPO[tipo], semEle(linha.id));
+    if (ridRef.current === r) acompanharBrutos({ ...linha, deleted: true });
+    avisaErroDefinitivo(mensagem);
+  }, [mudarLista, acompanharBrutos]);
+
+  const removeRegistro = useCallback((tipo, id) => {
     if (soLeituraRef.current) { avisaBloqueioLeitura(); return; } // modo suporte = só leitura
     const r = ridRef.current;
-    const alvo = dadosRef.current[key].find(x => x.id === id);
-    setRaw(prev => {
-      const next = prev.filter(x => x.id !== id);
-      cacheSet(r, k(key), next);
-      return next;
-    });
-    if (nuvemDe(r)) {
-      acompanharBrutos({ id, restaurante_id: r, deleted: true });
-      // ⚠️ AINDA NA FILA (lançado sem internet): o banco nem tem a linha — o
-      // `update` acertaria zero linhas sem erro, e a inserção, ao subir depois,
-      // ressuscitava o lançamento apagado. Tira da fila e pronto.
-      const fila = outboxGet(r);
-      const naFila = fila.find(i => !i._morto && i.kind === 'registro' && i.op === 'insert' && i.payload?.id === id);
-      if (naFila) {
-        outboxSet(r, fila.filter(i => i !== naFila));
-        if (alvo) logAudit(`removeu ${ROTULO[tipo]}`, RESUMOS[ROTULO[tipo]]?.(alvo) || '');
-        return;
-      }
-      supabase.from('registros').update({ deleted: true }).eq('id', id).then(({ error }) => {
-        if (error) outboxAdd(r, { kind: 'registro', op: 'delete', payload: { id } });
-      });
+    const alvo = dadosRef.current[LISTA_DO_TIPO[tipo]].find(x => x.id === id);
+    mudarLista(r, moduloRef.current, LISTA_DO_TIPO[tipo], semEle(id));
+    acompanharBrutos({ id, restaurante_id: r, deleted: true });
+    // ⚠️ AINDA NA FILA: o banco nem tem a linha — basta tirar de lá. Antes o
+    // apagar acertava zero linhas sem erro, e o lançamento, ao subir depois,
+    // ressuscitava.
+    if (nuvemDe(r) && tirarDaFila(r, i => i.kind === 'registro' && i.op === 'insert' && i.payload?.id === id)) {
+      outboxAdd(r, { kind: 'registro', op: 'delete', payload: { id } });
     }
     if (alvo) logAudit(`removeu ${ROTULO[tipo]}`, RESUMOS[ROTULO[tipo]]?.(alvo) || '');
-  }, [logAudit, RESUMOS, k, acompanharBrutos]);
+  }, [logAudit, RESUMOS, mudarLista, acompanharBrutos, tirarDaFila]);
 
-  const addCompra      = useCallback((x) => addRegistro('compra',  setComprasRaw,     'compras',     x), [addRegistro]);
-  const removeCompra   = useCallback((x) => removeRegistro('compra', setComprasRaw,   'compras',     x), [removeRegistro]);
-  const addEntrada     = useCallback((x) => addRegistro('entrada', setEntradasRaw,    'entradas',    x), [addRegistro]);
-  const removeEntrada  = useCallback((x) => removeRegistro('entrada', setEntradasRaw, 'entradas',    x), [removeRegistro]);
-  const addSaida       = useCallback((x) => addRegistro('saida',   setSaidasRaw,      'saidas',      x), [addRegistro]);
-  const removeSaida    = useCallback((x) => removeRegistro('saida', setSaidasRaw,     'saidas',      x), [removeRegistro]);
-  const addApara       = useCallback((x) => addRegistro('apara',   setAparasRaw,      'aparas',      x), [addRegistro]);
-  const removeApara    = useCallback((x) => removeRegistro('apara', setAparasRaw,     'aparas',      x), [removeRegistro]);
-  const addDesperdicio = useCallback((x) => addRegistro('perda',   setDesperdicioRaw, 'desperdicio', x), [addRegistro]);
-  const removeDesperdicio = useCallback((x) => removeRegistro('perda', setDesperdicioRaw, 'desperdicio', x), [removeRegistro]);
-  const addAjuste      = useCallback((x) => addRegistro('ajuste',  setAjustesRaw,     'ajustes',     x), [addRegistro]);
-  const removeAjuste   = useCallback((x) => removeRegistro('ajuste', setAjustesRaw,   'ajustes',     x), [removeRegistro]);
+  const addCompra      = useCallback((x) => addRegistro('compra', x), [addRegistro]);
+  const removeCompra   = useCallback((x) => removeRegistro('compra', x), [removeRegistro]);
+  const addEntrada     = useCallback((x) => addRegistro('entrada', x), [addRegistro]);
+  const removeEntrada  = useCallback((x) => removeRegistro('entrada', x), [removeRegistro]);
+  const addSaida       = useCallback((x) => addRegistro('saida', x), [addRegistro]);
+  const removeSaida    = useCallback((x) => removeRegistro('saida', x), [removeRegistro]);
+  const addApara       = useCallback((x) => addRegistro('apara', x), [addRegistro]);
+  const removeApara    = useCallback((x) => removeRegistro('apara', x), [removeRegistro]);
+  const addDesperdicio = useCallback((x) => addRegistro('perda', x), [addRegistro]);
+  const removeDesperdicio = useCallback((x) => removeRegistro('perda', x), [removeRegistro]);
+  const addAjuste      = useCallback((x) => addRegistro('ajuste', x), [addRegistro]);
+  const removeAjuste   = useCallback((x) => removeRegistro('ajuste', x), [removeRegistro]);
 
   // Desfazer: devolve um registro removido exatamente como era (mesmo id/ts)
-  const MAPA_RESTAURO = useMemo(() => ({
-    compra:  [setComprasRaw,     'compras',     'compra',  'compra'],
-    entrada: [setEntradasRaw,    'entradas',    'entrada', 'entrada'],
-    saida:   [setSaidasRaw,      'saidas',      'saida',   'saída'],
-    apara:   [setAparasRaw,      'aparas',      'apara',   'apara'],
-    perda:   [setDesperdicioRaw, 'desperdicio', 'perda',   'perda'],
-    ajuste:  [setAjustesRaw,     'ajustes',     'ajuste',  'contagem física'],
-  }), []);
-  const restaurarRegistro = useCallback((tipoApi, registro) => {
+  const restaurarRegistro = useCallback((tipo, registro) => {
     if (soLeituraRef.current) { avisaBloqueioLeitura(); return; } // modo suporte = só leitura
-    const alvo = MAPA_RESTAURO[tipoApi];
-    if (!alvo || !registro) return;
-    const [setRaw, key, tipo, rotulo] = alvo;
+    if (!LISTA_DO_TIPO[tipo] || !registro) return;
     const r = ridRef.current;
-    setRaw(prev => {
-      if (prev.some(x => x.id === registro.id)) return prev;
-      const next = [...prev, registro].sort((a, b) => (a.ts || 0) - (b.ts || 0));
-      cacheSet(r, k(key), next);
-      return next;
-    });
-    if (nuvemDe(r)) {
-      // o "desfazer" tem que devolver o registro AO MÓDULO DE ONDE SAIU: sem o
-      // t(), apagar uma entrada no Estoque Seco e desfazer ressuscitava ela
-      // dentro da Cozinha de Produção, inflando o estoque errado.
-      const row = { id: registro.id, restaurante_id: r, tipo: t(tipo), ts: registro.ts, dados: semIdTs(registro), deleted: false };
-      acompanharBrutos(row);
-      supabase.from('registros').upsert(row).then(({ error }) => {
-        if (error) outboxAdd(r, { kind: 'registro', op: 'insert', payload: row });
-      });
-    }
-    logAudit(`restaurou ${rotulo} (desfazer)`, RESUMOS[rotulo]?.(registro) || '');
-  }, [logAudit, MAPA_RESTAURO, RESUMOS, k, t, acompanharBrutos]);
+    // o "desfazer" devolve o registro À COZINHA DE ONDE SAIU: sem isso, apagar
+    // uma entrada no Estoque Seco e desfazer ressuscitava ela dentro da Cozinha
+    // de Produção, inflando o estoque errado.
+    const cozinha = moduloRef.current;
+    mudarLista(r, cozinha, LISTA_DO_TIPO[tipo], lista => (lista.some(x => x.id === registro.id) ? lista
+      : [...lista, registro].sort((a, b) => (a.ts || 0) - (b.ts || 0))));
+    const row = linhaDoRegistro(r, cozinha, tipo, registro);
+    acompanharBrutos(row);
+    if (nuvemDe(r)) outboxAdd(r, { kind: 'registro', op: 'insert', payload: row });
+    logAudit(`restaurou ${ROTULO[tipo]} (desfazer)`, RESUMOS[ROTULO[tipo]]?.(registro) || '');
+  }, [logAudit, RESUMOS, mudarLista, acompanharBrutos]);
 
   // ── Pendências de sincronização (badge offline) ───────────
+  // ⚠️ LIDO UM INSTANTE DEPOIS: tudo passa pela fila, até com internet boa, e o
+  // selo de "sincronizando" piscaria a cada toque. Só aparece o que demora.
   useEffect(() => {
-    const atualiza = () => {
+    let relogio = null;
+    const ler = () => {
+      clearTimeout(relogio); relogio = null;
       setPendencias(rid ? outboxCount(rid) : 0);
-      setMortos(rid ? outboxMortos(rid) : []);
+      const presos = rid ? outboxMortos(rid) : [];
+      setMortos(prev => (prev.length || presos.length ? presos : prev));
     };
-    atualiza();
-    const onOnline = () => { setOnline(true); atualiza(); };
-    const onOffline = () => setOnline(false);
-    window.addEventListener('outbox-mudou', atualiza);
+    const aoMudar = () => {
+      if (aparelhoSemRede()) ler();
+      else if (!relogio) relogio = setTimeout(ler, 700);
+    };
+    ler();
+    const onOnline = () => { setOnline(true); ler(); };
+    const onOffline = () => { setOnline(false); ler(); };
+    window.addEventListener('outbox-mudou', aoMudar);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     return () => {
-      window.removeEventListener('outbox-mudou', atualiza);
+      clearTimeout(relogio);
+      window.removeEventListener('outbox-mudou', aoMudar);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
   }, [rid]);
 
-  // ── Fila morta: tentar de novo / descartar (erro permanente de sincronização) ──
+  // ── O que o banco recusou de vez: tentar de novo / descartar ──
   const retentarMortos = useCallback(() => {
     if (!rid) return;
-    // ressuscita (zera _morto/_tentativas) e dispara uma nova sincronização
-    outboxSet(rid, outboxGet(rid).map(i => i._morto ? ressuscitar(i) : i));
-    try { window.dispatchEvent(new Event('forcar-sync')); } catch { /* sem window */ }
+    outboxMudar(rid, fila => (fila.some(estaMorto) ? fila.map(i => (estaMorto(i) ? ressuscitar(i) : i)) : fila));
+    avisa('forcar-sync');
   }, [rid]);
   const descartarMortos = useCallback(() => {
     if (!rid) return;
-    outboxSet(rid, outboxGet(rid).filter(i => !i._morto));
-  }, [rid]);
+    const sairam = outboxGet(rid).filter(estaMorto);
+    if (!sairam.length) return;
+    outboxMudar(rid, fila => fila.filter(i => !estaMorto(i)));
+    // o que foi descartado sai da tela: vale o que o servidor tem
+    new Set(sairam.filter(ehMudancaDeDoc).map(i => i.payload.chave)).forEach(chave => mostrarDoc(rid, chave));
+    setRodadaSync(n => n + 1);
+  }, [rid, mostrarDoc]);
 
   // ── Consumo, para quem não tem tela de saída ───────────────
   //
@@ -1250,7 +1150,7 @@ export function AppProvider({ children }) {
   const gramigrRef = useRef(false);
   useEffect(() => {
     if (gramigrRef.current || prefs.gramaturasMigradas) { gramigrRef.current = true; return; }
-    if (!podeCatalogoRef.current) return; // o banco só aceita de quem gerencia itens (M56)
+    if (!podeCatalogoRef.current || emSuporteRef.current) return; // o banco só aceita de quem gerencia itens (M56)
     if (!fichas.length || !produtos.length) return;
     gramigrRef.current = true;
     let mudou = false;
@@ -1278,22 +1178,19 @@ export function AppProvider({ children }) {
   //
   // ⚠️ Não roda no modo suporte: quem está vendo é o super-admin, e a marca
   // ficaria gravada nas prefs do CLIENTE por causa de uma visita.
-  const upgradeRef = useRef(false);
+  const upgradeRef = useRef(null); // a conta em que já se decidiu
   useEffect(() => {
-    if (upgradeRef.current || !rid || impersonando || sessao?.demo) return;
-    // ⚠️ SÓ DECIDE COM AS PREFS REAIS NA MÃO. Este efeito é declarado ANTES do
-    // de hidratação, então na primeira passada `prefs` ainda é o padrão — e
-    // decidir ali gravaria `produtoVisto: 'completo'` por cima da marca antiga,
-    // engolindo o aviso justamente de quem acabou de subir de plano. Aparelho
-    // novo tem o cache vazio: aí não decide nada e espera a nuvem, que ao
-    // chegar muda `prefs` e traz o efeito de volta.
-    if (cacheGet(rid, 'prefs', null) === null) return;
-    const marca = marcaDeUpgrade(prefs.produtoVisto, produtoAtivo(sessao, null), hoje());
-    upgradeRef.current = true;
-    // ⚠️ setPrefs (plural), não dois setPref: o segundo leria as prefs pelo
-    // ref, que só é atualizado no efeito seguinte, e apagaria o primeiro.
+    if (!rid || upgradeRef.current === rid || impersonando || sessao?.demo || !nuvemCarregada) return;
+    // ⚠️ SÓ DECIDE COM AS PREFS QUE O SERVIDOR MOSTROU. O estado, na primeira
+    // passada, ainda é o padrão, sem marca nenhuma — e num aparelho que já tinha
+    // a conta guardada a decisão saía dali: gravava `produtoVisto: 'completo'`
+    // por cima da marca antiga e engolia o aviso justamente de quem acabou de
+    // subir de plano (22/12/2026).
+    if (!docsDoServidor(rid).prefs) return;
+    upgradeRef.current = rid;
+    const marca = marcaDeUpgrade(cacheGet(rid, 'prefs', {}).produtoVisto, produtoAtivo(sessao, null), hoje());
     if (marca) setPrefs(marca);
-  }, [rid, sessao, impersonando, prefs, setPrefs]);
+  }, [rid, sessao, impersonando, nuvemCarregada, prefs, setPrefs, docsDoServidor]);
 
   // ⚠️ MIGRAÇÃO ÚNICA: as etiquetas avulsas viram itens do catálogo.
   // Eram uma segunda lista para a mesma pergunta — "o que eu etiqueto?" — e a
@@ -1312,7 +1209,7 @@ export function AppProvider({ children }) {
   const avulsasRef = useRef(false);
   useEffect(() => {
     if (avulsasRef.current || prefs.avulsasMigradas) { avulsasRef.current = true; return; }
-    if (!podeCatalogoRef.current) return; // o banco só aceita de quem gerencia itens (M56)
+    if (!podeCatalogoRef.current || emSuporteRef.current) return; // o banco só aceita de quem gerencia itens (M56)
     if (!etiquetasAvulsas.length) return;
     avulsasRef.current = true;
 
@@ -1356,7 +1253,8 @@ export function AppProvider({ children }) {
     if (!prefs.autoMinMax) return;
     // ⚠️ M56: o banco só grava o catálogo de quem gerencia itens. O aparelho da
     // cozinha deixa o recálculo para o da gerência (senão a fila acumularia recusas).
-    if (!podeCatalogoRef.current) return;
+    // O suporte da Aurum também não: seria mexer na casa por estar olhando.
+    if (!podeCatalogoRef.current || emSuporteRef.current) return;
     // ⚠️ SÓ ONDE AS METAS SÃO DESTA COZINHA (D5, 15/10/2026). A Finalização usa o
     // catálogo da Produção: recalcular ali gravava nas metas da Produção o
     // consumo da bancada, e os dois aparelhos ficavam se desfazendo.
@@ -1392,7 +1290,6 @@ export function AppProvider({ children }) {
   // outros aparelhos até o app ser reaberto. Agora, voltando depois de mais
   // de 2 minutos fora (ou quando a internet volta), a leitura é refeita. Com
   // o "só o que mudou" (M53/M57) isso custa quase nada.
-  const [rodadaSync, setRodadaSync] = useState(0);
   // ⚠️ A ADMINISTRAÇÃO ABRIU OU FECHOU (M62, 24/11/2026): o banco passa a
   // entregar — ou a esconder — o que é de dono (os custos, `precos`). A
   // leitura dos documentos é refeita (só o que mudou, como na volta do
@@ -1421,24 +1318,101 @@ export function AppProvider({ children }) {
   const semPresenca = !rid || rid === 'demo' || !!impersonando || !!sessao?.demo || !!sessao?.eSuperAdmin;
   useEffect(() => (semPresenca ? undefined : iniciarPresenca()), [semPresenca, rid]);
 
-  // ── Hidratação (cache → rede) + tempo real + offline ───────
+  // ── A SUBIDA DA FILA (lib/filaDeEnvio.js) ──────────────────
+  // ⚠️ ESTE EFEITO VEM ANTES DO DE SINCRONIZAÇÃO: a leitura do banco começa
+  // pedindo uma subida, e os efeitos rodam na ordem em que aparecem aqui.
+  useEffect(() => {
+    let vivo = true;
+    let reler = false;
+    // O que não deu certo (mandar a fila, ler o banco) é tentado de novo
+    // sozinho, cada vez mais espaçado. Com o APARELHO sem rede não adianta
+    // tentar: quem chama de volta é o 'online'.
+    const tentativa = criarNovaTentativa({ tentar: () => setRodadaSync(n => n + 1) });
+    const falta = new Set();
+    const anotar = (oQue, deuCerto) => {
+      if (deuCerto) falta.delete(oQue); else falta.add(oQue);
+      if (!falta.size) tentativa.deuCerto();
+      else if (!aparelhoSemRede()) tentativa.agendar();
+    };
+    const fila = criarFilaDeEnvio({
+      // ⚠️ demonstração e suporte só de leitura não mandam nada
+      conta: () => {
+        const r = nuvemDe(ridRef.current);
+        const dono = sessaoRef.current?.usuarioId;
+        return vivo && r && dono && !soLeituraRef.current ? { rid: r, dono } : null;
+      },
+      semRede: aparelhoSemRede,
+      enviar: criarEnvio({
+        supabase, subirDocumento, recusarBaixa, recusarRegistro,
+        refazerBaixa: (r, b) => mexerNaBaixaLocal(r, b, +1),
+        administracaoAberta: () => administracaoRef.current,
+        aoConfirmar: (item, { rid: r }) => {
+          recentesRef.current.confirmou(item, r);
+          if (item.kind === 'auditoria' && ridRef.current === r) {
+            setAuditoriaRaw(prev => {
+              const lista = confirmarAuditoria(prev, item.payload?.local);
+              if (lista !== prev) cacheSet(r, 'auditoria', lista);
+              return lista;
+            });
+          }
+          // ⚠️ foi duas vezes (a resposta da primeira se perdeu): uma leitura no
+          // meio já trouxe a baixa do banco, e a tela a contou outra vez
+          if (item._semResposta && /baixa/i.test(item.kind)) reler = true;
+        },
+      }),
+      // ⚠️ desistiu de vez (M50): o lançamento não vai subir sozinho — a Aurum
+      // precisa saber, não só o aparelho
+      aoDesistir: (item) => relatarErro({ tipo: 'fila', mensagem: `${item.kind}/${item.op}: ${item._ultimoErro}` }),
+      aoAvisar: avisaDaFila,
+      aoParar: ({ fim, rid: r }) => {
+        if (fim === 'naoChegou' && outboxSoNaMemoria(r)) avisa('fila-cheia');
+        if (fim !== 'conta') anotar('fila', fim === 'fim');
+        if (reler) { reler = false; setRodadaSync(n => n + 1); }
+      },
+    });
+    subidaRef.current = { ...fila, leitura: (deuCerto) => anotar('leitura', deuCerto) };
+    const oQueEntrou = () => { fila.pedir(); };
+    const tudo = () => { fila.pedir({ completa: true }); };
+    window.addEventListener('fila-nova', oQueEntrou);
+    window.addEventListener('forcar-sync', tudo);
+    return () => {
+      vivo = false;
+      tentativa.parar();
+      window.removeEventListener('fila-nova', oQueEntrou);
+      window.removeEventListener('forcar-sync', tudo);
+    };
+  }, [subirDocumento, recusarBaixa, recusarRegistro, mexerNaBaixaLocal]);
+
+  // ── Hidratação (cache → rede) + tempo real ─────────────────
   // O setState síncrono neste efeito é o coração do offline-first: o cache
   // local precisa aparecer no primeiro paint pós-login (antes da rede).
+  const telaAbertaRef = useRef('');
   /* eslint-disable react-hooks/set-state-in-effect -- hidratação síncrona do cache é intencional */
   useEffect(() => {
-    // a primeira leitura da nuvem ainda não chegou (a tela mostra "carregando" em vez de "vazio")
-    setNuvemCarregada(rid === 'demo');
-    // as prefs do cache são as da conta (como ficaram da última vez); sem cache, só a nuvem diz
-    setPrefsConhecidas(rid === 'demo' || (!!rid && cacheGet(rid, 'prefs', null) !== null));
+    // ⚠️ RELER NÃO É ABRIR: quando só a rodada mudou (o aparelho acordou, a
+    // internet voltou, a Administração abriu), a tela já está certa e fica
+    // como está até o banco responder.
+    const telaAberta = [rid, moduloEfetivo, baseCatalogo, chaveDestinos].join('|');
+    const soReler = telaAbertaRef.current === telaAberta;
+    telaAbertaRef.current = telaAberta;
+    if (espelhoRef.current.rid !== rid) { // outra conta: nada da anterior vale
+      espelhoRef.current = { rid, docs: {} };
+      recentesRef.current.esquecer(Infinity);
+      setBrutos({ registros: [], docs: {} });
+    }
+    if (!soReler) {
+      // a primeira leitura da nuvem ainda não chegou (a tela mostra "carregando" em vez de "vazio")
+      setNuvemCarregada(rid === 'demo');
+      // as prefs do cache são as da conta (como ficaram da última vez); sem cache, só a nuvem diz
+      setPrefsConhecidas(rid === 'demo' || (!!rid && cacheGet(rid, 'prefs', null) !== null));
+    }
+    docsDaTelaRef.current = {};
     if (!rid) {
       // sem sessão: volta aos valores padrão
-      setProdutosRaw(CAT.produtos); setCategoriasRaw(CAT.categorias);
-      setPessoasRaw(CAT.pessoas); setDestinosRaw(CAT.destinos);
-      setFichasRaw(CAT.fichas); setProducoesRaw(CAT.producoes); setLocaisRaw(CAT.locais); setListaManualRaw(CAT.listaManual); setEtiquetasAvulsasRaw(CAT.etiquetasAvulsas); setEtiquetasImpressasRaw(CAT.etiquetasImpressas); setPrefsRaw(CAT.prefs);
-      setSenhasEquipeRaw(CAT.senhasEquipe);
-      setUsoEquipeRaw(CAT.usoEquipe);
-      setComprasRaw([]); setEntradasRaw([]); setSaidasRaw([]);
-      setAparasRaw([]); setDesperdicioRaw([]); setAjustesRaw([]); setAuditoriaRaw([]); setRecebimentosRaw([]);
+      Object.entries(SET_DOC).forEach(([nome, setRaw]) => setRaw(CAT[nome] ?? {}));
+      setPrefsRaw(CAT.prefs);
+      Object.values(SET_LISTA).forEach(setRaw => setRaw([]));
+      setAuditoriaRaw([]); setRecebimentosRaw([]);
       return;
     }
 
@@ -1541,7 +1515,7 @@ export function AppProvider({ children }) {
         Object.entries(LISTA_PARA_TIPO).forEach(([lista, tipo]) => {
           cacheGet(rid, chaveModulo(e.id, lista), seedE[lista] || []).forEach(reg => {
             const { id, ts, ...dados } = reg;
-            regsDemo.push({ id, ts, tipo: tipoModulo(e.id, tipo), dados, deleted: false });
+            regsDemo.push({ id, restaurante_id: rid, ts, tipo: tipoModulo(e.id, tipo), dados, deleted: false });
           });
         });
         // catálogo e metas, nas mesmas chaves que visaoDoEstoque procura
@@ -1567,428 +1541,210 @@ export function AppProvider({ children }) {
       return;
     }
     let ativo = true;
-    // documentos crus desta hidratação (usados pela visão de outro estoque)
-    let mapaDocs = {};
 
-    // 1) cache instantâneo (funciona offline) — tudo pela chave do MÓDULO ativo
+    // Os documentos que esta tela mostra. `semente`: se a conta ainda não tem,
+    // nasce com o padrão (os outros, ausentes, são "ninguém configurou").
     const P = catalogosPadrao(tipoBase(moduloEfetivo), soEtiqRef.current);
-    setProdutosRaw(cacheGet(rid, kc('produtos'), P.produtos));
-    // metas usam k() (por estoque), NÃO kc() — é justamente o que muda entre
-    // instâncias do mesmo tipo
-    setMetasRaw(cacheGet(rid, k('metas'), {}));
-    setCategoriasRaw(cacheGet(rid, kc('categorias'), P.categorias));
-    setPessoasRaw(cacheGet(rid, 'pessoas', P.pessoas)); // equipe é do restaurante, não do módulo
-    setDestinosRaw(cacheGet(rid, k('destinos'), P.destinos));
-    setFichasRaw(cacheGet(rid, kc('fichas'), P.fichas));
-    setProducoesRaw(cacheGet(rid, k('producoes'), P.producoes));
     // Os destinos FIXOS vêm do registro de estoques, não do CAT: uma
     // finalização criada hoje precisa virar destino também nas contas que já
-    // têm o documento `locais` gravado (o semeador só roda quando ele não
-    // existe). É o mesmo buraco que mesclarFixos foi criada para tapar.
+    // têm o documento `locais` gravado — é o que `reparar` faz.
     const LOC = locaisPadrao(P.locais, estoquesRef.current, moduloEfetivo, unidadesRef.current);
-    setLocaisRaw(mesclarFixos(cacheGet(rid, k('locais'), LOC), LOC));
-    setListaManualRaw(cacheGet(rid, k('listaManual'), P.listaManual));
-    setEtiquetasAvulsasRaw(cacheGet(rid, k('etiquetasAvulsas'), P.etiquetasAvulsas));
-    setEtiquetasImpressasRaw(cacheGet(rid, k('etiquetasImpressas'), P.etiquetasImpressas));
-    setPermissoesRaw(cacheGet(rid, 'permissoes', {}));
-    setPrecosRaw(cacheGet(rid, 'precos', {}));
-    setEstoquesDocRaw(cacheGet(rid, 'estoques', {}));
-    // ⚠️ DO CACHE TAMBÉM SEM INTERNET: é o que deixa a senha conferir com o
-    // Wi-Fi fora. Sem cache, ninguém tem senha até a nuvem responder.
-    setSenhasEquipeRaw(cacheGet(rid, 'senhasEquipe', {}));
-    setUsoEquipeRaw(cacheGet(rid, 'usoEquipe', {}));
-    // prefs = restaurante (nuvem) + aparelho (local), mescladas. NÃO é por
-    // módulo: etiqueta, estabelecimento e responsável valem para a conta toda.
-    setPrefsRaw({ ...cacheGet(rid, 'prefs', P.prefs), ...cacheGet(rid, '_prefs_device', {}) });
-    setComprasRaw(cacheGet(rid, k('compras'), []));
-    setEntradasRaw(cacheGet(rid, k('entradas'), []));
-    setSaidasRaw(cacheGet(rid, k('saidas'), []));
-    setAparasRaw(cacheGet(rid, k('aparas'), []));
-    setDesperdicioRaw(cacheGet(rid, k('desperdicio'), []));
-    setAjustesRaw(cacheGet(rid, k('ajustes'), []));
-    setRecebimentosRaw(cacheGet(rid, k('recebimentos'), []));
-    setAuditoriaRaw(cacheGet(rid, 'auditoria', [])); // auditoria é do restaurante
-
-    // ⚠️ ITEM ANTIGO DA FILA (antes da M49): a lista de impressas inteira,
-    // como documento. Não se grava mais o documento — as etiquetas dele viram
-    // linhas (id repetido é ignorado no banco, então nada duplica).
-    const absorverImpressas = async (item) => {
-      const cozinha = cozinhaDaChaveImpressas(item.payload?.chave);
-      const itens = (Array.isArray(item.payload?.dados) ? item.payload.dados : [])
-        .filter(e => e && e.id).map(e => ({ ...e, cozinha }));
-      for (const lote of emLotes(itens)) {
-        const { error } = await supabase.rpc('registrar_etiquetas', { p_itens: lote });
-        if (error) return { error };
-      }
-      return { error: null };
+    const nasceCom = {
+      produtos: P.produtos, metas: {}, categorias: P.categorias, pessoas: P.pessoas, destinos: P.destinos, fichas: P.fichas,
+      producoes: P.producoes, locais: LOC, listaManual: P.listaManual, etiquetasAvulsas: P.etiquetasAvulsas,
     };
+    const docsDaTela = Object.fromEntries(Object.entries(SET_DOC).map(([nome, setRaw]) => [chaveDoDoc(nome), {
+      setRaw, padrao: nasceCom[nome] ?? {}, semente: nome in nasceCom,
+      reparar: nome === 'locais' ? (d) => mesclarFixos(d, LOC) : null,
+    }]));
+    docsDaTelaRef.current = docsDaTela;
 
-    // sobe pendências acumuladas offline
-    const flush = async () => {
-      if (soLeituraRef.current) return; // modo suporte: não sobe nada para a conta do cliente
-      if (flushandoRef.current) return; // já tem um flush rodando (mount + evento 'online' juntos)
-      flushandoRef.current = true;
-      try {
-      const fila = outboxGarantirUids(rid);
-      if (!fila.length) return;
-      // Resultado por ITEM (não por posição): o flush é assíncrono e a cozinha
-      // continua salvando durante ele. Reescrever a fila inteira no final
-      // apagava o que entrou no meio do caminho.
-      const sincronizados = new Set();
-      const falhados = new Map();
-      let prefsTentadas = false; // uma subida leva todas as mudanças de prefs
-      for (const item of fila) {
-        // Itens mortos (falharam MAX vezes) não são retentados no loop normal;
-        // ficam na fila para a lista de erro permanente / retry manual.
-        if (item._morto) continue;
-        // ⚠️ auditoria de OUTRA pessoa (saiu sem internet): espera ela voltar —
-        // a função do banco assina com quem estiver logado agora (28/09/2026)
-        if (item.kind === 'auditoria' && item._usuario && item._usuario !== sessaoRef.current?.usuarioId) continue;
-        // ⚠️ PREFS SOBEM TODAS JUNTAS, por cima do servidor (23/11/2026, ver
-        // subirPrefs). ANTES do caminho de `doc`: o item antigo de prefs era
-        // um `doc`, e por ali subia por cima de tudo (versão -1).
-        if (ehMudancaDePrefs(item)) {
-          if (prefsTentadas) continue;
-          prefsTentadas = true;
-          const res = await subirPrefs(rid).catch(e => ({ ok: false, error: { message: e?.message || 'erro' } }));
-          if (res.ok) sincronizados.add(item._uid);
-          else {
-            const falhou = registrarFalha({ ...item, _ultimoErro: res.error?.message || 'erro' });
-            if (falhou._morto && !item._morto) relatarErro({ tipo: 'fila', mensagem: `prefs/mesclar: ${falhou._ultimoErro}` });
-            falhados.set(item._uid, falhou);
-          }
-          continue;
-        }
-        try {
-          let error = null;
-          if (item.kind === 'registro' && item.op === 'insert')
-            ({ error } = await supabase.from('registros').upsert(item.payload));
-          else if (item.kind === 'registro' && item.op === 'delete')
-            ({ error } = await supabase.from('registros').update({ deleted: true }).eq('id', item.payload.id));
-          else if (item.kind === 'doc' && item.op === 'upsert' && ehChaveImpressas(item.payload?.chave))
-            ({ error } = await absorverImpressas(item));
-          // etiquetas impressas sem internet (M49): idempotente pelo id
-          else if (item.kind === 'etiquetas' && item.op === 'rpc')
-            ({ error } = await supabase.rpc('registrar_etiquetas', { p_itens: item.payload?.itens || [] }));
-          else if (item.kind === 'etiquetaStatus' && item.op === 'rpc')
-            ({ error } = await supabase.rpc('mudar_status_etiqueta', { p_id: item.payload?.id, p_status: item.payload?.status }));
-          // baixa pela etiqueta feita sem internet (M59): idempotente pelo id
-          // da baixa. Recusada (outro aparelho levou a última embalagem), sai
-          // da fila e é desfeita aqui, com aviso.
-          else if (item.kind === 'baixaEtiqueta' && item.op === 'rpc') {
-            const { data, error: eB } = await supabase.rpc('baixar_etiqueta', item.payload?.args || {});
-            if (eB) error = eB;
-            else if (data?.ok === false && data.motivo === 'nao_encontrada') error = { message: 'a etiqueta ainda não subiu' };
-            else if (data?.ok === false) recusarBaixaRef.current(item.payload?.local, data.motivo);
-          }
-          else if (item.kind === 'desfazerBaixa' && item.op === 'rpc') {
-            const { data, error: eD } = await supabase.rpc('desfazer_baixa', item.payload || {});
-            if (eD) error = eD;
-            else if (data?.ok === false && data.motivo === 'nao_encontrada') error = { message: 'a baixa ainda não subiu' };
-          }
-          else if (item.kind === 'doc' && item.op === 'upsert') {
-            // replay offline: RPC com versão -1 (força com bump — mantém o
-            // contador coerente); fallback pro upsert se a migração 8 faltar
-            const { error: eRpc } = await supabase.rpc('salvar_documento', {
-              p_restaurante: item.payload.restaurante_id, p_chave: item.payload.chave,
-              p_dados: item.payload.dados, p_versao: -1,
-            });
-            if (eRpc && /salvar_documento|does not exist|schema cache|not find/i.test(eRpc.message || '')) {
-              ({ error } = await supabase.from('documentos').upsert(item.payload));
-            } else {
-              error = eRpc;
-            }
-          }
-          else if (item.kind === 'auditoria' && item.op === 'rpc')
-            ({ error } = await supabase.rpc('registrar_auditoria', {
-              p_acao: item.payload?.acao, p_detalhe: item.payload?.detalhe ?? null,
-            }));
-          else if (item.kind === 'impressao' && item.op === 'rpc')
-            // relatório de etiquetas (M43): o id de cada linha veio do aparelho,
-            // então reenviar aqui não conta a mesma etiqueta duas vezes
-            ({ error } = await supabase.rpc('registrar_impressoes', { p_itens: item.payload?.itens || [] }));
-          // desperdício registrado sem internet (M65): idempotente pelo id
-          // que veio do aparelho, e com a hora em que foi feito
-          else if (item.kind === 'descarte' && item.op === 'rpc')
-            ({ error } = await supabase.rpc('registrar_descartes', { p_itens: item.payload?.itens || [] }));
-          // o "Alterar" feito sem internet (M66): vem DEPOIS do registro na
-          // fila, que sobe em ordem — o registro chega antes da alteração
-          else if (item.kind === 'descarte' && item.op === 'alterar')
-            ({ error } = await supabase.rpc('alterar_meu_descarte', {
-              p_id: item.payload?.id, p_item_id: item.payload?.item_id ?? null, p_item_nome: item.payload?.item_nome,
-              p_quantidade: item.payload?.quantidade, p_unidade: item.payload?.unidade, p_motivo: item.payload?.motivo,
-            }));
-          else if (item.kind === 'clearAll')
-            // Os tipos vão no PAYLOAD: o replay acontece depois, possivelmente
-            // com outro módulo aberto. Sem isso, "apagar tudo" feito offline no
-            // Seco voltava e varria a Produção inteira ao reconectar — o mesmo
-            // bug que a correção do limparTudo fechou pelo caminho online.
-            ({ error } = await supabase.from('registros').update({ deleted: true })
-              .eq('restaurante_id', rid)
-              .in('tipo', item.payload?.tipos?.length ? item.payload.tipos : ['__nenhum__']));
-          // sucesso → sai da fila; falha → conta a tentativa (vira morto no limite)
-          if (error) {
-            const falhou = registrarFalha({ ...item, _ultimoErro: error.message || 'erro' });
-            // ⚠️ desistiu de vez (M50): o lançamento não vai subir sozinho — a
-            // Aurum precisa saber, não só o aparelho
-            if (falhou._morto && !item._morto) relatarErro({ tipo: 'fila', mensagem: `${item.kind}/${item.op}: ${falhou._ultimoErro}` });
-            falhados.set(item._uid, falhou);
-          }
-          else sincronizados.add(item._uid);
-        } catch (e) { falhados.set(item._uid, registrarFalha({ ...item, _ultimoErro: e?.message || 'erro' })); }
+    // 1) cache instantâneo (funciona offline) — tudo pela chave da cozinha aberta
+    if (!soReler) {
+      for (const [chave, { setRaw, padrao, reparar }] of Object.entries(docsDaTela)) {
+        const doc = cacheGet(rid, chave, padrao);
+        setRaw(reparar ? reparar(doc) : doc);
       }
-      // Relê a fila AGORA (pode ter crescido durante os awaits acima) e aplica o
-      // resultado item a item — o que entrou no meio do flush continua na fila.
-      const depois = outboxGet(rid)
-        .filter(i => !sincronizados.has(i._uid))
-        .map(i => falhados.get(i._uid) || i);
-      outboxSet(rid, depois);
-      // ⚠️ O QUE ENTROU DURANTE A SUBIDA SOBE LOGO EM SEGUIDA (24/11/2026): o
-      // aviso 'forcar-sync' de quem salvou no meio do caminho batia no flush
-      // que já estava rodando e se perdia — o item esperava a próxima volta da
-      // internet ou abrir o app de novo.
-      const vistos = new Set(fila.map(i => i._uid));
-      if (ativo && depois.some(i => !i._morto && !vistos.has(i._uid))) setTimeout(() => { if (ativo) flush(); }, 1500);
-      } finally { flushandoRef.current = false; }
-    };
+      // prefs = restaurante (nuvem) + aparelho (local), mescladas. NÃO é por
+      // cozinha: etiqueta, estabelecimento e responsável valem para a conta toda.
+      setPrefsRaw({ ...cacheGet(rid, 'prefs', P.prefs), ...cacheGet(rid, '_prefs_device', {}) });
+      Object.entries(SET_LISTA).forEach(([key, setRaw]) => setRaw(cacheGet(rid, k(key), [])));
+      setRecebimentosRaw(cacheGet(rid, k('recebimentos'), []));
+      setAuditoriaRaw(cacheGet(rid, 'auditoria', [])); // auditoria é do restaurante
+    }
 
-    // 2) rede (fonte da verdade). IMPORTANTE: se a busca FALHAR (rede/RLS), NÃO
-    // sobrescrevemos os catálogos locais — senão um erro transitório jogaria os
-    // produtos/fichas do cliente de volta aos valores padrão (e ainda os semearia
-    // no banco). Também não rebaixamos um catálogo com alteração local ainda não
-    // sincronizada (pendência no outbox).
-    (async () => {
-      const docsPendentes = new Set(
-        outboxGet(rid).filter(i => i.kind === 'doc' && i.payload?.chave).map(i => i.payload.chave)
-      );
-      // ⚠️ SEM O DOCUMENTO ANTIGO DE IMPRESSAS (28/09/2026): ele pode ter até
-      // 1,5 MB por cozinha e vinha em TODA abertura e troca de cozinha, só para
-      // conferir se um aparelho velho gravou nele. Agora vem à parte, e só
-      // quando mudou desde a última vez que este aparelho o leu.
-      const { data: docs, error: errDocs } = await supabase.from('documentos').select('chave, dados, versao')
+    // 2) rede (fonte da verdade). ⚠️ Se a leitura FALHAR (rede/RLS), não mexe
+    // na tela nem no cache — senão um erro passageiro jogaria os produtos e as
+    // fichas do cliente de volta aos valores padrão (e ainda os semearia no
+    // banco). Cada leitura devolve se deu certo.
+    const lerDocs = async () => {
+      const comecou = Date.now();
+      // sem a lista antiga de impressas (até 1,5 MB por cozinha): vem à parte
+      const { data, error } = await supabase.from('documentos').select('chave, dados, versao')
         .eq('restaurante_id', rid).not('chave', 'like', '%etiquetasImpressas');
+      if (!ativo) return false;
+      if (error) {
+        console.warn('[hidratação] falha ao buscar catálogos — mantendo o cache local (não sobrescreve com padrões):', error.message);
+        return false;
+      }
+      const docs = docsDoServidor(rid);
+      // ⚠️ o que mudou DURANTE a leitura (chegou pelo tempo real, este aparelho
+      // gravou) é mais novo que ela: só sai o que já se sabia antes
+      for (const chave of Object.keys(docs)) if (docs[chave].em < comecou) delete docs[chave];
+      for (const d of data || []) receberDoc(rid, d.chave, d.dados, d.versao || 0);
+      const daTela = [...Object.keys(docsDaTela), 'prefs'];
+      for (const chave of daTela) {
+        if (docs[chave]) continue;
+        if (chave !== 'precos') { receberDoc(rid, chave, null, 0); continue; } // a conta ainda não tem
+        // ⚠️ `precos` PODE SIMPLESMENTE NÃO VIR: a policy da migração 20 não o
+        // entrega a quem não vê custos (e, desde a M62, com a Administração
+        // fechada). E sai do cache: manter o custo antigo no aparelho seria
+        // contornar a trava.
+        setPrecosRaw(prev => (Object.keys(prev || {}).length ? {} : prev)); cacheSet(rid, 'precos', {});
+      }
+      // Compatibilidade: contas antigas têm a matriz dentro de prefs. Lê de lá
+      // enquanto a chave nova não existir — sem exigir migração de dados.
+      docsDaTela.permissoes.padrao = docs.prefs.dados?.permissoes || {};
+      const fila = outboxGet(rid);
+      setBrutos(b => ({ ...b, docs: vistasDosDocs(docs, fila) }));
+      daTela.forEach(chave => mostrarDoc(rid, chave));
+      setPrefsConhecidas(true);
+
+      // O que a conta ainda não tem nasce com o padrão, e o destino fixo que
+      // falta num documento antigo é posto lá (senão valeria só neste aparelho).
+      // O suporte não escreve na conta do cliente por conta própria.
+      if (soLeituraRef.current || emSuporteRef.current) return true;
+      const gravar = (chave, dados, versao) => gravarSemFila(rid, chave, dados, versao).catch(() => {});
+      for (const [chave, { padrao, semente, reparar }] of Object.entries(docsDaTela)) {
+        if (!semente || itensDoDoc(fila, chave).length) continue; // com mudança na fila, ela o cria
+        // ⚠️ O CADASTRO SÓ DE QUEM PODE GRAVÁ-LO (M56): para os outros o banco
+        // recusa. Fica o padrão na tela; a primeira mudança cria o documento.
+        if (/(^|::)(produtos|categorias|fichas)$/.test(chave) && !podeCatalogoRef.current) continue;
+        const { dados, versao } = docs[chave];
+        if (dados === null) gravar(chave, padrao, 0);
+        else if (reparar && reparar(dados) !== dados) gravar(chave, reparar(dados), versao);
+      }
+      if (docs.prefs.dados === null && !itensDePrefs(fila).length) gravar('prefs', soRestaurante(CAT.prefs), 0);
+      return true;
+    };
+
+    // ── ETIQUETAS IMPRESSAS, EM LINHAS (M49) ─────────────────────────
+    // Só as desta cozinha e só o recorte que a tela usa (janelaDaLista).
+    const lerEtiquetas = async () => {
+      const comecou = Date.now();
+      const hojeISO = hoje();
+      const { impressasDesde, vencidasDesde } = janelaDaLista(hojeISO);
+      // ⚠️ SÓ O QUE MUDOU (M57, 28/09/2026) — o desenho da M53. Baixar a
+      // janela inteira (120 dias) a cada abertura custava ~0,5 GB por mês
+      // por cliente. O aparelho guarda a lista desta cozinha e pede só as
+      // linhas mudadas (apagadas inclusive); a conferência pelo NÚMERO de
+      // linhas da janela garante que nada ficou para trás. Falhou: baixa tudo.
+      const COLS_ETQ = 'id, restaurante_id, status, baixadas, dados, apagada_em, impresso_em, validade, atualizado_em';
+      const naJanela = (l) => !l.apagada_em
+        && ((l.impresso_em || '') >= impressasDesde || (l.validade || '') >= vencidasDesde);
+      const daJanela = (q) => q.eq('restaurante_id', rid).eq('cozinha', moduloEfetivo).is('apagada_em', null)
+        .or(`impresso_em.gte.${impressasDesde},validade.gte.${vencidasDesde}`);
+      const chaveEtq = `etq:${rid}:${moduloEfetivo}`;
+      let linhas = null;
+      const guardadas = guardaLocalRef.current ? await lerRegistrosLocais(chaveEtq) : null;
+      if (!ativo) return false;
+      const desde = pedirDesde(guardadas?.ate);
+      if (guardadas && desde) {
+        const { data: mudaram, error } = await buscarTodas(() => supabase.from('etiquetas').select(COLS_ETQ)
+          .eq('restaurante_id', rid).eq('cozinha', moduloEfetivo).gte('atualizado_em', desde)
+          .order('atualizado_em').order('id'));
+        if (!ativo) return false;
+        if (!error) {
+          const juntas = juntarDelta(guardadas.linhas,
+            (mudaram || []).map(l => ({ ...l, deleted: !!l.apagada_em })), rid).filter(naJanela);
+          const { count, error: eCount } = await daJanela(supabase.from('etiquetas')
+            .select('id', { count: 'exact', head: true }));
+          if (!ativo) return false;
+          if (!eCount && count === juntas.length) {
+            linhas = juntas;
+            if (mudaram?.length || juntas.length !== guardadas.linhas.length) {
+              gravarRegistrosLocais(chaveEtq, juntas, horaMaisNova(mudaram, guardadas.ate));
+            }
+          }
+        }
+      }
+      if (!linhas) {
+        const { data: todas, error } = await buscarTodasPorId(() => daJanela(supabase.from('etiquetas').select(COLS_ETQ)));
+        if (!ativo || error) return false;
+        linhas = todas || [];
+        const ate = horaMaisNova(linhas);
+        if (guardaLocalRef.current && ate) gravarRegistrosLocais(chaveEtq, linhas, ate);
+      }
+      const daNuvem = linhas.map(linhaParaEtiqueta);
+
+      // ⚠️ O DOCUMENTO ANTIGO (antes da M49) só é lido para absorver o que um
+      // aparelho com a versão velha do app tenha gravado nele, e só quando
+      // mudou desde a última vez que este aparelho o leu.
       const chaveLegado = k('etiquetasImpressas');
-      let legadoLido = null;
-      if (!errDocs) {
-        const { data: leg } = await supabase.from('documentos').select('updated_at')
-          .eq('restaurante_id', rid).eq('chave', chaveLegado).maybeSingle();
-        if (leg && leg.updated_at !== cacheGet(rid, `_legado::${chaveLegado}`, null)) {
-          const { data: comDados } = await supabase.from('documentos').select('dados, updated_at')
-            .eq('restaurante_id', rid).eq('chave', chaveLegado).maybeSingle();
-          if (comDados) legadoLido = comDados;
+      let legado = null;
+      let antigas = [];
+      const doLegado = (colunas) => supabase.from('documentos').select(colunas)
+        .eq('restaurante_id', rid).eq('chave', chaveLegado).maybeSingle();
+      const { data: marca } = await doLegado('updated_at');
+      if (marca && marca.updated_at !== cacheGet(rid, `_legado::${chaveLegado}`, null)) {
+        ({ data: legado } = await doLegado('dados, updated_at'));
+        antigas = etiquetasDoDocumentoAntigo(legado?.dados, new Set(daNuvem.map(e => e.id)), hojeISO);
+        // ⚠️ SÓ É NOVA A QUE O BANCO NÃO TEM DE JEITO NENHUM. A busca acima
+        // traz só as não apagadas da janela: a etiqueta que a conta dona
+        // APAGOU continuava no documento antigo, passava por nova e voltava
+        // para a lista (e apagar de novo descontava o relatório outra vez).
+        const jaNoBanco = new Set();
+        for (const lote of emLotes(antigas, 100)) {
+          const { data, error } = await supabase.from('etiquetas').select('id')
+            .eq('restaurante_id', rid).in('id', lote.map(e => e.id));
+          if (error) { legado = null; break; } // confere de novo na próxima abertura
+          (data || []).forEach(l => jaNoBanco.add(l.id));
         }
+        antigas = legado ? antigas.filter(e => !jaNoBanco.has(e.id)) : [];
       }
-      if (!ativo) return;
-      if (errDocs) {
-        console.warn('[hidratação] falha ao buscar catálogos — mantendo o cache local (não sobrescreve com padrões):', errDocs.message);
-      } else {
-        const mapa = {};
-        mapaDocs = mapa;
-        versoesRef.current = {}; // recomeça o controle de versão para este restaurante
-        (docs || []).forEach(d => { mapa[d.chave] = d.dados; versoesRef.current[d.chave] = d.versao || 0; });
-        if (legadoLido) mapa[chaveLegado] = legadoLido.dados;
-        // `reparar` conserta um catálogo que JÁ existe na nuvem. Era o buraco do
-        // destino fixo: a semeadura só roda quando o documento não existe, então
-        // conta antiga nunca ganhava a "Cozinha de Finalização" e a ponte entre
-        // as cozinhas ficava inalcançável pela tela. O conserto sobe para a
-        // nuvem, senão valeria só neste aparelho e o outro tablet seguiria sem.
-        const aplicaCat = (chave, setRaw, def, reparar) => {
-          if (docsPendentes.has(chave)) return; // alteração local não sincronizada → não rebaixa
-          if (mapa[chave] !== undefined) {
-            const vindo = mapa[chave];
-            const corrigido = reparar ? reparar(vindo) : vindo;
-            setRaw(corrigido); cacheSet(rid, chave, corrigido);
-            // mesclarFixos devolve a MESMA referência quando não muda nada, então
-            // isto grava uma vez só — não a cada abertura do app.
-            if (corrigido !== vindo && !soLeituraRef.current) {
-              salvarDocNuvem(rid, chave, corrigido, (dadosSrv) => { setRaw(dadosSrv); cacheSet(rid, chave, dadosSrv); });
-            }
-          }
-          else { // catálogo ainda não existe na nuvem → semeia (versionado)
-            setRaw(def); cacheSet(rid, chave, def);
-            if (soLeituraRef.current) return; // modo suporte: não escreve na conta do cliente
-            // ⚠️ O CADASTRO SÓ COM A ADMINISTRAÇÃO ABERTA (M56/M62): sem ela o
-            // banco recusa a semente e ela morreria na fila, com aviso de erro.
-            // Fica o padrão na tela; a primeira gravação de quem abrir a
-            // Administração cria o documento.
-            if (/(^|::)(produtos|categorias|fichas)$/.test(chave) && !podeCatalogoRef.current) return;
-            salvarDocNuvem(rid, chave, def, (dadosSrv) => { setRaw(dadosSrv); cacheSet(rid, chave, dadosSrv); });
-          }
-        };
-        // catálogos do MÓDULO ativo (no padrão, k() devolve a chave de sempre)
-        aplicaCat(kc('produtos'), setProdutosRaw, P.produtos);
-        aplicaCat(k('metas'), setMetasRaw, {});
-        aplicaCat(kc('categorias'), setCategoriasRaw, P.categorias);
-        aplicaCat('pessoas', setPessoasRaw, P.pessoas); // equipe é do restaurante
-        aplicaCat(k('destinos'), setDestinosRaw, P.destinos);
-        aplicaCat(kc('fichas'), setFichasRaw, P.fichas);
-        aplicaCat(k('producoes'), setProducoesRaw, P.producoes);
-        aplicaCat(k('locais'), setLocaisRaw, LOC, (d) => mesclarFixos(d, LOC));
-        aplicaCat(k('listaManual'), setListaManualRaw, P.listaManual);
-        aplicaCat(k('etiquetasAvulsas'), setEtiquetasAvulsasRaw, P.etiquetasAvulsas);
-        // ⚠️ A LISTA DE IMPRESSAS NÃO VEM MAIS DAQUI (M49): vem das linhas de
-        // `etiquetas`, logo abaixo. O documento antigo só é lido para absorver
-        // o que um aparelho com a versão velha do app tenha gravado nele.
-        // Compatibilidade: contas antigas têm a matriz dentro de prefs. Lê de lá
-        // enquanto a chave nova não existir — sem exigir migração de dados.
-        // `precos` pode simplesmente NÃO VIR: a policy da migração 20 não
-        // entrega a linha a quem não tem `verFinanceiro`. Ausência aqui é o
-        // comportamento esperado, não erro — por isso não semeia nem avisa.
-        // ⚠️ E zera o que houver em cache: se a permissão foi retirada, manter
-        // o custo antigo no aparelho seria contornar a trava por teimosia do
-        // cache local.
-        if (mapa['precos'] !== undefined) {
-          setPrecosRaw(mapa['precos']); cacheSet(rid, 'precos', mapa['precos']);
-        } else {
-          setPrecosRaw({}); cacheSet(rid, 'precos', {});
-        }
-        if (mapa['estoques'] !== undefined) {
-          setEstoquesDocRaw(mapa['estoques']); cacheSet(rid, 'estoques', mapa['estoques']);
-        }
-        // Senhas da equipe: NÃO semeia (ausente = ninguém tem senha). Com uma
-        // mudança deste aparelho ainda na fila, o cache local vale mais.
-        if (!docsPendentes.has('senhasEquipe')) {
-          const vindas = mapa['senhasEquipe'] && typeof mapa['senhasEquipe'] === 'object' ? mapa['senhasEquipe'] : {};
-          setSenhasEquipeRaw(vindas); cacheSet(rid, 'senhasEquipe', vindas);
-        }
-        if (!docsPendentes.has('usoEquipe')) {
-          const uso = mapa['usoEquipe'] && typeof mapa['usoEquipe'] === 'object' ? mapa['usoEquipe'] : {};
-          setUsoEquipeRaw(uso); cacheSet(rid, 'usoEquipe', uso);
-        }
-        if (mapa['permissoes'] !== undefined) {
-          setPermissoesRaw(mapa['permissoes']); cacheSet(rid, 'permissoes', mapa['permissoes']);
-        } else if (mapa['prefs']?.permissoes) {
-          setPermissoesRaw(mapa['prefs'].permissoes); cacheSet(rid, 'permissoes', mapa['prefs'].permissoes);
-        }
-        // prefs: o documento do servidor com o que este aparelho ainda não
-        // subiu por cima, mais a parte do aparelho (local). ⚠️ Antes, com uma
-        // mudança na fila, o servidor era IGNORADO: a cópia velha daqui ficava
-        // valendo e depois subia por cima dele (ver utils/prefsDaConta.js).
-        if (mapa['prefs'] !== undefined) {
-          mostrarPrefsDoServidor(rid, mapa['prefs'], versoesRef.current.prefs || 0);
-        } else {
-          // a conta ainda não tem o documento: nasce com o padrão (versão 0 = criar)
-          mostrarPrefsDoServidor(rid, soRestaurante(CAT.prefs), 0);
-          if (!soLeituraRef.current) subirPrefs(rid, { semear: true }).catch(() => {});
-        }
-        setPrefsConhecidas(true);
+      if (!ativo) return false;
+      // o documento antigo foi conferido: só volta a ser lido se mudar
+      if (legado) cacheSet(rid, `_legado::${chaveLegado}`, legado.updated_at);
+      if (antigas.length && !soLeituraRef.current && !emSuporteRef.current) {
+        outboxAddVarios(rid, emLotes(antigas.map(e => ({ ...e, cozinha: moduloEfetivo })))
+          .map(itens => ({ kind: 'etiquetas', op: 'rpc', payload: { itens } })));
       }
+      const fila = outboxGet(rid);
+      setEtiquetasImpressasRaw(prev => {
+        const lista = juntarEtiquetas({
+          daNuvem, antigas, fila, cozinha: moduloEfetivo, naTela: prev, recentes: recentesRef.current, desde: comecou, hojeISO,
+        });
+        cacheSet(rid, chaveLegado, lista);
+        return igual(prev, lista) ? prev : lista;
+      });
+      return true;
+    };
 
-      // ── ETIQUETAS IMPRESSAS, EM LINHAS (M49) ─────────────────────────
-      // Só as desta cozinha e só o recorte que a tela usa (janelaDaLista).
-      // Falhou (sem internet): fica a lista do cache, como antes.
-      {
-        const hojeISO = hoje();
-        const { impressasDesde, vencidasDesde } = janelaDaLista(hojeISO);
-        // ⚠️ SÓ O QUE MUDOU (M57, 28/09/2026) — o desenho da M53. Baixar a
-        // janela inteira (120 dias) a cada abertura custava ~0,5 GB por mês
-        // por cliente. O aparelho guarda a lista desta cozinha e pede só as
-        // linhas mudadas (apagadas inclusive); a conferência pelo NÚMERO de
-        // linhas da janela garante que nada ficou para trás. Falhou: baixa tudo.
-        const COLS_ETQ = 'id, restaurante_id, status, baixadas, dados, apagada_em, impresso_em, validade, atualizado_em';
-        const naJanela = (l) => !l.apagada_em
-          && ((l.impresso_em || '') >= impressasDesde || (l.validade || '') >= vencidasDesde);
-        const daJanela = (q) => q.eq('restaurante_id', rid).eq('cozinha', moduloEfetivo).is('apagada_em', null)
-          .or(`impresso_em.gte.${impressasDesde},validade.gte.${vencidasDesde}`);
-        const chaveEtq = `etq:${rid}:${moduloEfetivo}`;
-        let linhasEtq = null;
-        let errEtq = null;
-        const guardadasEtq = guardaLocalRef.current ? await lerRegistrosLocais(chaveEtq) : null;
-        if (!ativo) return;
-        const desdeEtq = pedirDesde(guardadasEtq?.ate);
-        if (guardadasEtq && desdeEtq) {
-          const { data: mudaram, error } = await buscarTodas(() => supabase.from('etiquetas').select(COLS_ETQ)
-            .eq('restaurante_id', rid).eq('cozinha', moduloEfetivo).gte('atualizado_em', desdeEtq)
-            .order('atualizado_em').order('id'));
-          if (!ativo) return;
-          if (!error) {
-            const juntas = juntarDelta(guardadasEtq.linhas,
-              (mudaram || []).map(l => ({ ...l, deleted: !!l.apagada_em })), rid).filter(naJanela);
-            const { count, error: eCount } = await daJanela(supabase.from('etiquetas')
-              .select('id', { count: 'exact', head: true }));
-            if (!ativo) return;
-            if (!eCount && count === juntas.length) {
-              linhasEtq = juntas;
-              if (mudaram?.length || juntas.length !== guardadasEtq.linhas.length) {
-                gravarRegistrosLocais(chaveEtq, juntas, horaMaisNova(mudaram, guardadasEtq.ate));
-              }
-            }
-          }
-        }
-        if (!linhasEtq) {
-          const { data: todas, error } = await buscarTodasPorId(() => daJanela(supabase.from('etiquetas').select(COLS_ETQ)));
-          if (!ativo) return;
-          if (error) errEtq = error;
-          else {
-            linhasEtq = todas || [];
-            const ate = horaMaisNova(linhasEtq);
-            if (guardaLocalRef.current && ate) gravarRegistrosLocais(chaveEtq, linhasEtq, ate);
-          }
-        }
-        if (!errEtq) {
-          const daNuvem = (linhasEtq || []).map(linhaParaEtiqueta);
-          // aparelho com a versão velha gravou no documento depois da M49?
-          let antigas = etiquetasDoDocumentoAntigo(mapaDocs?.[k('etiquetasImpressas')],
-            new Set(daNuvem.map(e => e.id)), hojeISO);
-          // ⚠️ SÓ É NOVA A QUE O BANCO NÃO TEM DE JEITO NENHUM. A busca acima
-          // traz só as não apagadas da janela: a etiqueta que a conta dona
-          // APAGOU continuava no documento antigo, passava por nova e voltava
-          // para a lista (e apagar de novo descontava o relatório outra vez).
-          if (antigas.length) {
-            const jaNoBanco = new Set();
-            let falhou = false;
-            for (let i = 0; i < antigas.length && !falhou; i += 100) {
-              const { data, error } = await supabase.from('etiquetas').select('id')
-                .eq('restaurante_id', rid).in('id', antigas.slice(i, i + 100).map(e => e.id));
-              if (error) falhou = true; else (data || []).forEach(l => jaNoBanco.add(l.id));
-            }
-            if (!ativo) return;
-            antigas = falhou ? [] : antigas.filter(e => !jaNoBanco.has(e.id));
-            if (falhou) legadoLido = null; // confere de novo na próxima abertura
-          }
-          // o documento antigo foi conferido: só volta a ser lido se mudar
-          if (legadoLido) cacheSet(rid, `_legado::${chaveLegado}`, legadoLido.updated_at);
-          if (antigas.length && !soLeituraRef.current) {
-            const itens = antigas.map(e => ({ ...e, cozinha: moduloEfetivo }));
-            for (const lote of emLotes(itens)) {
-              supabase.rpc('registrar_etiquetas', { p_itens: lote })
-                .then(({ error }) => { if (error) outboxAdd(rid, { kind: 'etiquetas', op: 'rpc', payload: { itens: lote } }); });
-            }
-          }
-          // o que este aparelho imprimiu sem internet e ainda está na fila
-          const naFila = outboxGet(rid).filter(i => i.kind === 'etiquetas' && !i._morto)
-            .flatMap(i => i.payload?.itens || []).filter(e => e.cozinha === moduloEfetivo)
-            .map(({ cozinha: _cozinha, ...e }) => e);
-          const lista = juntarNaLista(juntarNaLista(daNuvem, antigas, hojeISO), naFila, hojeISO);
-          setEtiquetasImpressasRaw(lista);
-          cacheSet(rid, k('etiquetasImpressas'), lista);
-        }
-      }
-
-      // ⚠️ EM PÁGINAS DE 1.000 (23/09/2026). O Supabase entrega no MÁXIMO
-      // 1.000 linhas por consulta (max_rows do projeto) e esta busca era uma
-      // só: uma conta do Pro com mais de 1.000 lançamentos recebia um pedaço
-      // qualquer deles — saldo, validades e relatórios calculados com dados
-      // faltando, sem erro nenhum na tela. Ordena pelo id para as páginas não
-      // se sobreporem. Falhou no meio: vale como falha (o cache fica).
-      //
-      // ⚠️ SÓ O QUE MUDOU (M53, 28/09/2026). Baixar TUDO a cada abertura e a
-      // cada troca de cozinha não escala (um ano de uso = dezenas de páginas,
-      // em cada aparelho). O aparelho guarda os lançamentos (IndexedDB) e pede
-      // só as linhas mudadas desde a última vez, com folga — apagadas
-      // inclusive, para saírem daqui também. As contas de saldo não mudam:
-      // continuam vendo TODOS os lançamentos, só que sem baixá-los de novo.
-      // Qualquer falha nesse caminho → baixa tudo, como antes.
+    // ⚠️ EM PÁGINAS DE 1.000 (23/09/2026). O Supabase entrega no MÁXIMO
+    // 1.000 linhas por consulta (max_rows do projeto) e esta busca era uma
+    // só: uma conta do Pro com mais de 1.000 lançamentos recebia um pedaço
+    // qualquer deles — saldo, validades e relatórios calculados com dados
+    // faltando, sem erro nenhum na tela. Ordena pelo id para as páginas não
+    // se sobreporem. Falhou no meio: vale como falha (o cache fica).
+    //
+    // ⚠️ SÓ O QUE MUDOU (M53, 28/09/2026). Baixar TUDO a cada abertura e a
+    // cada troca de cozinha não escala (um ano de uso = dezenas de páginas,
+    // em cada aparelho). O aparelho guarda os lançamentos (IndexedDB) e pede
+    // só as linhas mudadas desde a última vez, com folga — apagadas
+    // inclusive, para saírem daqui também. As contas de saldo não mudam:
+    // continuam vendo TODOS os lançamentos, só que sem baixá-los de novo.
+    // Qualquer falha nesse caminho → baixa tudo, como antes.
+    const lerRegistros = async () => {
+      const comecou = Date.now();
       let regs = null;
-      let errRegs = null;
       const guardadas = guardaLocalRef.current ? await lerRegistrosLocais(rid) : null;
-      if (!ativo) return;
+      if (!ativo) return false;
       const desde = pedirDesde(guardadas?.ate);
       if (guardadas && desde) {
         const { data: mudaram, error } = await buscarTodas(() => supabase.from('registros').select('*')
           .eq('restaurante_id', rid).gte('atualizado_em', desde)
           .order('atualizado_em').order('id'));
-        if (!ativo) return;
+        if (!ativo) return false;
         if (!error) {
           const juntas = juntarDelta(guardadas.linhas, mudaram, rid);
           // ⚠️ CONFERÊNCIA BARATA: o banco diz quantos lançamentos vivos a
@@ -1996,7 +1752,7 @@ export function AppProvider({ children }) {
           // linha perdida numa leitura antiga, cópia corrompida — baixa tudo.
           const { count, error: eCount } = await supabase.from('registros')
             .select('id', { count: 'exact', head: true }).eq('restaurante_id', rid).eq('deleted', false);
-          if (!ativo) return;
+          if (!ativo) return false;
           if (!eCount && count === juntas.length) {
             regs = juntas;
             const ate = horaMaisNova(mudaram, guardadas.ate);
@@ -2007,120 +1763,103 @@ export function AppProvider({ children }) {
       if (!regs) {
         const { data: todas, error } = await buscarTodasPorId(() => supabase.from('registros').select('*')
           .eq('restaurante_id', rid).eq('deleted', false));
-        if (!ativo) return;
-        if (error) errRegs = error;
-        else {
-          regs = todas || [];
-          // banco sem a M53 (sem `atualizado_em`): não guarda — pediria tudo de novo de qualquer jeito
-          const ate = horaMaisNova(regs);
-          if (guardaLocalRef.current && ate) gravarRegistrosLocais(rid, regs, ate);
+        if (!ativo) return false;
+        if (error) {
+          // ⚠️ SEM INTERNET, OS RELATÓRIOS TAMBÉM ABREM: com o que o aparelho
+          // guardou da última vez, mais a fila. As listas da tela ficam as do cache.
+          if (guardadas) {
+            const daqui = juntarRegistros({ doServidor: guardadas.linhas, fila: outboxGet(rid), recentes: recentesRef.current, desde: -Infinity, rid });
+            setBrutos(b => (b.registros.length ? b : { ...b, registros: daqui }));
+          }
+          return false;
         }
+        regs = todas || [];
+        // banco sem a M53 (sem `atualizado_em`): não guarda — pediria tudo de novo de qualquer jeito
+        const ate = horaMaisNova(regs);
+        if (guardaLocalRef.current && ate) gravarRegistrosLocais(rid, regs, ate);
       }
+      // ⚠️ VALE O QUE O BANCO DIZ, mais o que este aparelho ainda não mandou
+      // (22/12/2026). Antes o que só existia na tela ficava: a saída apagada em
+      // outro aparelho enquanto este dormia continuava no saldo para sempre.
+      const fila = outboxGet(rid);
+      const vivos = juntarRegistros({ doServidor: regs, fila, recentes: recentesRef.current, desde: comecou, rid });
       // Guarda o BRUTO: a Administração precisa mostrar o relatório de outro
       // estoque sem trocar o que está aberto, e o balanço consolidado precisa de
       // todos. O cliente já baixou tudo — antes isto era descartado.
-      setBrutos({ registros: regs || [], docs: mapaDocs });
-      if (!errRegs) {
-        // Agrupa por tipo JÁ separando o módulo: 'seco:entrada' só alimenta o
-        // estoque seco. Registro antigo (sem prefixo) cai na produção, que é o
-        // comportamento correto para quem já usava o app.
-        const porTipo = {};
-        (regs || []).forEach(r => {
-          const { modulo: mod, tipo } = lerTipo(r.tipo);
-          // PONTE PRODUÇÃO → FINALIZAÇÃO: a saída da produção com destino
-          // "Cozinha de Finalização" é lida aqui como RECEBIMENTO, sem gravar um
-          // segundo registro. Fonte única: se a produção corrigir ou apagar a
-          // saída, o recebimento acompanha sozinho — não existe cópia para
-          // dessincronizar.
-          // PONTE PRODUÇÃO → FINALIZAÇÃO, agora com N finalizações.
-          // A comparação é contra a INSTÂNCIA ABERTA, não contra a constante:
-          // se fosse contra 'finalizacao', TODA finalização veria a entrega
-          // destinada às outras — a cozinha do Restaurante Y contaria como sua
-          // a comida enviada para o X. Para a raiz o resultado é idêntico ao de
-          // antes, porque as saídas antigas têm destino:'finalizacao'.
-          if (tipoBase(moduloEfetivo) === 'finalizacao' && tipoBase(mod) === MODULO_PADRAO && tipo === 'saida') {
-            const reg = linhaParaRegistro(r);
-            if (reg.destino === moduloEfetivo) {
-              (porTipo.recebimento = porTipo.recebimento || []).push(reg);
-            }
-            return;
-          }
-          if (!ehTipoGlobal(tipo) && mod !== moduloEfetivo) return; // outro estoque
-          (porTipo[tipo] = porTipo[tipo] || []).push(linhaParaRegistro(r));
-        });
-        const aplicaReg = (tipo, setRaw, key) => {
-          const arr = (porTipo[tipo] || []).sort((a, b) => (a.ts || 0) - (b.ts || 0));
-          setRaw(prev => {
-            const fetchedIds = new Set(arr.map(x => x.id));
-            // ⚠️ RECEBIMENTO É SEMPRE DO BANCO (R7, 01/10/2026). Ele nunca nasce
-            // neste aparelho (é a saída da Produção vista daqui), então o que só
-            // existe na cópia local é resto velho: a saída que a Produção apagou
-            // enquanto este aparelho dormia continuava no saldo e no turno.
-            let localOnly = tipo === 'recebimento' ? [] : prev.filter(x => !fetchedIds.has(x.id));
-            // Auditoria é o único tipo cujo id DEFINITIVO nasce no banco (a RPC
-            // da migração 18 gera o dela), então a linha otimista deste aparelho
-            // jamais casava por id e a tela mostrava tudo em dobro — inclusive
-            // depois de recarregar, porque o merge duplicado ia para o cache.
-            if (tipo === 'auditoria') localOnly = conciliarAuditoria(arr, localOnly);
-            const merged = localOnly.length
-              ? [...arr, ...localOnly].sort((a, b) => (a.ts || 0) - (b.ts || 0))
-              : arr;
-            cacheSet(rid, key === 'auditoria' ? key : k(key), merged);
-            return merged;
-          });
-        };
-        aplicaReg('compra', setComprasRaw, 'compras');
-        aplicaReg('entrada', setEntradasRaw, 'entradas');
-        aplicaReg('saida', setSaidasRaw, 'saidas');
-        aplicaReg('apara', setAparasRaw, 'aparas');
-        aplicaReg('perda', setDesperdicioRaw, 'desperdicio');
-        aplicaReg('ajuste', setAjustesRaw, 'ajustes');
-        aplicaReg('recebimento', setRecebimentosRaw, 'recebimentos');
-        aplicaReg('auditoria', setAuditoriaRaw, 'auditoria');
-      }
+      setBrutos(b => ({ ...b, registros: vivos }));
+      // Agrupa por tipo JÁ separando o módulo: 'seco:entrada' só alimenta o
+      // estoque seco. Registro antigo (sem prefixo) cai na produção, que é o
+      // comportamento correto para quem já usava o app.
+      const porTipo = {};
+      vivos.forEach(r => {
+        const { modulo: mod, tipo } = lerTipo(r.tipo);
+        // PONTE PRODUÇÃO → FINALIZAÇÃO, com N finalizações: a saída da
+        // produção com destino "Cozinha de Finalização" é lida aqui como
+        // RECEBIMENTO, sem gravar um segundo registro. Fonte única: se a
+        // produção corrigir ou apagar a saída, o recebimento acompanha sozinho.
+        // A comparação é contra a INSTÂNCIA ABERTA, não contra a constante:
+        // se fosse contra 'finalizacao', TODA finalização veria a entrega
+        // destinada às outras — a cozinha do Restaurante Y contaria como sua
+        // a comida enviada para o X.
+        if (tipoBase(moduloEfetivo) === 'finalizacao' && tipoBase(mod) === MODULO_PADRAO && tipo === 'saida') {
+          const reg = linhaParaRegistro(r);
+          if (reg.destino === moduloEfetivo) (porTipo.recebimento = porTipo.recebimento || []).push(reg);
+          return;
+        }
+        if (!ehTipoGlobal(tipo) && mod !== moduloEfetivo) return; // outro estoque
+        (porTipo[tipo] = porTipo[tipo] || []).push(linhaParaRegistro(r));
+      });
+      const porHora = (a, b) => (a.ts || 0) - (b.ts || 0);
+      const aplicaReg = (tipo, setRaw, chave, somarDaqui = (doBanco) => doBanco) => setRaw(prev => {
+        const lista = somarDaqui((porTipo[tipo] || []).sort(porHora), prev || []);
+        cacheSet(rid, chave, lista);
+        return igual(prev, lista) ? prev : lista;
+      });
+      Object.entries(LISTA_DO_TIPO).forEach(([tipo, key]) => aplicaReg(tipo, SET_LISTA[key], k(key)));
+      aplicaReg('recebimento', setRecebimentosRaw, k('recebimentos'));
+      // ⚠️ AUDITORIA é o único tipo cujo id DEFINITIVO nasce no banco (a RPC da
+      // migração 18 gera o dela), então a linha otimista deste aparelho não
+      // casa por id. Dela só fica a que ainda está na fila (ou acabou de
+      // subir) e o banco não mostrou — ver utils/auditoria.js.
+      const naFila = new Set(fila.filter(i => i.kind === 'auditoria').map(i => i.payload?.local));
+      aplicaReg('auditoria', setAuditoriaRaw, 'auditoria', (doBanco, prev) => {
+        const ids = new Set(doBanco.map(x => x.id));
+        const daqui = prev.filter(x => !ids.has(x.id) && (naFila.has(x.id) || (x.ts || 0) >= comecou - 120_000));
+        return [...doBanco, ...conciliarAuditoria(doBanco, daqui)].sort(porHora);
+      });
+      return true;
+    };
 
-      if (ativo) setNuvemCarregada(true);
-      await flush();
+    (async () => {
+      // ⚠️ o que a versão anterior deixou "parado" por falta de internet (ela
+      // contava como recusa) volta para a fila sozinho
+      outboxMudar(rid, fila => (fila.some(morreuPorFaltaDeRede) ? fila.map(i => (morreuPorFaltaDeRede(i) ? ressuscitar(i) : i)) : fila));
+      // ⚠️ PRIMEIRO SOBE, DEPOIS LÊ: assim a leitura já traz o que este
+      // aparelho fez. Fila grande ou servidor lento: não espera muito, porque
+      // o que ainda está na fila entra por cima do que for lido.
+      await comPrazo(subidaRef.current.pedir({ completa: true }), 10_000);
+      if (!ativo) return;
+      const inicio = Date.now();
+      // as três são independentes: juntas, a tela abre mais rápido
+      const leu = await Promise.all([lerDocs, lerEtiquetas, lerRegistros].map(ler => ler().catch(e => {
+        relatarErro({ tipo: 'promessa', mensagem: e?.message || 'erro na leitura', onde: e?.stack });
+        return false;
+      })));
+      if (!ativo) return;
+      const deuCerto = leu.every(Boolean);
+      if (deuCerto) recentesRef.current.esquecer(inicio);
+      setNuvemCarregada(true);
+      subidaRef.current.leitura(deuCerto);
     })();
 
     // 3) tempo real (sincroniza entre aparelhos)
-    const setterReg = {
-      compra: [setComprasRaw, 'compras'], entrada: [setEntradasRaw, 'entradas'],
-      saida: [setSaidasRaw, 'saidas'], apara: [setAparasRaw, 'aparas'],
-      perda: [setDesperdicioRaw, 'desperdicio'], ajuste: [setAjustesRaw, 'ajustes'],
-      auditoria: [setAuditoriaRaw, 'auditoria'],
-    };
-    // Mapa da CHAVE COMPLETA (já namespaceada) para o setter, montado com as
-    // MESMAS funções k()/kc() da hidratação. Antes o handler deduzia o
-    // namespace na mão, comparando o prefixo com `modulo` — e isso ignorava
-    // que produtos/categorias/fichas moram na chave do módulo de CATÁLOGO.
-    // Na Finalização, que lê o catálogo da Produção (chave SEM prefixo), todo
-    // update de produto vindo de outro tablet caía como "doc de outro módulo"
-    // e era descartado. Derivar do mesmo lugar impede os dois caminhos de
-    // divergirem de novo.
-    const setterDoc = {
-      [kc('produtos')]:   setProdutosRaw,
-      [k('metas')]:       setMetasRaw,
-      [kc('categorias')]: setCategoriasRaw,
-      [kc('fichas')]:     setFichasRaw,
-      [k('destinos')]:    setDestinosRaw,
-      [k('producoes')]:   setProducoesRaw,
-      [k('locais')]:      setLocaisRaw,
-      [k('listaManual')]: setListaManualRaw,
-      [k('etiquetasAvulsas')]:   setEtiquetasAvulsasRaw,
-      permissoes: setPermissoesRaw, // matriz da equipe: do restaurante, sem namespace
-      precos: setPrecosRaw,          // tabela de custos: idem, e só chega a quem pode
-      estoques: setEstoquesDocRaw,   // registro dos estoques da conta
-      senhasEquipe: setSenhasEquipeRaw, // senha de cada nome: criada ou zerada em outro aparelho
-      usoEquipe: setUsoEquipeRaw,       // último uso de cada nome (a regra dos 60 dias)
-    };
-    const reparoDoc = { [k('locais')]: (d) => mesclarFixos(d, LOC) };
     // ⚠️ ETIQUETAS EM LINHAS (M49): chega SÓ a linha nova ou alterada — antes
     // era a lista inteira (até 1,5 MB) a cada etiqueta de outro aparelho.
     // Apagar pela conta dona chega como alteração (apagada_em), porque o aviso
     // de linha apagada do Supabase não respeita a policy de leitura.
     const aplicaEtiquetaRT = (linha) => {
       if (!linha || linha.cozinha !== moduloEfetivo) return;
+      recentesRef.current.etiqueta(linha.id);
       setEtiquetasImpressasRaw(prev => {
         const lista = aplicarLinhaNaLista(prev, linha);
         if (lista !== prev) cacheSet(rid, k('etiquetasImpressas'), lista);
@@ -2129,6 +1868,8 @@ export function AppProvider({ children }) {
     };
     const aplicaRegistroRT = (row) => {
       if (!row) return;
+      // (linha apagada de verdade chega só com o id: não diz de quem era)
+      if (row.restaurante_id === rid && row.tipo) recentesRef.current.registro(row);
       acompanharBrutos(row); // os relatórios veem o que outro aparelho lançou
       // outro aparelho gravou: só entra se for do MÓDULO que está aberto aqui
       const { modulo: mod, tipo } = lerTipo(row.tipo);
@@ -2143,12 +1884,12 @@ export function AppProvider({ children }) {
         const reg = linhaParaRegistro(row);
         const chaveReceb = k('recebimentos');
         setRecebimentosRaw(prev => {
-          const semEle = prev.filter(x => x.id !== row.id);
+          const sem = prev.filter(x => x.id !== row.id);
           // Some da lista se foi apagado, se o destino foi corrigido para outro
           // lugar, OU se foi redirecionado para OUTRA finalização — senão esta
           // cozinha contaria uma entrega que é de outra casa.
           const sai = row.deleted || reg.destino !== moduloEfetivo;
-          const next = sai ? semEle : [...semEle, reg].sort((a, b) => (a.ts || 0) - (b.ts || 0));
+          const next = sai ? sem : [...sem, reg].sort((a, b) => (a.ts || 0) - (b.ts || 0));
           cacheSet(rid, chaveReceb, next);
           return next;
         });
@@ -2156,48 +1897,31 @@ export function AppProvider({ children }) {
       }
 
       if (!ehTipoGlobal(tipo) && mod !== moduloEfetivo) return;
-      const alvo = setterReg[tipo];
-      if (!alvo) return;
-      const [setRaw, keyBase] = alvo;
-      const key = keyBase === 'auditoria' ? keyBase : k(keyBase);
+      const lista = LISTA_DO_TIPO[tipo];
+      if (!lista && tipo !== 'auditoria') return;
+      const setRaw = lista ? SET_LISTA[lista] : setAuditoriaRaw;
+      const key = lista ? k(lista) : 'auditoria';
       const linha = linhaParaRegistro(row);
       setRaw(prev => {
-        let semEle = prev.filter(x => x.id !== row.id);
+        let sem = prev.filter(x => x.id !== row.id);
         // mesma armadilha da hidratação: a linha definitiva da auditoria chega
         // com o id do banco e não anula a otimista que este aparelho criou.
-        if (keyBase === 'auditoria') semEle = conciliarAuditoria([linha], semEle);
-        if (row.deleted) { cacheSet(rid, key, semEle); return semEle; }
-        const next = [...semEle, linha].sort((a, b) => (a.ts || 0) - (b.ts || 0));
+        if (tipo === 'auditoria') sem = conciliarAuditoria([linha], sem);
+        if (row.deleted) { cacheSet(rid, key, sem); return sem; }
+        const next = [...sem, linha].sort((a, b) => (a.ts || 0) - (b.ts || 0));
         cacheSet(rid, key, next);
         return next;
       });
     };
     const aplicaDocRT = (row) => {
-      if (!row) return;
-      // prefs e pessoas valem para a conta toda — não passam pelo filtro de módulo
-      if (row.chave === 'prefs') {
-        // ⚠️ o eco atrasado de uma gravação já superada não volta a tela para trás
-        const conhecida = prefsServidorRef.current?.rid === rid ? prefsServidorRef.current.versao || 0 : 0;
-        if ((row.versao || 0) < conhecida) return;
-        // o que este aparelho ainda não subiu continua por cima (ver subirPrefs)
-        mostrarPrefsDoServidor(rid, row.dados, row.versao || 0);
-        return;
-      }
-      // outro aparelho gravou: a versão dele passa a ser a que conhecemos
-      if (row.chave) versoesRef.current[row.chave] = row.versao || 0;
-      if (row.chave === 'pessoas') { setPessoasRaw(row.dados); cacheSet(rid, 'pessoas', row.dados); return; }
-      // A chave já vem namespaceada ('seco::produtos'). O mapa acima só contém
-      // as chaves que ESTE módulo lê, então doc de outro módulo simplesmente
-      // não casa — sem precisar reimplementar a regra de namespace aqui.
-      const bruta = String(row.chave || '');
-      const setRaw = Object.prototype.hasOwnProperty.call(setterDoc, bruta) ? setterDoc[bruta] : null;
-      if (!setRaw) return;
-      // mesmo reparo da hidratação: se o outro tablet gravar `locais` sem o
-      // destino fixo, este aparelho não pode perdê-lo por realtime.
-      const dados = reparoDoc[bruta] ? reparoDoc[bruta](row.dados) : row.dados;
-      setRaw(dados);
-      cacheSet(rid, bruta, dados);
+      if (!row?.chave || ehChaveImpressas(row.chave)) return;
+      // documento grande demais para o tempo real vem sem o conteúdo: relê
+      if (row.dados === undefined) { setRodadaSync(n => n + 1); return; }
+      // o que este aparelho ainda não subiu continua por cima (mostrarDoc)
+      receberDoc(rid, row.chave, row.dados, row.versao || 0);
+      mostrarDoc(rid, row.chave);
     };
+    let jaEntrou = false;
     const canal = supabase.channel(`rt-${rid}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'registros', filter: `restaurante_id=eq.${rid}` },
         p => aplicaRegistroRT(p.new && Object.keys(p.new).length ? p.new : p.old))
@@ -2208,37 +1932,46 @@ export function AppProvider({ children }) {
         p => aplicaEtiquetaRT(p.new))
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'etiquetas', filter: `restaurante_id=eq.${rid}` },
         p => aplicaEtiquetaRT(p.new))
-      .subscribe();
-
-    // 4) reconexão / retry manual → sobe pendências
-    const onOnline = () => flush();
-    window.addEventListener('online', onOnline);
-    window.addEventListener('forcar-sync', onOnline);
+      // ⚠️ CAIU E VOLTOU SOZINHO (o Wi-Fi piscou, o servidor reiniciou): o tempo
+      // real não repõe o que passou nesse meio tempo, e o navegador nem avisa
+      // que a internet saiu. Relê (só o que mudou).
+      .subscribe((situacao) => {
+        if (!ativo || situacao !== 'SUBSCRIBED') return;
+        if (jaEntrou) setRodadaSync(n => n + 1);
+        jaEntrou = true;
+      });
 
     return () => {
       ativo = false;
       supabase.removeChannel(canal);
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('forcar-sync', onOnline);
     };
     // `moduloEfetivo` nas deps: trocar de estoque re-hidrata tudo daquele
     // estoque. É o EFETIVO, não o do localStorage: um id arquivado precisa
     // hidratar a raiz, não continuar carregando o estoque escondido.
-  }, [rid, salvarDocNuvem, moduloEfetivo, chaveDestinos, k, kc, baseCatalogo, rodadaSync, releituraDaAdm, acompanharBrutos,
-      mostrarPrefsDoServidor, subirPrefs]);
+  }, [rid, moduloEfetivo, chaveDestinos, k, kc, baseCatalogo, rodadaSync, releituraDaAdm, acompanharBrutos,
+      SET_DOC, SET_LISTA, chaveDoDoc, docsDoServidor, receberDoc, mostrarDoc, gravarSemFila]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // ── Administração de dados ─────────────────────────────────
+  // O lançamento que nem subiu (ou que o banco recusou) e vai ser apagado ou
+  // trocado de qualquer jeito: sai da fila, para não voltar depois.
+  const esquecerLancamentosDaFila = useCallback((r, tipos) => {
+    const nemFoi = (i) => i.kind === 'registro' && i.op === 'insert' && tipos.includes(i.payload?.tipo)
+      && !i._semResposta && !subidaRef.current?.noCaminho(i._uid);
+    outboxMudar(r, fila => (fila.some(nemFoi) ? fila.filter(i => !nemFoi(i)) : fila));
+  }, []);
   const limparTudo = useCallback(() => {
     if (soLeituraRef.current) { avisaBloqueioLeitura(); return; } // modo suporte = só leitura
     const r = ridRef.current;
-    [['compras', setComprasRaw], ['entradas', setEntradasRaw], ['saidas', setSaidasRaw],
-     ['aparas', setAparasRaw], ['desperdicio', setDesperdicioRaw], ['ajustes', setAjustesRaw]]
-      .forEach(([key, setRaw]) => { setRaw([]); cacheSet(r, k(key), []); });
-    if (nuvemDe(r)) supabase.from('registros').update({ deleted: true }).eq('restaurante_id', r).in('tipo', tiposDoModulo())
-      .then(({ error }) => { if (error) outboxAdd(r, { kind: 'clearAll', op: 'clearAll', payload: { tipos: tiposDoModulo() } }); });
+    const tipos = tiposDoModulo();
+    Object.values(LISTA_DO_TIPO).forEach(key => mudarLista(r, moduloRef.current, key, () => []));
+    setBrutos(b => ({ ...b, registros: b.registros.filter(l => !tipos.includes(l.tipo)) }));
+    if (nuvemDe(r)) {
+      esquecerLancamentosDaFila(r, tipos);
+      outboxAdd(r, { kind: 'clearAll', op: 'clearAll', payload: { tipos } });
+    }
     logAudit('apagou todos os registros', 'compras, entradas, saídas, aparas, perdas e contagens');
-  }, [logAudit, k, tiposDoModulo]);
+  }, [logAudit, mudarLista, tiposDoModulo, esquecerLancamentosDaFila]);
 
   // ⚠️ "Restaurar produtos padrão" SAIU (auditoria de 14/10/2026): trocava o
   // catálogo inteiro do cliente pelos exemplos de fábrica, com um toque na
@@ -2298,7 +2031,10 @@ export function AppProvider({ children }) {
     URL.revokeObjectURL(url);
   }, []);
 
-  const importarBackup = useCallback((dados) => {
+  // ⚠️ NA NUVEM, PRIMEIRO O BANCO, DEPOIS A TELA (22/12/2026, ver
+  // lib/restaurarCopia.js): falhou no meio, vira exceção com a frase para a
+  // pessoa, e nada daqui mudou.
+  const importarBackup = useCallback(async (dados) => {
     if (soLeituraRef.current) throw new Error('Modo suporte é somente leitura — não é possível importar dados.');
     if (!dados || typeof dados !== 'object' || Array.isArray(dados)) {
       throw new Error('Arquivo inválido: não é um backup do Aurum Cozinha.');
@@ -2319,23 +2055,46 @@ export function AppProvider({ children }) {
       throw new Error('Arquivo inválido: nenhum dado reconhecido neste backup.');
     }
 
-    // 2) Aplica (catálogos primeiro, depois registros).
-    const cat = (chave, setRaw, val) => { if (val) persistCatalogo(chave, setRaw, val); };
-    cat('produtos', setProdutosRaw, dados.produtos);
-    cat('categorias', setCategoriasRaw, dados.categorias);
-    cat('pessoas', setPessoasRaw, dados.pessoas);
+    // 2) Os lançamentos, no estoque aberto. ⚠️ A CÓPIA SUBSTITUI o que existe:
+    // sem apagar o resto, um lançamento que não está nela voltaria "zumbi" na
+    // próxima abertura. Cópia sem lista nenhuma de lançamentos não apaga nada.
+    // A trilha de auditoria não entra: é imutável no banco e já registra a
+    // própria restauração.
+    const r = ridRef.current;
+    const cozinha = moduloRef.current;
+    const tipos = tiposDoModulo();
+    const nuvem = nuvemDe(r);
+    if (Object.values(LISTA_DO_TIPO).some(key => dados[key] != null)) {
+      const daCopia = (key) => (dados[key] || []).filter(x => x && x.id);
+      // ⚠️ tipo com a cozinha embutida: sem isso, a cópia restaurada no Seco
+      // virava lançamento da Produção
+      const linhas = Object.entries(LISTA_DO_TIPO).flatMap(([tipo, key]) => daCopia(key).map(x => linhaDoRegistro(r, cozinha, tipo, x)));
+      if (nuvem) {
+        // o que este aparelho ainda não mandou vai antes, senão subiria por cima da cópia
+        const fila = await subidaRef.current.pedir({ completa: true });
+        if (fila === 'naoChegou') throw new Error(COPIA_SEM_INTERNET);
+        await trocarRegistros({ supabase, rid: r, tipos, linhas });
+        esquecerLancamentosDaFila(r, tipos);
+        if (ridRef.current !== r || moduloRef.current !== cozinha) {
+          throw new Error('O estoque aberto mudou no meio da restauração. Os lançamentos já voltaram; importe a cópia de novo no estoque certo para trazer os itens.');
+        }
+      }
+      Object.values(LISTA_DO_TIPO).forEach(key => mudarLista(r, cozinha, key, () => daCopia(key)));
+      setBrutos(b => ({ ...b, registros: [...b.registros.filter(l => !tipos.includes(l.tipo)), ...linhas] }));
+    }
+    if (!nuvem && dados.auditoria) { setAuditoriaRaw(dados.auditoria); cacheSet(r, 'auditoria', dados.auditoria); }
+
+    // 3) Os cadastros. ⚠️ `setProdutos`, e não o documento direto: o mínimo e o
+    // máximo são DESTE estoque, e iam parar na lista compartilhada com os outros.
+    if (dados.produtos) setProdutos(dados.produtos);
+    const cat = (nome) => { if (dados[nome]) persistCatalogo(nome, SET_DOC[nome], dados[nome]); };
+    ['categorias', 'pessoas', 'destinos', 'fichas', 'producoes', 'locais', 'listaManual', 'etiquetasAvulsas'].forEach(cat);
     // quem saiu da equipe com a cópia importada perde a senha junto
     if (dados.pessoas) {
       const podadas = semOrfas(dadosRef.current.senhasEquipe, dados.pessoas);
       if (podadas !== dadosRef.current.senhasEquipe) persistCatalogo('senhasEquipe', setSenhasEquipeRaw, podadas);
       salvarMesclando('usoEquipe', setUsoEquipeRaw, (doc) => podarUso(doc, dados.pessoas)).catch(() => {});
     }
-    cat('destinos', setDestinosRaw, dados.destinos);
-    cat('fichas', setFichasRaw, dados.fichas);
-    cat('producoes', setProducoesRaw, dados.producoes);
-    cat('locais', setLocaisRaw, dados.locais);
-    cat('listaManual', setListaManualRaw, dados.listaManual);
-    cat('etiquetasAvulsas', setEtiquetasAvulsasRaw, dados.etiquetasAvulsas);
     // ⚠️ prefs entra por LISTA BRANCA, nunca inteiro. Um arquivo de backup
     // é conteúdo que o usuário traz de fora e pode ter sido editado à mão:
     // aplicar o objeto cru deixaria o arquivo escolher qualquer chave que o app
@@ -2344,46 +2103,16 @@ export function AppProvider({ children }) {
     if (dados.prefs && typeof dados.prefs === 'object' && !Array.isArray(dados.prefs)) {
       const permitidas = Object.keys(soRestaurante(CAT.prefs));
       const limpo = {};
-      permitidas.forEach(k => { if (dados.prefs[k] !== undefined) limpo[k] = dados.prefs[k]; });
+      permitidas.forEach(c => { if (dados.prefs[c] !== undefined) limpo[c] = dados.prefs[c]; });
       // ⚠️ MESCLA, nunca substitui (01/10/2026). Passava pelo persistCatalogo,
       // que TROCA o documento inteiro: um backup com `guia` apagava todas as
       // preferências da conta (etiqueta, QR, mín/máx automático…) e, fora da
       // Produção, ainda gravava numa chave com o nome da cozinha.
       if (Object.keys(limpo).length) setPrefs(limpo);
     }
-
-    const r = ridRef.current;
-    // RESTAURAÇÃO REAL: o backup SUBSTITUI o estado atual. Sem este soft-delete
-    // prévio, registros atuais que não estão no backup voltariam "zumbis" na
-    // próxima hidratação (o upsert sozinho não os remove). Auditoria fica de
-    // fora: é imutável no banco (insert-only) e registra a própria restauração.
-    if (nuvemDe(r)) {
-      supabase.from('registros').update({ deleted: true }).eq('restaurante_id', r).in('tipo', tiposDoModulo())
-        .then(({ error }) => { if (error) outboxAdd(r, { kind: 'clearAll', op: 'clearAll', payload: { tipos: tiposDoModulo() } }); });
-    }
-    const reg = (key, setRaw, tipo, arr, sobeNuvem = true) => {
-      if (!arr) return;
-      setRaw(arr); cacheSet(r, key, arr);
-      if (sobeNuvem && nuvemDe(r) && arr.length) {
-        const rows = arr.map(x => ({ id: x.id, restaurante_id: r, tipo, ts: x.ts || Date.now(), dados: semIdTs(x), deleted: false }));
-        supabase.from('registros').upsert(rows).then(({ error }) => {
-          // Falha ao subir (offline/erro): enfileira para reenviar ao reconectar,
-          // em vez de só logar — senão a restauração parece concluída sem persistir.
-          if (error) rows.forEach(row => outboxAdd(r, { kind: 'registro', op: 'insert', payload: row }));
-        });
-      }
-    };
-    reg('compras', setComprasRaw, 'compra', dados.compras);
-    reg('entradas', setEntradasRaw, 'entrada', dados.entradas);
-    reg('saidas', setSaidasRaw, 'saida', dados.saidas);
-    reg('aparas', setAparasRaw, 'apara', dados.aparas);
-    reg('desperdicio', setDesperdicioRaw, 'perda', dados.desperdicio);
-    reg('ajustes', setAjustesRaw, 'ajuste', dados.ajustes);
-    // auditoria NÃO sobe: o RLS bloqueia UPDATE de auditoria (imutável) — o upsert
-    // de linhas já existentes falharia e entupiria o outbox em retries eternos.
-    reg('auditoria', setAuditoriaRaw, 'auditoria', dados.auditoria, false);
     logAudit('restaurou backup', `${(dados.entradas || []).length + (dados.saidas || []).length + (dados.compras || []).length} registros`);
-  }, [persistCatalogo, salvarMesclando, logAudit, setPrefs, tiposDoModulo]);
+    if (nuvem) setRodadaSync(n => n + 1); // confere com o banco
+  }, [persistCatalogo, salvarMesclando, logAudit, setPrefs, setProdutos, tiposDoModulo, mudarLista, esquecerLancamentosDaFila, SET_DOC]);
 
   // ⚠️ MEMOIZADO, e isto não é micro-otimização — era um desperdício medido.
   // A ordem dos providers é UIProvider > AuthProvider > AppProvider, e o
@@ -2412,7 +2141,7 @@ export function AppProvider({ children }) {
       locais, setLocais, destinosDeSaida,
       listaManual, setListaManual,
       etiquetasAvulsas, setEtiquetasAvulsas,
-      etiquetasImpressas, adicionarEtiquetas, mudarStatusEtiqueta, tirarEtiquetaDaLista, etiquetaAindaSubindo, nuvemCarregada,
+      etiquetasImpressas, adicionarEtiquetas, tirarEtiquetaDaLista, etiquetaAindaSubindo, nuvemCarregada,
       baixarEtiqueta, desfazerBaixa, buscarEtiqueta,
       permissoes, setPermissoes,
       precos, setPrecos,
@@ -2432,7 +2161,7 @@ export function AppProvider({ children }) {
       // na MESMA convenção de chave do resto do app (pe::<rid>::…)
       rid,
       pendencias, online,
-      mortos, retentarMortos, descartarMortos,
+      mortos, retentarMortos, descartarMortos, esvaziarFila,
       registrarImpressoes,
       // sem unidades desde 24/11/2026: lista vazia e a casa da conta (null)
       unidades, unidadeAtual,
@@ -2444,14 +2173,14 @@ export function AppProvider({ children }) {
     addApara, removeApara, desperdicio, addDesperdicio, removeDesperdicio, ajustes,
     addAjuste, removeAjuste, pessoas, addPessoa, removePessoa, senhasEquipe, usoEquipe, criarSenhaDaPessoa, zerarSenhaDaPessoa, marcarUsoDaPessoa, fichas,
     setFichas, producoes, setProducoes, locais, setLocais, destinosDeSaida, listaManual,
-    setListaManual, etiquetasAvulsas, setEtiquetasAvulsas, etiquetasImpressas, adicionarEtiquetas, mudarStatusEtiqueta, tirarEtiquetaDaLista, etiquetaAindaSubindo, nuvemCarregada, permissoes,
+    setListaManual, etiquetasAvulsas, setEtiquetasAvulsas, etiquetasImpressas, adicionarEtiquetas, tirarEtiquetaDaLista, etiquetaAindaSubindo, nuvemCarregada, permissoes,
     baixarEtiqueta, desfazerBaixa, buscarEtiqueta,
     setPermissoes, precos, setPrecos, estoques, estoqueAtual, estoquesDoc,
     setEstoquesDoc, visoesPorEstoque, metas, setMetas, saidasParaConsumo, destinos,
     setDestinos, categorias, setCategorias, auditoria, logAudit, restaurarRegistro,
     prefs, setPref, setPrefs, prefsConhecidas, moduloEfetivo, setModulo, recebimentos,
     estoque, lotes, limparTudo, exportarBackup, importarBackup, soLeitura,
-    rid, pendencias, online, mortos, retentarMortos, descartarMortos,
+    rid, pendencias, online, mortos, retentarMortos, descartarMortos, esvaziarFila,
     registrarImpressoes,
     unidades, unidadeAtual,
     unidadeFixa, estoquesPermitidos,

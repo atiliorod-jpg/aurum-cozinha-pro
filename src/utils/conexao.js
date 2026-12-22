@@ -22,6 +22,9 @@ import { traduzErroAuth } from './erros';
 export const ehFalhaDeRede = (erro) => erro?.name === 'AuthRetryableFetchError'
   || /network|fetch|load failed/i.test(String(erro?.message ?? erro ?? ''));
 
+/** O próprio aparelho diz que está sem rede (quando ele diz que tem, pode não ter). */
+export const aparelhoSemRede = () => globalThis.navigator?.onLine === false;
+
 /** O que o login devolve quando o servidor não respondeu (ver AuthContext). */
 export const FALHA_DE_REDE = 'Failed to fetch';
 

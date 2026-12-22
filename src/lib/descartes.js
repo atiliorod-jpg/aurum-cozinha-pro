@@ -1,16 +1,19 @@
 // =====================================================================
 //  REGISTRO DE DESPERDÍCIO — o banco (M65) e a fila sem internet
 //
-//  Registrar: manda na hora; sem internet (ou erro), entra na MESMA fila do
-//  app (outbox, kind 'descarte') e sobe sozinho quando a conexão volta — com
-//  a hora em que foi feito, e sem duplicar (o id vem do aparelho).
+//  Registrar: entra na MESMA fila do app (outbox, kind 'descarte') e a tela
+//  espera alguns segundos a resposta do banco. Sem internet, fica na fila e
+//  sobe sozinho quando a conexão volta — com a hora em que foi feito, e sem
+//  duplicar (o id vem do aparelho).
 //  Ler, corrigir e apagar: só com a Administração aberta (o banco confere).
 //  ⚠️ NA DEMONSTRAÇÃO não há banco: tudo fica no aparelho, numa chave
 //  `pe::demo::` — que o "Sair da demo" já apaga.
 // =====================================================================
 import { supabase } from './supabase';
-import { outboxAdd, outboxGet } from './cache';
+import { outboxAdd } from './cache';
+import { esperarEnvio } from './filaDeEnvio';
 import { isoLocal } from '../utils/formatters';
+import { ehFalhaDeRede } from '../utils/conexao';
 
 const CHAVE_DEMO = 'pe::demo::descartes';
 const lerDemo = () => { try { return JSON.parse(localStorage.getItem(CHAVE_DEMO) || '[]') || []; } catch { return []; } };
@@ -26,8 +29,10 @@ export const novoIdDeDescarte = () => (typeof crypto !== 'undefined' && crypto.r
 
 /**
  * Registra um descarte. `linha` = { id, quando, turno, item_id, item_nome,
- * quantidade, unidade, motivo, responsavel }. Devolve { enviado: true } ou
- * { enviado: false } (ficou na fila, vai sozinho depois).
+ * quantidade, unidade, motivo, responsavel }. Devolve { enviado: true },
+ * { enviado: false } (ficou na fila, vai sozinho depois) ou
+ * { enviado: false, recusado: true } (o banco não aceitou: conta sem liberação
+ * ou relógio do aparelho muito atrasado — a tela diz, e nada fica na fila).
  */
 export async function registrarDescarte({ rid, demo }, linha) {
   if (demo) {
@@ -35,22 +40,9 @@ export async function registrarDescarte({ rid, demo }, linha) {
     gravarDemo([{ ...linha, dia: isoLocal(d), hora: horaDe(d), editado_em: null, original: null }, ...lerDemo()]);
     return { enviado: true };
   }
-  const naFila = () => {
-    outboxAdd(rid, { kind: 'descarte', op: 'rpc', payload: { itens: [linha] } });
-    try { window.dispatchEvent(new Event('forcar-sync')); } catch { /* sem window */ }
-    return { enviado: false };
-  };
-  try {
-    const { data, error } = await supabase.rpc('registrar_descartes', { p_itens: [linha] });
-    if (error) return naFila();
-    // ⚠️ O BANCO RECUSOU SEM ERRO (auditoria 24/11/2026): a função devolve
-    // quantos gravou, e 0 é conta sem liberação (M55) ou o relógio do aparelho
-    // muito atrasado. Antes a tela dizia "Descarte registrado" assim mesmo.
-    return Number(data) === 0 ? { enviado: false, recusado: true } : { enviado: true };
-  } catch { return naFila(); }
+  const res = await esperarEnvio(outboxAdd(rid, { kind: 'descarte', op: 'rpc', payload: { itens: [linha] } }));
+  return res?.fim === 'recusado' ? { enviado: false, recusado: true } : { enviado: res?.fim === 'ok' };
 }
-
-const ehFalhaDeRede = (msg) => /Failed to fetch|NetworkError|network|Load failed|fetch failed/i.test(String(msg || ''));
 
 /**
  * O "ALTERAR" DE QUEM ACABOU DE REGISTRAR (24/11/2026, pedido do dono, M66):
@@ -58,9 +50,8 @@ const ehFalhaDeRede = (msg) => /Failed to fetch|NetworkError|network|Load failed
  * deixa no registro feito NESTE aparelho, nos primeiros 15 minutos e enquanto
  * a Administração não corrigiu; guarda como estava e marca "Alterado na hora".
  * `a` = { id, item_id, item_nome, quantidade, unidade, motivo }.
- * ⚠️ SEM INTERNET (o registro ainda na fila, ou a rede caiu): a alteração
- * entra na MESMA fila, DEPOIS do registro — a fila sobe em ordem, então o
- * registro chega primeiro e a alteração em seguida.
+ * ⚠️ SEM INTERNET: a alteração entra na MESMA fila, DEPOIS do registro — a
+ * fila sobe em ordem, então o registro chega primeiro e a alteração em seguida.
  * Devolve { enviado }; erro do banco (passou o tempo...) vira exceção.
  */
 export async function alterarMeuDescarte({ rid, demo }, a) {
@@ -74,24 +65,9 @@ export async function alterarMeuDescarte({ rid, demo }, a) {
     })));
     return { enviado: true };
   }
-  const naFila = () => {
-    outboxAdd(rid, { kind: 'descarte', op: 'alterar', payload: { id: a.id, ...campos } });
-    try { window.dispatchEvent(new Event('forcar-sync')); } catch { /* sem window */ }
-    return { enviado: false };
-  };
-  const registroNaFila = outboxGet(rid).some(i => i.kind === 'descarte' && i.op === 'rpc' && !i._morto
-    && (i.payload?.itens || []).some(l => l.id === a.id));
-  if (registroNaFila) return naFila();
-  let erro;
-  try {
-    ({ error: erro } = await supabase.rpc('alterar_meu_descarte', {
-      p_id: a.id, p_item_id: campos.item_id, p_item_nome: campos.item_nome,
-      p_quantidade: campos.quantidade, p_unidade: campos.unidade, p_motivo: campos.motivo,
-    }));
-  } catch (e) { erro = e; }
-  if (!erro) return { enviado: true };
-  if (ehFalhaDeRede(erro.message || erro)) return naFila();
-  throw new Error(erro.message || 'Não deu para alterar.');
+  const res = await esperarEnvio(outboxAdd(rid, { kind: 'descarte', op: 'alterar', payload: { id: a.id, ...campos } }));
+  if (res?.fim === 'recusado') throw new Error(res.error?.message || 'Não deu para alterar.');
+  return { enviado: res?.fim === 'ok' };
 }
 
 /** Os registros do período (Administração aberta). `restaurante`: só no modo suporte. */
@@ -100,7 +76,7 @@ export async function listarDescartes({ demo, restaurante = null }, de, ate) {
   const { data, error } = await supabase.rpc('descartes_do_periodo', {
     p_de: de, p_ate: ate, ...(restaurante ? { p_restaurante: restaurante } : {}),
   });
-  if (error) throw new Error(ehFalhaDeRede(error.message) ? 'Sem internet para ver os registros.' : error.message);
+  if (error) throw new Error(ehFalhaDeRede(error) ? 'Sem internet para ver os registros.' : error.message);
   return data || [];
 }
 

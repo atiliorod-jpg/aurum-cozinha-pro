@@ -145,7 +145,7 @@ export function ListaDeImpressas() {
       }
     }
     // o banco já tirou (apagar_impressao marca a linha, M49); aqui é a tela
-    tirarEtiquetaDaLista(e.id);
+    tirarEtiquetaDaLista(e);
     setApagando('');
     toast('Etiqueta apagada da lista e do relatório.', 'sucesso');
   };

@@ -545,6 +545,7 @@ function DadosDoEstabelecimento({ prefs, setPref, toast, nomeRestaurante, cnpjDa
 //  restaurar um deles não abriria.
 // =====================================================================
 export function CartaoMeusDados({ exportarBackup, importarBackup, toast, confirm }) {
+  const [restaurando, setRestaurando] = useState(false);
   const aoEscolherArquivo = (e) => {
     const arquivo = e.target.files?.[0];
     if (!arquivo) return;
@@ -554,15 +555,20 @@ export function CartaoMeusDados({ exportarBackup, importarBackup, toast, confirm
         const dados = JSON.parse(ev.target.result);
         const ok = await confirm({
           titulo: 'Restaurar cópia',
-          mensagem: 'Os itens e as configurações do arquivo entram por cima dos atuais. '
-            + 'O que existe hoje e não está no arquivo continua onde está.\n\nContinuar?',
+          // ⚠️ SUBSTITUI, e o aviso dizia o contrário ("o que não está no
+          // arquivo continua onde está") — 22/12/2026, auditoria: banco-4
+          mensagem: 'O que está no arquivo entra no lugar dos itens, da equipe e dos registros de agora. '
+            + 'O que foi criado depois da cópia sai.\n\nNa dúvida, baixe antes uma cópia de como está hoje.',
           perigo: true,
           confirmar: 'Restaurar',
         });
-        if (ok) { importarBackup(dados); toast('Cópia restaurada.', 'sucesso'); }
+        if (!ok) return;
+        setRestaurando(true);
+        await importarBackup(dados);
+        toast('Cópia restaurada.', 'sucesso');
       } catch (err) {
-        toast(err?.message || 'Arquivo inválido. Escolha uma cópia baixada do Aurum.', 'erro');
-      }
+        toast(err instanceof SyntaxError || !err?.message ? 'Arquivo inválido. Escolha uma cópia baixada do Aurum.' : err.message, 'erro', { duracao: 10000 });
+      } finally { setRestaurando(false); }
     };
     leitor.readAsText(arquivo);
     e.target.value = '';   // deixa escolher o MESMO arquivo de novo se der erro
@@ -591,9 +597,9 @@ export function CartaoMeusDados({ exportarBackup, importarBackup, toast, confirm
             escondido de vez, o teclado não chegava nele. */}
         <label className="block has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-polo-navy rounded-xl">
           <span className="sr-only">Restaurar uma cópia</span>
-          <input type="file" accept="application/json,.json" onChange={aoEscolherArquivo} className="sr-only" />
+          <input type="file" accept="application/json,.json" onChange={aoEscolherArquivo} disabled={restaurando} className="sr-only" />
           <span aria-hidden="true" className="w-full min-h-12 rounded-xl border-2 border-polo-navy bg-white text-polo-navy font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer">
-            <Icon name="saidas" size={18} />Restaurar uma cópia
+            <Icon name="saidas" size={18} />{restaurando ? 'Restaurando…' : 'Restaurar uma cópia'}
           </span>
         </label>
       </div>

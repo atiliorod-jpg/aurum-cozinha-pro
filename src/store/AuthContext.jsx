@@ -4,7 +4,7 @@ import { eContaDaAurum } from '../lib/superAdmin';
 import { erroDaTrocaDeSenha, erroDoPedidoDeCodigo } from '../utils/erroDaSenha';
 import { nomeDoAparelho, decidirAparelho, lerAparelhoGuardado, guardarAparelho, INTERVALO_APARELHO_MS, INTERVALO_ESPERANDO_MS } from '../lib/aparelhos';
 import { emailDeLogin } from '../utils/contas';
-import { limparCacheLocal, cacheGet, cacheSet } from '../lib/cache';
+import { limparCacheLocal, limparCacheDaConta, cacheGet, cacheSet } from '../lib/cache';
 import { desvioDoRelogio, horaConfiavel } from '../utils/semInternet';
 import { unidadeFixaDe } from '../utils/unidades';
 import { enviarPendentes, definirUsuarioDosErros } from '../lib/relatarErro';
@@ -450,6 +450,9 @@ export function AuthProvider({ children }) {
       if (rest) await confirmarAgora(userId, sessaoNova, todos || []);
       else if (usarInst) setConfirmacao({ confirmadoEm: usarInst.confirmadoEm || null, desvioMs: usarInst.desvioMs || 0, semInternet: true });
     } else {
+      // o suporte abrindo o painel: o que sobrou de uma visita fechada no meio
+      // (a aba fechou dentro da casa do cliente) sai deste computador
+      if (eContaDaAurum(userId)) limparCacheLocal();
       // Auth criado mas perfil ainda não existe (setup incompleto)
       setSessao({ usuarioId: userId, email, nome: null, cargo: null, restauranteId: null, eSuperAdmin: eContaDaAurum(userId), ts: Date.now() });
       setUsuarios([]);
@@ -824,6 +827,15 @@ export function AuthProvider({ children }) {
     });
   }, [sessao]);
   const sairImpersonacao = useCallback(() => setImpersonando(null), []);
+  // ⚠️ SAIU DA CASA DO CLIENTE (22/12/2026, auditoria: sync-10): itens, custos,
+  // endereço e senhas da equipe dele não ficam no computador do suporte. Num
+  // efeito, e não no botão: o último desenho da tela ainda grava o cache.
+  const casaVisitadaRef = useRef(null);
+  useEffect(() => {
+    const antes = casaVisitadaRef.current;
+    casaVisitadaRef.current = impersonando?.restauranteId || null;
+    if (antes && antes !== casaVisitadaRef.current) limparCacheDaConta(antes);
+  }, [impersonando]);
   const limparDerrubado = useCallback(() => setDerrubado(false), []);
 
   // ── APARELHOS CONECTADOS (M64, 24/11/2026 — pedido do dono) ──────────

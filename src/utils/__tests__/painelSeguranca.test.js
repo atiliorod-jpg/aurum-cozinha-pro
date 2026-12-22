@@ -38,7 +38,7 @@ describe('erros dos aparelhos: o que conta e como aparece', () => {
     const erro = ler('../../lib/relatarErro.js');
     expect(erro).toMatch(/window\.addEventListener\('error'/);
     expect(erro).toMatch(/window\.addEventListener\('unhandledrejection'/);
-    expect(ler('../../store/AppContext.jsx')).toMatch(/if \(falhou\._morto && !item\._morto\) relatarErro\(\{ tipo: 'fila'/);
+    expect(ler('../../store/AppContext.jsx')).toMatch(/aoDesistir: \(item\) => relatarErro\(\{ tipo: 'fila'/);
     // sem internet guarda e manda depois (ao confirmar a assinatura e ao voltar a rede)
     expect(ler('../../store/AuthContext.jsx')).toMatch(/enviarPendentes\(\);/);
   });

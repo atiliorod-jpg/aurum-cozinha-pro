@@ -291,13 +291,18 @@ describe('outbox — erro definitivo não fica retentando', () => {
     expect(item._tentativas).toBe(1);
   });
 
-  it('erro de rede continua retentando até o limite', () => {
-    let item = { kind: 'registro', _ultimoErro: 'Failed to fetch' };
+  // ⚠️ REGRA CORRIGIDA em 22/12/2026. Este teste dizia que a falta de internet
+  // também gastava as tentativas, e travava o defeito: 8 aberturas sem rede e o
+  // lançamento da noite ficava "parado" para sempre, sem ninguém saber.
+  it('recusa do banco é retentada até o limite; falta de internet não gasta tentativa nenhuma', () => {
+    let item = { kind: 'registro' };
     for (let i = 1; i < MAX_TENTATIVAS_OUTBOX; i++) {
-      item = registrarFalha({ ...item, _ultimoErro: 'Failed to fetch' });
+      item = registrarFalha({ ...item, _ultimoErro: 'new row violates row-level security policy' });
       expect(item._morto).toBe(false);
     }
-    item = registrarFalha({ ...item, _ultimoErro: 'Failed to fetch' });
+    const semRede = { ...item, _ultimoErro: 'TypeError: Failed to fetch' };
+    expect(registrarFalha(semRede)).toBe(semRede);
+    item = registrarFalha({ ...item, _ultimoErro: 'new row violates row-level security policy' });
     expect(item._morto).toBe(true); // só morre no limite
   });
 
@@ -444,10 +449,14 @@ describe('limparCacheLocal — logout não pode deixar dado no aparelho', () => 
     expect(store['pe::rest_a::produtos']).toBeUndefined(); // dado apagado
   });
 
-  it('fila só com item MORTO pode sair: já falhou em definitivo, não é trabalho a salvar', () => {
+  // ⚠️ REGRA CORRIGIDA em 22/12/2026: o recusado só existe neste aparelho. Quem
+  // decide o fim dele é a pessoa ("Tentar de novo" ou "Descartar"), não o Sair.
+  it('nem a fila que só tem recusados: é a única cópia, e o cartão da Administração ainda vai mostrá-la', () => {
     semir('pe::rest_a::_outbox', [{ _uid: '1', _morto: true }]);
+    semir('pe::rest_b::_outbox', []);
     limparCacheLocal();
-    expect(store['pe::rest_a::_outbox']).toBeUndefined();
+    expect(store['pe::rest_a::_outbox']).toBeDefined();
+    expect(store['pe::rest_b::_outbox']).toBeUndefined(); // vazia: não há o que guardar
   });
 
   // ⚠️ Defeito relatado pelo dono: ele saía da conta e, ao voltar, o

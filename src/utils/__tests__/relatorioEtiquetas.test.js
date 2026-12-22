@@ -187,7 +187,7 @@ describe('relatório de etiquetas — as travas que não podem voltar atrás', (
   it('o que foi impresso sem internet sobe pela fila', () => {
     const ctx = ler('../../store/AppContext.jsx');
     expect(ctx).toMatch(/kind: 'impressao', op: 'rpc'/);
-    expect(ctx).toMatch(/item\.kind === 'impressao' && item\.op === 'rpc'/);
+    expect(ler('../../lib/envioDosItens.js')).toMatch(/'impressao\/rpc': async \(item\) => conferirGravados\(doServidor\(await supabase\.rpc\('registrar_impressoes'/);
   });
 });
 

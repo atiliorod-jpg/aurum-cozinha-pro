@@ -118,7 +118,7 @@ export default function JanelaDescarte({
         const r = await alterarMeuDescarte({ rid, demo: !!sessao?.demo }, nova);
         toast(r.enviado
           ? `Alterado: ${nova.item_nome} · ${fmtQtd(q, unidade)}`
-          : 'Sem internet: a alteração ficou guardada e vai sozinha quando a conexão voltar.',
+          : 'Sem resposta do servidor: a alteração ficou guardada e vai sozinha quando a conexão voltar.',
         r.enviado ? 'sucesso' : 'aviso');
         aoRegistrar(nova);
       } catch (e) { setErro(e.message); setSalvando(false); }
@@ -139,7 +139,7 @@ export default function JanelaDescarte({
     if (pedeNome && resp.trim() !== (prefs.responsavel || '')) setPref('responsavel', resp.trim());
     toast(r.enviado
       ? `Descarte registrado: ${linha.item_nome} · ${fmtQtd(linha.quantidade, unidade)}`
-      : `Sem internet: ${linha.item_nome} · ${fmtQtd(linha.quantidade, unidade)} ficou guardado e vai sozinho quando a conexão voltar.`,
+      : `Sem resposta do servidor: ${linha.item_nome} · ${fmtQtd(linha.quantidade, unidade)} ficou guardado e vai sozinho quando a conexão voltar.`,
     r.enviado ? 'sucesso' : 'aviso');
     aoRegistrar(linha);
   };

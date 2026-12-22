@@ -193,14 +193,16 @@ describe('as travas no código', () => {
   const sql = ler('../../lib/migration59_baixa_pela_etiqueta.sql');
 
   it('a baixa é otimista mas desfeita se o banco recusar; a fila não duplica', () => {
-    expect(app).toMatch(/supabase\.rpc\('baixar_etiqueta', args\)/);
-    expect(app).toMatch(/if \(error\.code === 'P0001' \|\| ehErroDefinitivo\(error\.message\)\) recusarBaixa\(b, error\.message\);/);
-    expect(app).toMatch(/else recusarBaixa\(b, data\.motivo\);/);
+    // o comportamento (sem internet, etiqueta que ainda não subiu, outro aparelho
+    // levou a última) está em store/__tests__/AppContext.test.jsx
+    const envio = ler('../../lib/envioDosItens.js');
+    expect(envio).toMatch(/recusarBaixa\(rid, local, r\.error\.message\)/);
+    expect(envio).toMatch(/recusarBaixa\(rid, local, r\.data\.motivo\)/);
+    // sempre pela fila: a baixa sobe DEPOIS da etiqueta impressa sem internet
     expect(app).toMatch(/kind: 'baixaEtiqueta', op: 'rpc'/);
-    // etiqueta impressa sem internet: a baixa espera atrás dela na fila
-    expect(app).toMatch(/i\.kind === 'etiquetas' && \(i\.payload\?\.itens \|\| \[\]\)\.some\(e => e\.id === etq\.id\)/);
+    expect(app).not.toMatch(/supabase\.rpc\('baixar_etiqueta'/);
     // desfazer de baixa que nem subiu: só tira da fila
-    expect(app).toMatch(/if \(pendente\) \{ outboxSet\(r, fila\.filter\(i => i !== pendente\)\); return; \}/);
+    expect(app).toMatch(/tirarDaFila\(r, i => i\.kind === 'baixaEtiqueta' && i\.payload\?\.args\?\.p_baixa === b\.baixaId\)/);
   });
 
   it('o banco: atômico, idempotente, a cozinha e o item vêm da etiqueta, desfazer e Histórico coerentes', () => {

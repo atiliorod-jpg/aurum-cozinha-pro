@@ -19,17 +19,34 @@ export const cacheSet = (rid, chave, valor) => {
   try { localStorage.setItem(ns(rid, chave), JSON.stringify(valor)); } catch { /* cota cheia/modo privado — ignora */ }
 };
 
-// ── Outbox: operações pendentes quando offline ───────────────
-// Cada item: { id, kind:'registro'|'doc', op:'insert'|'delete'|'upsert', payload }
-// Avisa a UI (badge de pendências) sempre que a fila muda.
-const avisaOutbox = () => { try { window.dispatchEvent(new Event('outbox-mudou')); } catch { /* sem window (SSR/teste) — ignora */ } };
+// ── Outbox: TUDO o que este aparelho manda para a nuvem ──────
+// Cada item: { kind, op, payload, _uid, _enfileiradoEm, _usuario }
+//
+// ⚠️ PRIMEIRO A FILA, DEPOIS A REDE (22/12/2026). Antes o app tentava mandar
+// direto e só guardava se desse erro: fechar o app (ou o celular apagar) com o
+// pedido no caminho perdia o lançamento sem ninguém saber, e o que ia direto
+// passava na frente do que já estava esperando. Agora tudo entra aqui e uma
+// subida só (lib/filaDeEnvio.js) manda, em ordem.
+const avisa = (nome) => { try { window.dispatchEvent(new Event(nome)); } catch { /* sem window (SSR/teste) — ignora */ } };
+// a UI (selo de pendências) sabe sempre que a fila muda
+const avisaOutbox = () => avisa('outbox-mudou');
 
-export const outboxGet = (rid) => cacheGet(rid, '_outbox', []);
+// ⚠️ SEM LUGAR NO APARELHO (memória do navegador cheia ou bloqueada): a fila
+// fica aqui enquanto o app está aberto. Com internet ela sobe em seguida e
+// ninguém nota; sem internet, a tela avisa ('fila-cheia').
+const naMemoria = new Map();
+export const outboxSoNaMemoria = (rid) => naMemoria.has(rid);
+
+export const outboxGet = (rid) => {
+  const fila = naMemoria.has(rid) ? naMemoria.get(rid) : cacheGet(rid, '_outbox', []);
+  return Array.isArray(fila) ? fila : [];
+};
 // ⚠️ A FILA NÃO PODE FALHAR CALADA (28/09/2026, achado da análise). O cache e
 // a fila dividem os ~5 MB do localStorage; com ele cheio, `cacheSet` engolia o
 // erro e o lançamento feito sem internet se perdia sem ninguém saber. Agora:
 // falhou → apaga os caches que se refazem pelo banco (listas desta conta) e
-// tenta de novo; ainda falhou → avisa a tela ('fila-cheia').
+// tenta de novo; ainda falhou → guarda na memória, e a subida que não
+// conseguir mandar avisa a tela ('fila-cheia').
 const REFAZIVEIS = /::(compras|entradas|saidas|aparas|desperdicio|ajustes|recebimentos|auditoria|etiquetasImpressas)$/;
 export const outboxSet = (rid, fila) => {
   if (!rid) return false;
@@ -43,10 +60,18 @@ export const outboxSet = (rid, fila) => {
         .forEach(k => localStorage.removeItem(k));
     } catch { /* sem storage */ }
     ok = gravar();
-    if (!ok) { try { window.dispatchEvent(new Event('fila-cheia')); } catch { /* sem window */ } }
   }
+  if (ok) naMemoria.delete(rid); else naMemoria.set(rid, fila);
   avisaOutbox();
   return ok;
+};
+
+/** Lê, muda e grava de uma vez (`mudar` devolve a MESMA lista se nada mudou). */
+export const outboxMudar = (rid, mudar) => {
+  const antes = outboxGet(rid);
+  const depois = mudar(antes);
+  if (depois !== antes) outboxSet(rid, depois);
+  return depois;
 };
 
 // Identidade estável de cada item da fila. Sem isso o flush (que é assíncrono)
@@ -62,8 +87,20 @@ export const outboxUid = () => `${Date.now().toString(36)}_${(seq++).toString(36
 let usuarioDaFila = null;
 export const definirUsuarioDaFila = (id) => { usuarioDaFila = id || null; };
 
+/** Põe na fila e avisa a subida ('fila-nova'). Devolve o código do item. */
 export const outboxAdd = (rid, item) => {
-  outboxSet(rid, comItemNovo(outboxGet(rid), { ...item, _uid: outboxUid(), _enfileiradoEm: Date.now(), _usuario: usuarioDaFila }));
+  const _uid = outboxUid();
+  outboxSet(rid, comItemNovo(outboxGet(rid), { ...item, _uid, _enfileiradoEm: Date.now(), _usuario: usuarioDaFila }));
+  avisa('fila-nova');
+  return _uid;
+};
+
+/** Vários de uma vez, na ordem, numa gravação só. */
+export const outboxAddVarios = (rid, itens) => {
+  if (!itens?.length) return;
+  const agora = Date.now();
+  outboxSet(rid, itens.reduce((fila, item) => comItemNovo(fila, { ...item, _uid: outboxUid(), _enfileiradoEm: agora, _usuario: usuarioDaFila }), outboxGet(rid)));
+  avisa('fila-nova');
 };
 
 // Garante _uid em itens antigos (enfileirados antes desta versão) — chamado
@@ -134,10 +171,12 @@ const CHAVE_PREFS_APARELHO = '_prefs_device';
 /**
  * Apaga o cache local de TODAS as contas neste aparelho.
  *
- * `preservarOutbox` (padrão) mantém as filas que ainda têm item vivo: é
- * trabalho que o servidor não recebeu, e apagá-lo no logout seria destruir
- * lançamento — justamente num app cuja tela mostra sucesso mesmo quando o
- * servidor recusou. Quem chama deve AVISAR antes quando houver pendência.
+ * `preservarOutbox` (padrão) mantém as filas que ainda têm item: é trabalho
+ * que o servidor não recebeu, e apagá-lo no logout seria destruir lançamento.
+ * Quem chama deve AVISAR antes quando houver pendência.
+ * ⚠️ ITEM MORTO TAMBÉM FICA (22/12/2026, auditoria: sync-3): "não consegui
+ * mandar" não é "pode jogar fora". O Sair apagava tudo sem perguntar; quem
+ * descarta é a Administração, no botão que pede confirmação.
  *
  * Devolve quantas chaves saíram (útil para teste e para log).
  */
@@ -147,7 +186,7 @@ export function limparCacheLocal({ preservarOutbox = true } = {}) {
     Object.keys(localStorage).filter(ehChaveDeDados).forEach(k => {
       const p = k.split('::');
       const chave = p.slice(2).join('::');
-      if (preservarOutbox && chave === '_outbox' && contarVivos(cacheGet(p[1], '_outbox', [])) > 0) return;
+      if (preservarOutbox && chave === '_outbox' && outboxGet(p[1]).length > 0) return;
       if (chave === CHAVE_PREFS_APARELHO) return;
       localStorage.removeItem(k);
       removidas++;
@@ -155,5 +194,25 @@ export function limparCacheLocal({ preservarOutbox = true } = {}) {
   } catch { /* storage indisponível */ }
   // os lançamentos guardados no IndexedDB (M53) vão junto — sem esperar
   apagarRegistrosLocais().catch(() => { /* sem IndexedDB: nada guardado */ });
+  return removidas;
+}
+
+/**
+ * Apaga deste aparelho o que é de UMA conta (o suporte da Aurum saindo da casa
+ * de um cliente — 22/12/2026, auditoria: sync-10). Antes, itens, custos,
+ * endereço e senhas da equipe de cada cliente visitado ficavam no computador
+ * do suporte até ele sair da própria conta. Só a fila com algo por enviar fica
+ * (suporte com edição autorizada).
+ */
+export function limparCacheDaConta(rid) {
+  if (!rid) return 0;
+  let removidas = 0;
+  try {
+    Object.keys(localStorage).filter(k => k.startsWith(`pe::${rid}::`)).forEach(k => {
+      if (k === ns(rid, '_outbox') && outboxGet(rid).length > 0) return;
+      localStorage.removeItem(k);
+      removidas++;
+    });
+  } catch { /* storage indisponível */ }
   return removidas;
 }

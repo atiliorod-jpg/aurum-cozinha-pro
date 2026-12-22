@@ -204,9 +204,11 @@ describe('travas no código', () => {
   const op = semComentarios(ler('../../store/OperadorContext.jsx'));
 
   it('senhasEquipe é documento da CONTA (vale em todas as cozinhas)', () => {
-    expect(app).toMatch(/const GLOBAIS = \['pessoas', 'permissoes', 'precos', 'estoques', 'senhasEquipe', 'usoEquipe'\];/);
+    expect(app).toMatch(/const DOCS_DA_CONTA = \['pessoas', 'permissoes', 'precos', 'estoques', 'senhasEquipe', 'usoEquipe'\];/);
     expect(app).toMatch(/senhasEquipe: setSenhasEquipeRaw/);
-    expect(app).toMatch(/setSenhasEquipeRaw\(cacheGet\(rid, 'senhasEquipe', \{\}\)\)/);
+    // toda a lista SET_DOC é carregada do aparelho e do banco pela mesma porta
+    // (o comportamento sem internet: store/__tests__/AppContext.test.jsx)
+    expect(app).toMatch(/Object\.entries\(SET_DOC\)\.map\(\(\[nome, setRaw\]\) => \[chaveDoDoc\(nome\), \{/);
   });
 
   it('a cópia de segurança NÃO leva as senhas, e a importação poda as de quem saiu', () => {
@@ -265,10 +267,10 @@ describe('travas no código', () => {
 
   it('criar e zerar senha só com o servidor: sem internet não grava nem entra na fila', () => {
     const corpo = app.slice(app.indexOf('const salvarMesclando'), app.indexOf('const setMetas'));
-    expect(corpo).toMatch(/navigator\.onLine === false\) return \{ ok: false, semRede: true \}/);
+    expect(corpo).toMatch(/if \(aparelhoSemRede\(\)\) return \{ ok: false, semRede: true \};/);
     expect(corpo).not.toMatch(/outboxAdd/);
     // conflito com outro aparelho: aplica de novo por cima do que está no servidor
-    expect(corpo).toMatch(/base = data\.dados;/);
+    expect(corpo).toMatch(/receberDoc\(r, chave, data\.ok \? novo : data\.dados, data\.versao\);/);
     const criar = app.slice(app.indexOf('const criarSenhaDaPessoa'), app.indexOf('const zerarSenhaDaPessoa'));
     expect(criar).toMatch(/salvarMesclando\('senhasEquipe'/);
     expect(criar).toMatch(/jaTinha = temSenha\(doc, nome\);/);

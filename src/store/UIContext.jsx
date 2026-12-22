@@ -73,15 +73,16 @@ export function UIProvider({ children }) {
     return () => window.removeEventListener('keydown', handler);
   }, [confirmState, fecharConfirm]);
 
-  // Aviso central quando uma escrita é barrada pelo modo suporte (somente leitura),
-  // para não deixar o "sucesso" das telas enganar o super-admin (AUR-SUP-002).
+  // Aviso central quando uma escrita é barrada pelo modo suporte (só leitura, ou
+  // o que só a casa grava, mesmo com a edição autorizada), para não deixar o
+  // "sucesso" das telas enganar o super-admin (AUR-SUP-002).
   useEffect(() => {
     let ultimo = 0;
     const handler = () => {
       const agora = Date.now();
       if (agora - ultimo < 2500) return; // não repete em rajada de escritas
       ultimo = agora;
-      toast('Modo somente leitura — nada foi salvo.', 'aviso');
+      toast('Modo suporte: isto não foi salvo na conta do cliente.', 'aviso');
     };
     window.addEventListener('escrita-bloqueada', handler);
     return () => window.removeEventListener('escrita-bloqueada', handler);
@@ -106,35 +107,19 @@ export function UIProvider({ children }) {
         { duracao: 10000 },
       );
     };
-    // a memória do navegador encheu e a fila sem internet não gravou (cache.js)
-    const cheia = () => toast('A memória deste aparelho encheu e o último lançamento sem internet não foi guardado. Conecte à internet para enviar o que está pendente.', 'erro', { duracao: 12000 });
+    // a memória do navegador encheu: a fila sem internet só existe com o app aberto (cache.js)
+    const cheia = () => toast('A memória deste aparelho está cheia. O que falta enviar só fica guardado com o app aberto: conecte à internet antes de fechar.', 'erro', { duracao: 12000 });
+    // o que subiu depois voltou com má notícia (baixa desfeita, alteração que
+    // chegou tarde): a pessoa já saiu daquela tela, então é aqui que ela sabe
+    const daFila = (e) => { if (e?.detail) toast(String(e.detail), 'aviso', { duracao: 10000 }); };
     window.addEventListener('registro-recusado', handler);
     window.addEventListener('fila-cheia', cheia);
+    window.addEventListener('aviso-da-fila', daFila);
     return () => {
       window.removeEventListener('registro-recusado', handler);
       window.removeEventListener('fila-cheia', cheia);
+      window.removeEventListener('aviso-da-fila', daFila);
     };
-  }, [toast]);
-
-  // Conflito de catálogo (migração 8): outro aparelho gravou primeiro — a tela
-  // foi recarregada com a versão vigente em vez de sobrescrever o outro.
-  useEffect(() => {
-    const ROTULOS = {
-      produtos: 'os produtos', categorias: 'as categorias', pessoas: 'a equipe',
-      destinos: 'os destinos', fichas: 'as fichas', producoes: 'as receitas',
-      locais: 'os destinos de saída', listaManual: 'a lista de compras',
-      etiquetasAvulsas: 'as etiquetas avulsas', prefs: 'as configurações',
-      senhasEquipe: 'as senhas da equipe',
-    };
-    const handler = (e) => {
-      const rotulo = ROTULOS[e.detail?.chave] || 'este catálogo';
-      // ⚠️ "Aparelho", não "tablet": o app roda em tablet, computador e celular,
-      // e nomear só um faz a mensagem parecer errada para quem está nos outros
-      // dois — que é metade dos casos.
-      toast(`Outro aparelho alterou ${rotulo}. Refaça sua alteração.`, 'aviso', { duracao: 7000 });
-    };
-    window.addEventListener('catalogo-conflito', handler);
-    return () => window.removeEventListener('catalogo-conflito', handler);
   }, [toast]);
 
   return (

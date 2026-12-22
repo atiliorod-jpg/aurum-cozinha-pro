@@ -157,6 +157,88 @@ test('sem internet: a senha da equipe confere, e recarregar volta para os nomes'
   expect(erros, erros.join('\n')).toEqual([]);
 });
 
+// ── 22/12/2026 (auditoria de 21/12): o que foi feito sem internet ──
+const DA_CASA = {
+  [`pe::${RID_ROBO}::produtos`]: [{ id: 'frango', nome: 'Frango desfiado', categoria: 'AVES', unidade: 'kg', ativo: true, armazenamentoPadrao: 'refrigerado', prazos: { congelado: 90, refrigerado: 3 }, tipoData: 'fabricacao' }],
+  [`pe::${RID_ROBO}::pessoas`]: ['Ana'],
+  // senha antiga de 4 números (1234), já codificada
+  [`pe::${RID_ROBO}::senhasEquipe`]: { Ana: {
+    s: '5e1a7d0c2b9f4e3a8c6d1f0b7a2e9c4d', h: 'e27a1cb151fb9b1f325be4d237a6cd3ded3ca13a148e082e3344b26b7b3904a3', i: 100000,
+  } },
+};
+const naFila = (page) => page.evaluate((c) => JSON.parse(localStorage.getItem(c) || '[]').map(i => i.kind), `pe::${RID_ROBO}::_outbox`);
+async function entrarComoAna(page) {
+  const entendi = page.getByRole('button', { name: 'Entendi' });
+  await expect(page.getByRole('heading', { name: 'Quem vai imprimir?' })).toBeVisible({ timeout: 20_000 });
+  if (await entendi.isVisible({ timeout: 2_000 }).catch(() => false)) await entendi.click();
+  await page.getByRole('button', { name: 'Ana', exact: true }).click();
+  for (const d of '1234') await page.getByRole('button', { name: d, exact: true }).click();
+  await expect(page.getByText('Imprimindo como Ana')).toBeVisible();
+}
+
+test('sem internet: a etiqueta impressa fica na fila e na lista, mesmo fechando o app', async ({ page }) => {
+  const erros = await abrirSemInternet(page, { horasDaCopia: 1, guardado: DA_CASA });
+  await entrarComoAna(page);
+  await page.getByRole('button', { name: 'Imprimir etiqueta de Frango desfiado' }).click();
+  const janela = page.getByRole('dialog');
+  await janela.getByRole('button', { name: /^Imprimir \d+ etiqueta/ }).click();
+  await janela.getByRole('button', { name: 'Sim', exact: true }).click();
+  await expect.poll(() => naFila(page)).toEqual(expect.arrayContaining(['etiquetas', 'impressao']));
+  const guardada = (await naFila(page)).length;
+  // fecha e abre (as 9 vezes que matavam a fila estão em store/__tests__/AppContext.test.jsx)
+  for (let vez = 0; vez < 2; vez++) {
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Quem vai imprimir?' })).toBeVisible({ timeout: 20_000 });
+  }
+  expect((await naFila(page)).length).toBeGreaterThanOrEqual(guardada);
+  await expect(page.getByRole('button', { name: /não fo(i|ram) aceito/ })).toHaveCount(0);
+  await entrarComoAna(page);
+  await page.locator('main').getByRole('link', { name: 'Reimprimir' }).click();
+  await expect(page.getByRole('listitem').filter({ hasText: 'Frango desfiado' })).toBeVisible();
+  expect(erros, erros.join('\n')).toEqual([]);
+});
+
+// ⚠️ o aviso vermelho morava só na Administração, que a cozinha não abre
+test('o que o servidor recusou aparece no cabeçalho, e "Sair" diz o que falta enviar', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const erros = await abrirSemInternet(page, {
+    horasDaCopia: 1,
+    guardado: {
+      ...DA_CASA,
+      [`pe::${RID_ROBO}::_outbox`]: [
+        { _uid: 'recusado', _morto: true, _tentativas: 8, _motivo: 'A conta não está liberada para alterações.', kind: 'impressao', op: 'rpc', payload: { itens: [{ id: 'i1' }] } },
+        { _uid: 'vivo', _enfileiradoEm: Date.now(), _usuario: 'u-robo', kind: 'impressao', op: 'rpc', payload: { itens: [{ id: 'i2' }] } },
+      ],
+    },
+  });
+  const entendi = page.getByRole('button', { name: 'Entendi' });
+  await expect(page.getByRole('heading', { name: 'Quem vai imprimir?' })).toBeVisible({ timeout: 20_000 });
+  if (await entendi.isVisible({ timeout: 2_000 }).catch(() => false)) await entendi.click();
+  const aviso = page.getByRole('button', { name: '1 lançamento não foi aceito pelo servidor. Tocar para ver' });
+  await expect(aviso).toBeVisible();
+  // cabe no cabeçalho do celular pequeno, com o dedo (44 px), sem empurrar nada para fora
+  const caixa = await aviso.boundingBox();
+  expect(Math.min(caixa.width, caixa.height)).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await expect(page.getByRole('heading', { level: 1 })).toBeInViewport({ ratio: 1 });
+  await aviso.click();
+  const conta = page.getByRole('dialog');
+  await expect(conta.getByText(/Está guardado só neste aparelho/)).toBeVisible();
+  await conta.getByRole('button', { name: 'Sair da conta' }).click();
+  // tenta mandar por alguns segundos, e pergunta
+  const pergunta = page.getByRole('dialog', { name: 'Sair' });
+  await expect(pergunta).toBeVisible({ timeout: 10_000 });
+  await expect(pergunta.getByText(/Ainda não subiu para a nuvem: 1 lançamento\./)).toBeVisible();
+  await expect(pergunta.getByText(/O servidor não aceitou 1 lançamento\./)).toBeVisible();
+  await pergunta.getByRole('button', { name: 'Sair mesmo assim' }).click();
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible({ timeout: 15_000 });
+  // os dois continuam guardados neste aparelho; os itens e a equipe da casa, não
+  expect(await naFila(page)).toEqual(['impressao', 'impressao']);
+  expect(await page.evaluate((r) => Object.keys(localStorage).filter(k => k.startsWith(`pe::${r}::`)).sort(), RID_ROBO))
+    .toEqual([`pe::${RID_ROBO}::_outbox`]);
+  expect(erros, erros.join('\n')).toEqual([]);
+});
+
 // ── 03/11/2026: o banco pausado (plano grátis) e a internet boa ──
 // O dono via "Sem conexão com a internet" e ia conferir o Wi-Fi. Agora a
 // tela diz que é o servidor, e só fala de Wi-Fi quando é mesmo a internet.

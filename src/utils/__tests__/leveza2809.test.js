@@ -17,15 +17,15 @@ describe('menos idas ao banco', () => {
 
   it('etiquetas: só o que mudou, com a conferência pelo número de linhas da janela', () => {
     expect(app).toMatch(/const chaveEtq = `etq:\$\{rid\}:\$\{moduloEfetivo\}`;/);
-    expect(app).toMatch(/\.gte\('atualizado_em', desdeEtq\)/);
-    expect(app).toMatch(/if \(!eCount && count === juntas\.length\) \{\s*linhasEtq = juntas;/);
+    expect(app).toMatch(/\.eq\('cozinha', moduloEfetivo\)\.gte\('atualizado_em', desde\)/);
+    expect(app).toMatch(/if \(!eCount && count === juntas\.length\) \{\s*linhas = juntas;/);
     expect(app).toMatch(/buscarTodasPorId\(\(\) => daJanela\(supabase\.from\('etiquetas'\)\.select\(COLS_ETQ\)\)\)/);
     expect(ler('../../lib/migration57_leveza.sql')).toMatch(/before insert or update on etiquetas/);
   });
 
   it('o documento antigo de impressas não vem mais em toda abertura', () => {
     expect(app).toMatch(/\.select\('chave, dados, versao'\)\s*\.eq\('restaurante_id', rid\)\.not\('chave', 'like', '%etiquetasImpressas'\)/);
-    expect(app).toMatch(/leg\.updated_at !== cacheGet\(rid, `_legado::\$\{chaveLegado\}`, null\)/);
+    expect(app).toMatch(/marca\.updated_at !== cacheGet\(rid, `_legado::\$\{chaveLegado\}`, null\)/);
   });
 });
 
@@ -33,7 +33,7 @@ describe('o aparelho fica em dia', () => {
   it('acordou depois de 2 minutos, ou a internet voltou: refaz a leitura', () => {
     expect(app).toMatch(/Date\.now\(\) - escondidoEm > 2 \* 60 \* 1000\) setRodadaSync\(n => n \+ 1\)/);
     expect(app).toMatch(/window\.addEventListener\('online', aoVoltarRede\)/);
-    expect(app).toMatch(/baseCatalogo, rodadaSync, releituraDaAdm, acompanharBrutos,\s*mostrarPrefsDoServidor, subirPrefs\]\);/);
+    expect(app).toMatch(/\}, \[rid, moduloEfetivo, chaveDestinos, k, kc, baseCatalogo, rodadaSync, releituraDaAdm,/);
   });
 
   it('relatórios, financeiro e balanço veem o que foi lançado depois da abertura', () => {

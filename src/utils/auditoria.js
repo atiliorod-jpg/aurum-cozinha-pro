@@ -45,3 +45,21 @@ export function conciliarAuditoria(servidor, locais, janelaMs = JANELA_MS) {
     return false;             // já veio do banco: a definitiva é a que fica
   });
 }
+
+/**
+ * O banco gravou agora a ação que este aparelho guardou como `idLocal`.
+ *
+ * ⚠️ A definitiva leva a hora do BANCO, que é a da subida: feita sem internet
+ * às 10h e enviada às 15h, ela nunca casava com a daqui (mais de 2 minutos de
+ * diferença) e a tela mostrava a ação duas vezes até alguém sair da conta. Se
+ * a definitiva já chegou pelo tempo real, a daqui sai; se não, passa a ter a
+ * hora de agora e casa quando ela chegar.
+ */
+export function confirmarAuditoria(lista, idLocal, agora = Date.now()) {
+  const minha = (lista || []).find(l => l?.id === idLocal);
+  if (!minha) return lista;
+  const outras = lista.filter(l => l !== minha);
+  // o código do banco é só letra e número; o deste aparelho tem "_" no meio
+  const definitivas = outras.filter(l => !String(l?.id).includes('_'));
+  return [...outras, ...conciliarAuditoria(definitivas, [{ ...minha, ts: agora }])].sort((a, b) => (a.ts || 0) - (b.ts || 0));
+}

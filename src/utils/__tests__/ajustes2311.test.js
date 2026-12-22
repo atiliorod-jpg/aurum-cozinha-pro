@@ -132,25 +132,25 @@ describe('preferências da conta: sobem por chave, nunca o documento inteiro', (
 describe('o AppContext usa a subida por chave', () => {
   const app = ler('../../store/AppContext.jsx');
 
+  // o comportamento (dois aparelhos, sem internet, na volta) está em
+  // store/__tests__/AppContext.test.jsx
   it('setPref e setPrefs mandam só o que mudou — nunca o documento de prefs inteiro', () => {
-    expect(app).not.toMatch(/salvarDocNuvem\(rid?, 'prefs'/);
-    expect(app).toMatch(/gravarPrefsDaConta\(r, \{ \[chave\]: valor \}\);/);
-    expect(app).toMatch(/gravarPrefsDaConta\(r, soRestaurante\(patch\)\);/);
+    expect(app).toMatch(/const setPref = useCallback\(\(chave, valor\) => setPrefs\(\{ \[chave\]: valor \}\), \[setPrefs\]\);/);
+    expect(app).toMatch(/outboxAdd\(r, \{ kind: 'prefs', op: 'mesclar', payload: \{ patch: daConta \} \}\)/);
+    // gravar por cima, sem olhar a versão (-1), não existe mais para documento nenhum
+    expect(app).not.toMatch(/p_versao: -1/);
   });
 
-  it('a fila sobe as prefs pelo caminho novo, ANTES do caminho de documento (versão -1)', () => {
-    const prefs = app.indexOf('if (ehMudancaDePrefs(item)) {');
-    const doc = app.indexOf("else if (item.kind === 'doc' && item.op === 'upsert') {");
-    expect(prefs).toBeGreaterThan(0);
-    expect(doc).toBeGreaterThan(prefs);
+  it('a fila reconhece as prefs antes de qualquer outro documento, nos dois formatos', () => {
+    expect(ehMudancaDePrefs(patch({ a: 1 }))).toBe(true);
+    expect(ehMudancaDePrefs(docAntigo({ a: 1 }))).toBe(true);
+    expect(ler('../../lib/envioDosItens.js')).toMatch(/const chave = prefs \? 'prefs' : item\.payload\.chave;/);
   });
 
-  it('a carga e o tempo real mostram o servidor com o que falta subir por cima (sem ignorar o servidor)', () => {
-    expect(app).not.toMatch(/docsPendentes\.has\('prefs'\)/);
-    expect(app).toMatch(/mostrarPrefsDoServidor\(rid, mapa\['prefs'\], versoesRef\.current\.prefs \|\| 0\);/);
-    expect(app).toMatch(/mostrarPrefsDoServidor\(rid, row\.dados, row\.versao \|\| 0\);/);
-    // o que não subiu vai para a fila, não fica só na memória
-    expect(app).toMatch(/for \(const x of noCaminho\) outboxAdd\(r, \{ kind: 'prefs', op: 'mesclar', payload: \{ patch: x\.patch \} \}\);/);
+  it('a carga e o tempo real passam pela mesma porta: o servidor com o que falta subir por cima', () => {
+    const mostrar = app.slice(app.indexOf('const mostrarDoc = useCallback'), app.indexOf('const mostrarDoc = useCallback') + 900);
+    expect(mostrar).toMatch(/aplicarPatches\(/);
+    expect((app.match(/mostrarDoc\(rid, /g) || []).length).toBeGreaterThanOrEqual(3); // a carga, o tempo real e o "Descartar"
   });
 
   it('o cartão de primeiro uso não pede o endereço antes de saber o que a conta tem', () => {

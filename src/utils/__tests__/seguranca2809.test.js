@@ -22,7 +22,8 @@ describe('catálogo só com a permissão (M56)', () => {
   it('as rotinas automáticas que gravam o catálogo só rodam em aparelho de quem pode', () => {
     const app = ler('../../store/AppContext.jsx');
     expect(app).toMatch(/podeCatalogoRef\.current = !soLeitura && !!sessao && pode\(sessao, permissoes, 'gerenciarProdutos'\)/);
-    expect((app.match(/if \(!podeCatalogoRef\.current\) return;/g) || []).length).toBe(3);
+    // e nunca no aparelho do suporte (22/12/2026): a visita não muda a conta do cliente
+    expect((app.match(/if \(!podeCatalogoRef\.current \|\| emSuporteRef\.current\) return;/g) || []).length).toBe(3);
   });
 });
 
@@ -59,7 +60,7 @@ describe('funções do servidor', () => {
 describe('fila sem internet: cada item sabe de quem é', () => {
   it('a auditoria de outra pessoa espera ela voltar; o erro guardado também', () => {
     expect(ler('../../lib/cache.js')).toMatch(/_usuario: usuarioDaFila/);
-    expect(ler('../../store/AppContext.jsx')).toMatch(/item\.kind === 'auditoria' && item\._usuario && item\._usuario !== sessaoRef\.current\?\.usuarioId\) continue;/);
+    expect(ler('../../lib/envioDosItens.js')).toMatch(/if \(item\._usuario && item\._usuario !== dono\) return \{ fim: 'espera' \};/);
     expect(ler('../../lib/relatarErro.js')).toMatch(/const deOutros = todos\.filter\(e => e\.usuario && e\.usuario !== usuarioAtual\);/);
   });
 });

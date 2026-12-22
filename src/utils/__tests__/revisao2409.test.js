@@ -88,21 +88,13 @@ describe('duas etapas: "não deu para ler" não é "falta o código"', () => {
 describe('etiquetas em linhas: as correções', () => {
   it('a etiqueta apagada não volta pelo documento antigo', () => {
     // só é nova a que o banco não tem de jeito nenhum (apagadas incluídas)
-    expect(app).toMatch(/let antigas = etiquetasDoDocumentoAntigo\(/);
-    expect(app).toMatch(/await supabase\.from\('etiquetas'\)\.select\('id'\)\s*\.eq\('restaurante_id', rid\)\.in\('id', antigas\.slice\(i, i \+ 100\)\.map\(e => e\.id\)\);/);
-    expect(app).toMatch(/antigas = falhou \? \[\] : antigas\.filter\(e => !jaNoBanco\.has\(e\.id\)\);/);
-  });
-
-  it('mudar a situação de uma etiqueta que ainda está na fila vai junto com ela', () => {
-    const mudar = app.slice(app.indexOf('const mudarStatusEtiqueta'), app.indexOf('const etiquetaAindaSubindo'));
-    expect(mudar).toMatch(/if \(fila\.some\(temNaFila\)\) \{/);
-    expect(mudar).toMatch(/itens: i\.payload\.itens\.map\(e => \(e\.id === id \? \{ \.\.\.e, status \} : e\)\)/);
-    // o banco não achou a linha: tenta de novo na próxima subida
-    expect(mudar).toMatch(/if \(error \|\| data === false\) naFila\(\);/);
+    // (o comportamento está em store/__tests__/AppContext.test.jsx)
+    expect(app).toMatch(/await supabase\.from\('etiquetas'\)\.select\('id'\)\s*\.eq\('restaurante_id', rid\)\.in\('id', lote\.map\(e => e\.id\)\);/);
+    expect(app).toMatch(/antigas = legado \? antigas\.filter\(e => !jaNoBanco\.has\(e\.id\)\) : \[\];/);
   });
 
   it('apagar espera a etiqueta subir', () => {
-    expect(app).toMatch(/\(i\.kind === 'etiquetas' \|\| i\.kind === 'impressao'\)/);
+    expect(app).toMatch(/some\(i => !i\._morto && temEstaEtiqueta\(i, e\)\)/);
     const tela = ler('../../pages/etiquetas/Impressas.jsx');
     expect(tela).toMatch(/if \(etiquetaAindaSubindo\?\.\(e\)\) \{\s*try \{ window\.dispatchEvent\(new Event\('forcar-sync'\)\); \}/);
     expect(tela.indexOf('etiquetaAindaSubindo?.(e)')).toBeLessThan(tela.indexOf("supabase.rpc('apagar_impressao'"));

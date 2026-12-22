@@ -237,8 +237,11 @@ describe('ligado no app (o Etiquetas com o desperdício)', () => {
   });
 
   it('sem internet: a mesma fila do app, idempotente pelo id do aparelho', () => {
-    expect(ler('../../lib/descartes.js')).toMatch(/outboxAdd\(rid, \{ kind: 'descarte', op: 'rpc', payload: \{ itens: \[linha\] \} \}\)/);
-    expect(ler('../../store/AppContext.jsx')).toMatch(/else if \(item\.kind === 'descarte' && item\.op === 'rpc'\)\s+\(\{ error \} = await supabase\.rpc\('registrar_descartes'/);
+    // com e sem internet é o mesmo caminho (o comportamento está em lib/__tests__/envioDosItens.test.js)
+    const lib = ler('../../lib/descartes.js');
+    expect(lib).toMatch(/outboxAdd\(rid, \{ kind: 'descarte', op: 'rpc', payload: \{ itens: \[linha\] \} \}\)/);
+    expect(lib).not.toMatch(/supabase\.rpc\('registrar_descartes'/);
+    expect(ler('../../lib/envioDosItens.js')).toMatch(/'descarte\/rpc': async \(item\) => \{\s+const res = conferirGravados\(doServidor\(await supabase\.rpc\('registrar_descartes'/);
   });
 
   it('ALTERAR (M66): o último registro fica com o botão por 15 minutos, e o "Registrar outro?" também tem', () => {
@@ -258,7 +261,7 @@ describe('ligado no app (o Etiquetas com o desperdício)', () => {
   it('ALTERAR sem internet: vai na mesma fila, DEPOIS do registro', () => {
     const lib = ler('../../lib/descartes.js');
     expect(lib).toMatch(/outboxAdd\(rid, \{ kind: 'descarte', op: 'alterar', payload: \{ id: a\.id, \.\.\.campos \} \}\)/);
-    expect(ler('../../store/AppContext.jsx')).toMatch(/else if \(item\.kind === 'descarte' && item\.op === 'alterar'\)\s+\(\{ error \} = await supabase\.rpc\('alterar_meu_descarte'/);
+    expect(ler('../../lib/envioDosItens.js')).toMatch(/'descarte\/alterar': async \(item, \{ rid \}\) => \{\s+const a = item\.payload \|\| \{\};\s+const res = doServidor\(await supabase\.rpc\('alterar_meu_descarte'/);
   });
 
   it('a voz: item, quanto e motivo numa frase; o motivo também por voz', () => {
@@ -284,7 +287,7 @@ describe('ligado no app (o Etiquetas com o desperdício)', () => {
   });
 
   it('o banco recusou sem erro (conta sem liberação): a tela não diz "registrado"', () => {
-    expect(ler('../../lib/descartes.js')).toMatch(/return Number\(data\) === 0 \? \{ enviado: false, recusado: true \} : \{ enviado: true \};/);
+    expect(ler('../../lib/descartes.js')).toMatch(/return res\?\.fim === 'recusado' \? \{ enviado: false, recusado: true \} : \{ enviado: res\?\.fim === 'ok' \};/);
     expect(ler('../../components/JanelaDescarte.jsx')).toMatch(/if \(r\.recusado\) \{/);
   });
 

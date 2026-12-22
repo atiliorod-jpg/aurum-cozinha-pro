@@ -162,7 +162,7 @@ describe('travas no código', () => {
   const poda = app.slice(app.indexOf('const podaDaEquipeRef'), app.indexOf('// ── Registros operacionais'));
 
   it('a limpeza só roda com a nuvem carregada, fora da demonstração e do modo suporte', () => {
-    expect(poda).toMatch(/if \(!nuvemCarregada \|\| !nuvemDe\(rid\) \|\| soLeitura\) return undefined;/);
+    expect(poda).toMatch(/if \(!nuvemCarregada \|\| !nuvemDe\(rid\) \|\| soLeitura \|\| emSuporteRef\.current\) return undefined;/);
     // primeiro completa as datas; só sai quem passou do prazo no documento que voltou do servidor
     expect(poda.indexOf('completarUso')).toBeLessThan(poda.indexOf('nomesParados(r1.doc'));
     // a senha e a data saem junto com o nome
