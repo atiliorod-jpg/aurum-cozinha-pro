@@ -20,7 +20,7 @@ import { montarCamposEtiqueta, montarPayloadQR, configEtiqueta, gerarLoteId,
          usandoSugestaoDeAbertura,
          lembrarArmazenamentos, quantoSomaNaContagem, prazoInicialDaEtiqueta, metodoDoItem } from '../utils/etiquetas';
 import { metodosDoProduto, normalizarMetodo, rotuloDoMetodo, textoDoPrazo, listarEstados, temPrazo } from '../utils/metodos';
-import { armazenamentosAtivos, acharArmazenamento } from '../utils/armazenamento';
+import { armazenamentosAtivos, acharArmazenamento, nomeDoArmazenamento } from '../utils/armazenamento';
 import { loteTSPL, medirEtiqueta, nivelDeDesenho } from '../utils/tspl';
 import EtiquetaTSPL from './EtiquetaTSPL';
 import { bitmapsDoNome } from '../lib/nomeEmBitmap';
@@ -630,7 +630,7 @@ export default function EtiquetaPrint() {
       dataFabricacao: item.dataFabricacao,
       tipoData: item.tipoData,
       armazenamento: item.armazenamento,
-      armazenamentoNome: armaz?.nome || '',
+      armazenamentoNome: armaz?.nome || nomeDoArmazenamento([], item.armazenamento),
       armazenamentoFaixa: armaz?.faixa || '',
       // sem método escolhido, o estado gravado na etiqueta original (reimpressão)
       estadoNome: m ? nomeDoEstado(m.estado) : (naoEditado ? item.estadoNome || '' : ''),
@@ -848,7 +848,7 @@ export default function EtiquetaPrint() {
     }
     const armazenamento = valor.startsWith('a:') ? valor.slice(2) : item.armazenamento;
     const a = acharArmazenamento(prefs, armazenamento);
-    return `${a?.nome || armazenamento}${a?.faixa ? ` · ${a.faixa}` : ''} · ${sugerido({ ...item, metodoId: null, armazenamento })}`;
+    return `${a?.nome || nomeDoArmazenamento([], armazenamento)}${a?.faixa ? ` · ${a.faixa}` : ''} · ${sugerido({ ...item, metodoId: null, armazenamento })}`;
   };
   const textoOuVazio = (n) => (n > 0 ? String(n) : '');
   // ⚠️ Trocar o método RESEMEIA dias, horas e minutos com o prazo dele — o

@@ -9,7 +9,8 @@ import { useState } from 'react';
 import Botao from '../Botao';
 import { configEtiqueta } from '../../utils/etiquetas';
 import { listarArmazenamentos, MAX_FAIXA, ARMAZENAMENTOS_PADRAO } from '../../utils/armazenamento';
-import { listarEstados, ESTADOS_PADRAO, MAX_NOME_ESTADO, idDoEstado } from '../../utils/metodos';
+import { listarEstados, ESTADOS_PADRAO, MAX_NOME_ESTADO, idDoEstado, itensSoNesteArmazenamento } from '../../utils/metodos';
+import { plural } from '../../utils/formatters';
 import { formatarCNPJ } from '../../utils/documentos';
 import { useApp } from '../../store/AppContext';
 import Icon from '../Icons';
@@ -95,6 +96,7 @@ export function CartaoSuporteRemoto({ prefs, setPrefs, toast }) {
 }
 
 export function CartaoArmazenamentos({ prefs, setPref, toast, confirm }) {
+  const { produtos } = useApp();
   const lista = listarArmazenamentos(prefs);
   const salvar = (nova) => setPref('armazenamentos', nova);
 
@@ -117,6 +119,14 @@ export function CartaoArmazenamentos({ prefs, setPref, toast, confirm }) {
   };
 
   const remover = async (a) => {
+    // ⚠️ ITEM QUE SÓ TEM PRAZO NELE TRAVA A REMOÇÃO (23/12/2026), como já é com
+    // os grupos: a etiqueta dele saía sem dizer como guardar o pote.
+    const presos = itensSoNesteArmazenamento(produtos, lista.filter(x => x.ativo !== false), a.id);
+    if (presos.length) {
+      const nomes = presos.slice(0, 3).map(p => p.nome).join(', ') + (presos.length > 3 ? ` e mais ${presos.length - 3}` : '');
+      toast(`${plural(presos.length, 'item só usa', 'itens só usam')} "${a.nome}": ${nomes}. Antes, troque o método na ficha, em Meus itens.`, 'aviso', { duracao: 10000 });
+      return;
+    }
     const ok = await confirm({
       titulo: `Remover "${a.nome}"?`,
       mensagem: 'As etiquetas já impressas com esse armazenamento continuam como estão. Os prazos que os produtos têm nele deixam de ser usados.',

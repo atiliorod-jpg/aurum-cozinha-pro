@@ -24,7 +24,7 @@
 //  `prazos` na leitura (metodosDoProduto), e nada muda no papel.
 // =====================================================================
 
-import { prazosDoProduto } from './armazenamento';
+import { prazosDoProduto, nomeDoArmazenamento } from './armazenamento';
 import { addDias } from './datas';
 import { normalizarBusca } from './busca';
 
@@ -90,9 +90,8 @@ export function prazoCurto(m) {
 
 /** "Resfriado · Pista fria" — o nome do armazenamento e do estado da casa. */
 export function rotuloDoMetodo(m, armazenamentos = [], estados = []) {
-  const a = armazenamentos.find(x => x.id === m?.armazenamento);
   const e = estados.find(x => x.id === m?.estado);
-  return [a?.nome || m?.armazenamento || '', e?.nome || ''].filter(Boolean).join(' · ');
+  return [nomeDoArmazenamento(armazenamentos, m?.armazenamento), e?.nome || ''].filter(Boolean).join(' · ');
 }
 
 /**
@@ -139,6 +138,20 @@ export function aplicarPrazosDaPlanilha(metodos = [], prazosLidos = {}) {
     else if (dias > 0) lista.push(normalizarMetodo({ id: novoIdDeMetodo(lista), armazenamento, dias }));
   }
   return lista;
+}
+
+/**
+ * Os itens que ficariam sem saber onde guardar se este armazenamento saísse: os
+ * que o usam e não têm prazo em nenhum outro dos que a casa usa.
+ */
+export function itensSoNesteArmazenamento(produtos = [], armazenamentos = [], id) {
+  const outros = new Set(armazenamentos.map(a => a.id).filter(x => x !== id));
+  return produtos.filter(p => {
+    if (!p || p.ativo === false) return false;
+    const metodos = metodosDoProduto(p);
+    return (p.armazenamentoPadrao === id || metodos.some(m => m.armazenamento === id))
+      && !metodos.some(m => temPrazo(m) && outros.has(m.armazenamento));
+  });
 }
 
 /** Dois métodos com o mesmo armazenamento E o mesmo estado: um sobra. */

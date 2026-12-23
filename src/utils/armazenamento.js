@@ -80,6 +80,22 @@ export const armazenamentosAtivos = (prefs) =>
 export const acharArmazenamento = (prefs, id) =>
   listarArmazenamentos(prefs).find(a => a.id === id) || null;
 
+/**
+ * O nome para mostrar e para imprimir.
+ *
+ * ⚠️ O ARMAZENAMENTO QUE A CASA REMOVEU AINDA TEM NOME (23/12/2026). Ele
+ * continua nas etiquetas que já saíram, e a reimpressão tem de sair igual. O
+ * nome vem do id ("camara_fria_1" → "Camara fria 1"): o papel saía sem o modo
+ * de conservar, e a tela mostrava o código.
+ */
+export function nomeDoArmazenamento(lista, id) {
+  if (!id) return '';
+  const a = [...(lista || []), ...ARMAZENAMENTOS_PADRAO].find(x => x?.id === id);
+  if (a?.nome) return a.nome;
+  const texto = String(id).replace(/_+/g, ' ').trim();
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
+}
+
 /** "CONGELADO" — o rótulo em caixa alta que sai impresso. */
 export const rotuloArmazenamento = (a) => (a?.nome || '').toUpperCase();
 

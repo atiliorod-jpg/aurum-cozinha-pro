@@ -12,20 +12,20 @@ import GuiaImpressora from '../../components/GuiaImpressora';
 import { useApp } from '../../store/AppContext';
 import { useUI } from '../../store/UIContext';
 import { buscarNaBiblioteca, agruparPorCategoria } from '../../data/bibliotecaEtiquetas';
-import { armazenamentosAtivos, listarArmazenamentos, prazosDoProduto, comEspelhoDePrazos, temAlgumPrazo } from '../../utils/armazenamento';
+import { armazenamentosAtivos, listarArmazenamentos, prazosDoProduto, comEspelhoDePrazos, temAlgumPrazo, nomeDoArmazenamento } from '../../utils/armazenamento';
 import { metodosDoProduto, normalizarMetodo, espelhoDosMetodos, metodosRepetidos, novoIdDeMetodo,
          temPrazo, prazoComHoras, listarEstados } from '../../utils/metodos';
 import PreviaEtiquetaItem from '../../components/PreviaEtiquetaItem';
 import OrganizarGrupos from '../../components/OrganizarGrupos';
 import { gruposDoProduto, comGrupos, ordemDosGrupos, nomeDeGrupo } from '../../utils/grupos';
-import { medidaDoProduto, gramasDeMedida } from '../../utils/etiquetas';
+import { medidaDoProduto, gramasDeMedida, saidaSemPrazo } from '../../utils/etiquetas';
 import { useAuth } from '../../store/AuthContext';
 import { produtoAtivo, soEtiquetas as ehSoEtiquetas } from '../../utils/produto';
 import { casaBusca } from '../../utils/busca';
 import { temRecurso } from '../../utils/modulos';
 import { calcSugestoesMinMax } from '../../utils/sugestoes';
 import { fatorCorrecaoProduto } from '../../utils/analise';
-import { fmtNum } from '../../utils/formatters';
+import { fmtNum, plural } from '../../utils/formatters';
 import { controlaEstoque, controlaPorPadrao, normalizarUnidade, UNIDADES_COMUNS } from '../../utils/itens';
 import { idDoNome } from '../../utils/planilhaItens';
 import Icon from '../../components/Icons';
@@ -283,7 +283,8 @@ export default function Itens() {
     toast(`"${p.nome}" voltou para a lista.`, 'sucesso');
   };
 
-  const semPrazo = meus.filter(p => !temAlgumPrazo(p)).length;
+  const semPrazo = meus.filter(p => !temAlgumPrazo(p));
+  const tiposSemPrazo = [...new Set(semPrazo.map(p => p.tipoData || tipoPadrao))];
 
   return (
     <Layout title="Meus itens">
@@ -323,11 +324,12 @@ export default function Itens() {
         <GuiaImpressora />
       ) : aba === 'meus' ? (
         <>
-          {semPrazo > 0 && (
+          {semPrazo.length > 0 && (
             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
-              {semPrazo === 1
-                ? '1 item está sem prazo de validade — a etiqueta dele sai sem data de vencimento.'
-                : `${semPrazo} itens estão sem prazo de validade — a etiqueta deles sai sem data de vencimento.`}
+              {plural(semPrazo.length, 'item está', 'itens estão')} sem prazo de validade. A etiqueta sai{' '}
+              {tiposSemPrazo.length === 1
+                ? `${saidaSemPrazo(tiposSemPrazo[0])}.`
+                : `${saidaSemPrazo('fabricacao')}; nos de abertura, ${saidaSemPrazo('abertura')}.`}
             </p>
           )}
 
@@ -808,7 +810,7 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
               // primeira e, ao salvar, troca o método sem ninguém pedir.
               const opcoesArm = armazenamentos.some(a => a.id === m.armazenamento)
                 ? armazenamentos
-                : [{ id: m.armazenamento, nome: `${todosArmazenamentos.find(a => a.id === m.armazenamento)?.nome || m.armazenamento} (desligado)` }, ...armazenamentos];
+                : [{ id: m.armazenamento, nome: `${nomeDoArmazenamento(todosArmazenamentos, m.armazenamento)} (desligado)` }, ...armazenamentos];
               const opcoesEst = !m.estado || estados.some(e => e.id === m.estado)
                 ? estados : [{ id: m.estado, nome: `${m.estado} (apagado)` }, ...estados];
               return (
@@ -896,8 +898,8 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
               tudo. Agora o padrão é PREENCHER, e o vazio é a exceção nomeada. */}
           {semPrazo && (
             <Aviso tom="atencao" className="mt-2">
-              <strong>Sem prazo, a etiqueta sai sem vencimento.</strong> Deixe vazio só no que
-              não vence depois de aberto (sal, açúcar, farinha).
+              <strong>Sem prazo, a etiqueta sai {saidaSemPrazo(form.tipoData)}.</strong>{' '}
+              {form.tipoData === 'abertura' ? 'Se a embalagem diz outro prazo, preencha.' : 'Deixe vazio só no que não vence.'}
             </Aviso>
           )}
         </div>

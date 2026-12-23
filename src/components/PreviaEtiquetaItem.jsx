@@ -2,10 +2,10 @@ import { useMemo } from 'react';
 import { useApp } from '../store/AppContext';
 import { useAuth } from '../store/AuthContext';
 import { EtiquetaLabel } from './EtiquetaPrint';
-import { montarCamposEtiqueta, configEtiqueta } from '../utils/etiquetas';
+import { montarCamposEtiqueta, configEtiqueta, prazoInicialDaEtiqueta, saidaSemPrazo } from '../utils/etiquetas';
 import { dadosDaEtiqueta } from '../utils/unidades';
-import { acharArmazenamento } from '../utils/armazenamento';
-import { listarEstados } from '../utils/metodos';
+import { acharArmazenamento, nomeDoArmazenamento } from '../utils/armazenamento';
+import { listarEstados, normalizarMetodo, temPrazo } from '../utils/metodos';
 import { hoje, fmtHora } from '../utils/formatters';
 
 // =====================================================================
@@ -34,17 +34,20 @@ export default function PreviaEtiquetaItem({ item, metodo, estabelecimentoConta,
   const armaz = acharArmazenamento(prefs, metodo.armazenamento);
   const estado = listarEstados(prefs).find(e => e.id === metodo.estado);
   const hora = fmtHora();
+  // a mesma conta da janela de imprimir: o produto aberto sem prazo sai com 3 dias
+  const m = normalizarMetodo(metodo);
+  const prazo = prazoInicialDaEtiqueta({ tipoData: item.tipoData, metodos: [m], metodoId: m.id });
   const campos = montarCamposEtiqueta({
     nome: (item.nome || '').trim() || 'Nome do item',
     dataFabricacao: hoje(),
     tipoData: item.tipoData,
     armazenamento: metodo.armazenamento,
-    armazenamentoNome: armaz?.nome || '',
+    armazenamentoNome: armaz?.nome || nomeDoArmazenamento([], metodo.armazenamento),
     armazenamentoFaixa: armaz?.faixa || '',
     estadoNome: estado?.nome || '',
-    diasValidade: parseInt(metodo.dias) || 0,
-    horasValidade: parseInt(metodo.horas) || 0,
-    minutosValidade: parseInt(metodo.minutos) || 0,
+    diasValidade: prazo.dias,
+    horasValidade: prazo.horas,
+    minutosValidade: prazo.minutos,
     mostrarHora: metodo.mostrarHora !== false,
     restauranteNome: nomeImpresso,
     medida: (item.medidaPadrao || '').trim(),
@@ -62,7 +65,7 @@ export default function PreviaEtiquetaItem({ item, metodo, estabelecimentoConta,
       </div>
       <p className="text-xs text-gray-600 mt-1">
         Como sairia agora, às {hora}.{' '}
-        {campos.validadeFmt ? `Vence ${campos.validadeFmt}.` : 'Sem prazo: sai sem data de vencimento.'}
+        {temPrazo(m) ? `Vence ${campos.validadeFmt}.` : `Sem prazo: sai ${saidaSemPrazo(item.tipoData)}.`}
       </p>
     </div>
   );

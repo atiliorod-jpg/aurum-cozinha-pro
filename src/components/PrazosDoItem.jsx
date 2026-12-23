@@ -1,4 +1,5 @@
 import { etiquetasDePrazo } from '../utils/coresDeConservacao';
+import { saidaSemPrazo } from '../utils/etiquetas';
 
 /**
  * OS PRAZOS DO ITEM EM ETIQUETAS COLORIDAS (redesign, 25/11/2026) — ver
@@ -8,7 +9,7 @@ import { etiquetasDePrazo } from '../utils/coresDeConservacao';
 export default function PrazosDoItem({ produto, armazenamentos, estados, max = 0 }) {
   const etiquetas = etiquetasDePrazo(produto, armazenamentos, estados);
   if (!etiquetas.length) {
-    return <p className="text-sm text-polo-tinta mt-0.5">sem prazo cadastrado — etiqueta só de identificação</p>;
+    return <p className="text-sm text-polo-tinta mt-0.5">sem prazo cadastrado — sai {saidaSemPrazo(produto?.tipoData)}</p>;
   }
   const mostradas = max && etiquetas.length > max ? etiquetas.slice(0, max) : etiquetas;
   return (

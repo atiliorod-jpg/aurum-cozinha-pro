@@ -539,6 +539,15 @@ export function diasDoCadastro(item) {
   return Number(item.prazos?.[a] ?? antigo) || 0;
 }
 
+/**
+ * Como sai a etiqueta de um item sem prazo cadastrado. ⚠️ A mesma frase na
+ * lista, na ficha e na prévia (23/12/2026): elas diziam "sem vencimento" até
+ * para o produto aberto, que sai com os 3 dias sugeridos.
+ */
+export const saidaSemPrazo = (tipoData) => (tipoData === 'abertura'
+  ? `com ${DIAS_SUGERIDOS_ABERTURA} dias, a sugestão para produto aberto`
+  : 'sem data de vencimento');
+
 /** Prazo de partida do item na hora de imprimir. 0 = não temos o que sugerir. */
 export function diasIniciaisDaEtiqueta(item) {
   const doCadastro = diasDoCadastro(item);

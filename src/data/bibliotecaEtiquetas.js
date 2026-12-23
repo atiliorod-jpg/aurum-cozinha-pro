@@ -50,7 +50,8 @@
 //  Leite, creme de leite, requeijão, conservas e afins já vêm com esse prazo
 //  preenchido. Sal, açúcar, farinha e tempero seco vêm com ZERO porque não
 //  passam a vencer por terem sido abertos — ali a validade é só a do
-//  fabricante, e inventar um prazo seria pior que não ter nenhum.
+//  fabricante. ⚠️ Sem prazo, a etiqueta do produto aberto sai com 3 dias
+//  sugeridos (DIAS_SUGERIDOS_ABERTURA), e a tela diz isso.
 // =====================================================================
 
 import { casaBusca } from '../utils/busca';
