@@ -98,7 +98,8 @@ describe('o app dá o sinal', () => {
 
   it('o painel relê sozinho a cada minuto e o sinal tem nome para leitor de tela', () => {
     expect(painel).toMatch(/supabase\.rpc\('presenca_dos_restaurantes'\)/);
-    expect(painel).toMatch(/setInterval\(\(\) => \{ if \(document\.visibilityState === 'visible'\) carregarPresenca\(\); \}, 60 \* 1000\)/);
+    expect(painel).toMatch(/if \(document\.visibilityState === 'visible'\) \{ carregarPresenca\(\);/);
+    expect(painel).toMatch(/setInterval\(reler, 60 \* 1000\)/);
     expect(painel).toMatch(/aria-label=\{pres\.online \? 'Em uso agora' : 'Ninguém usando agora'\}/);
   });
 });

@@ -285,18 +285,19 @@ describe('cobrança: um número só em todas as telas (com os aparelhos a mais)'
 
   it('confirmar o aparelho a mais oferece ajustar a parcela do contrato', () => {
     const adm = ler('../../pages/Admin.jsx');
-    expect(adm).toMatch(/const oferecerAjusteParcela = async \(r, delta, porque\)/);
+    expect(adm).toMatch(/const oferecerAjusteParcela = async \(r, delta, porque,/);
     expect(adm).toMatch(/await oferecerAjusteParcela\(r, ADICIONAL_APARELHO, 'somando o aparelho a mais'\);/);
     expect(adm.indexOf('const oferecerAjusteParcela')).toBeLessThan(adm.indexOf('const confirmarAparelho'));
   });
 
   it('trocar de plano no painel diz o valor do mês com os aparelhos', () => {
-    expect(ler('../../pages/Admin.jsx')).toMatch(/fmtPreco\(mensalComAparelhos\(novo, extras\)\)/);
+    // o texto da pergunta é conferido em pages/__tests__/painel2312.test.jsx (E8)
+    expect(ler('../../pages/Admin.jsx')).toMatch(/const mes = frasDoMes\(r, extras, novo\)/);
   });
 
   it('o Pagamento confere os aparelhos na rede ao abrir, e o QR usa os aparelhos a mais', () => {
     const pag = ler('../../pages/Pagamento.jsx');
-    expect(pag).toMatch(/useEffect\(\(\) => \{ conferirAparelho\(\); \}, \[conferirAparelho\]\);/);
+    expect(pag).toMatch(/useEffect\(\(\) => \{ conferirAparelho\(\); reconfirmar\?\.\(\); \}, \[conferirAparelho, reconfirmar\]\);/);
     expect(pag).toMatch(/const extras = Number\(aparelho\?\.extras\) \|\| 0;/);
     expect(pag).toMatch(/precoPlano\(plano, prod\.id, extras, desconto\)/);
   });

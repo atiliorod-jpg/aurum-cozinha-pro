@@ -12,7 +12,7 @@
 // =====================================================================
 
 import {
-  statusRestaurante, mensalCombinado, descontoDaLinha, PLANOS, precoPlano, parcelaDasImpressoras, produtoDe, rotuloRegime, fmtPreco,
+  statusRestaurante, mensalCombinado, descontoDaLinha, PLANOS, precoPlano, parcelaDasImpressoras, impressoraEmPagamento, produtoDe, rotuloRegime, fmtPreco,
 } from './assinatura';
 import { fmtDataDoBanco, fmtNum } from './formatters';
 
@@ -118,6 +118,10 @@ export function filaDoPainel(restaurantes, agora = Date.now(), feedbacks = []) {
 
   for (const r of restaurantes || []) {
     const st = statusRestaurante(r, agora);
+    // ⚠️ QUEM JÁ AVISOU QUE PAGOU O PLANO NÃO É DEVEDOR (23/12/2026): a mesma
+    // conta aparecia duas vezes, "avisou pagamento" e "vencido — cobrar juros".
+    // Aviso de cobrança à parte não conta: o plano continua por pagar.
+    const avisouPlano = !!r.aviso_pagamento_em && !!planoDoAviso(r);
     // ⚠️ O AVISO VALE MESMO COM A CONTA ATIVA, e é de propósito: quem paga
     // adiantado avisa antes de vencer. Descartar o aviso porque "está em dia"
     // deixaria o cliente esperando confirmação que nunca vem.
@@ -134,7 +138,7 @@ export function filaDoPainel(restaurantes, agora = Date.now(), feedbacks = []) {
     // regime existir: sem isso, a conta que a Aurum decidiu não cobrar
     // apareceria todo dia entre as que precisam de cobrança — e uma fila com
     // item que nunca sai é uma fila que se aprende a ignorar inteira.
-    if (st.tipo === 'cortesia') continue;
+    if (st.tipo === 'cortesia' || avisouPlano) continue;
     // quem já avisou que pagou está na fila por esse aviso: uma linha só
     if (st.tipo === 'aguardando' && !r.aviso_pagamento_em) {
       const criado = new Date(r.created_at || 0).getTime();
@@ -147,7 +151,9 @@ export function filaDoPainel(restaurantes, agora = Date.now(), feedbacks = []) {
       itens.push({ r, tipo: 'atraso', quando: st.ate });
     }
     if (st.tipo === 'vencido') {
-      itens.push({ r, tipo: 'vencido', quando: new Date(r.assinatura_ate || r.created_at || 0).getTime() });
+      // a última data que valeu: o teste de quem nunca assinou também vence
+      const datas = [r.assinatura_ate, r.teste_ate, r.cortesia_ate].filter(Boolean).map(d => new Date(d).getTime());
+      itens.push({ r, tipo: 'vencido', quando: datas.length ? Math.max(...datas) : new Date(r.created_at || 0).getTime() });
     }
   }
   return itens.sort((a, b) => ORDEM[a.tipo] - ORDEM[b.tipo] || a.quando - b.quando);
@@ -164,6 +170,14 @@ export function filaDoPainel(restaurantes, agora = Date.now(), feedbacks = []) {
 const temContrato = (r) => Number(r?.parcela_contrato) > 0;
 // Contrato parcelado não escolhe plano: é a parcela, e ela vale 30 dias.
 const PARCELA_DO_CONTRATO = { id: 'mensal', label: 'Parcela do contrato', meses: 1, dias: 30, desconto: 0 };
+
+/**
+ * O que a conta paga por MÊS (sem impressora nem juros). ⚠️ Com contrato é a
+ * parcela, que não acompanha a tabela, o desconto nem os aparelhos: a receita
+ * estimada e as perguntas do painel anunciavam um valor que o Pix não cobrava.
+ */
+export const mesDaConta = (r, agora = Date.now()) => (temContrato(r) ? Number(r.parcela_contrato)
+  : mensalCombinado(r?.produto, Number(r?.aparelhos_extras) || 0, descontoDaLinha(r), agora));
 
 /** Os planos que o painel oferece a esta conta (com contrato, só a parcela). */
 export const planosDaConta = (r) => (temContrato(r) ? [PARCELA_DO_CONTRATO] : PLANOS);
@@ -184,19 +198,34 @@ const planoDoAviso = (r) => PLANOS.find(p => p.id === textoDoAviso(r)) || null;
  * aviso, depois o mensal. Os juros e a parcela da impressora entram sempre que
  * existem; passar `false` tira — o cliente pagou só a mensalidade.
  *
+ * ⚠️ COM AVISO, A CONTA É A DA HORA DO AVISO (23/12/2026). O Pix já foi feito:
+ * o desconto que acabou ontem à noite, a impressora vendida e os juros lançados
+ * hoje não estavam nele. O painel pedia R$ 99,90 de quem pagou R$ 69,90 — e
+ * quem pagou o anual virava "mensal" se comprasse a impressora depois. Marcar a
+ * caixa (`true`) continua incluindo.
+ *
  * ⚠️ COM CONTRATO, A FORMA DA IMPRESSORA NÃO MUDA O PLANO. Vendida no anual,
  * ela fazia o painel sugerir R$ 1.638,92 e 365 dias para quem tinha pago a
  * parcela do mês mais a impressora (R$ 659,90).
  */
-export function cobrancaDaConta(r, { encargo, impressoras, planoId, incluiEncargo = true, incluiImpressora = true } = {}) {
+export function cobrancaDaConta(r, { encargo, impressoras, planoId, incluiEncargo, incluiImpressora } = {}) {
+  const avisado = r?.aviso_pagamento_em ? planoDoAviso(r) : null;
+  const quando = avisado ? new Date(r.aviso_pagamento_em).getTime() : Date.now();
+  const depoisDoAviso = (carimbo) => !!avisado && !!carimbo && new Date(carimbo).getTime() > quando;
   const daImpressora = parcelaDasImpressoras(impressoras);
-  const id = planoId || daImpressora.forma || planoDoAviso(r)?.id;
+  // sem contrato, a impressora em pagamento TRAVA o plano na forma dela: aviso
+  // de outro plano só pode ser de antes da venda
+  const impressoraDepois = !!avisado && daImpressora.total > 0
+    && ((!temContrato(r) && daImpressora.forma !== avisado.id)
+      || !parcelaDasImpressoras(impressoras, quando).total
+      || (impressoras || []).filter(impressoraEmPagamento).every(i => depoisDoAviso(i.criada_em)));
+  const id = planoId || (impressoraDepois ? avisado.id : daImpressora.forma) || planoDoAviso(r)?.id;
   const planos = planosDaConta(r);
   const plano = planos.find(p => p.id === id) || planos[0];
-  const comEncargo = !!encargo && incluiEncargo;
-  const comImpressora = daImpressora.total > 0 && incluiImpressora;
+  const comEncargo = !!encargo && (incluiEncargo ?? !depoisDoAviso(encargo.lancado_em));
+  const comImpressora = daImpressora.total > 0 && (incluiImpressora ?? !impressoraDepois);
   const base = temContrato(r) ? Number(r.parcela_contrato)
-    : precoPlano(plano, r?.produto, r?.aparelhos_extras, descontoDaLinha(r));
+    : precoPlano(plano, r?.produto, r?.aparelhos_extras, descontoDaLinha(r), quando);
   const valor = base + (comEncargo ? Number(encargo.valor) || 0 : 0) + (comImpressora ? daImpressora.total : 0);
   return { plano, valor: Math.round(valor * 100) / 100, incluiEncargo: comEncargo, incluiImpressora: comImpressora };
 }
@@ -235,7 +264,7 @@ export function numerosDoPainel(restaurantes, agora = Date.now()) {
     // eram as unidades extras da M46, 1/3 do plano cada.)
     if (st.tipo === 'assinatura') {
       n.pagantes++;
-      n.mrr += mensalCombinado(r.produto, Number(r.aparelhos_extras) || 0, descontoDaLinha(r));
+      n.mrr += mesDaConta(r);
       continue;
     }
     if (st.tipo === 'teste') { n.teste++; continue; }

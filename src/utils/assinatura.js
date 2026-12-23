@@ -40,6 +40,12 @@ export function diasDeAtraso(vencimento, agora = Date.now()) {
   if (!Number.isFinite(v)) return 0;
   return Math.max(0, Math.round((diaLocal(agora) - diaLocal(v)) / 86400000));
 }
+/**
+ * Quantos dias de CALENDÁRIO faltam: 0 = é hoje, 1 = é amanhã.
+ * ⚠️ Em blocos de 24 h, o acesso que caía às 15h de hoje aparecia como "vence
+ * amanhã" a manhã inteira (23/12/2026).
+ */
+export const diasAte = (data, agora = Date.now()) => Math.max(0, Math.round((diaLocal(data) - diaLocal(agora)) / 86400000));
 
 // ⚠️ DOIS EIXOS INDEPENDENTES, e os nomes existem para não confundi-los:
 //   PRODUTOS → O QUE a conta comprou   (etiquetas | completo)
@@ -195,9 +201,13 @@ export const impressoraEmPagamento = (i) => !!i && !i.removida_em && !i.saldo_co
  * Devolve { forma, linhas: [{ id, valor, numero, de }], total }. `forma` é a
  * forma de pagamento travada enquanto houver impressora em pagamento (a tela
  * de Planos e pagamento só oferece ela, senão as parcelas não batem).
+ *
+ * ⚠️ `inicio` É QUANDO A COBRANÇA COMEÇA (23/12/2026). O painel tem o campo e
+ * ninguém o lia: a impressora combinada para março entrava no Pix de dezembro.
  */
-export function parcelaDasImpressoras(lista) {
-  const ativas = (lista || []).filter(impressoraEmPagamento);
+export function parcelaDasImpressoras(lista, agora = Date.now()) {
+  const hoje = diaLocalISO(agora);
+  const ativas = (lista || []).filter(i => impressoraEmPagamento(i) && !(i.inicio && String(i.inicio).slice(0, 10) > hoje));
   const linhas = ativas.map(i => ({
     id: i.id, unidadeId: i.unidade_id || null, forma: i.forma,
     valor: r2(Number(i.valor_parcela) || 0),
@@ -287,7 +297,7 @@ export function statusAssinatura(sessao, agora = Date.now()) {
   // existe para evitar com as cortesias.
   const teste = sessao.testeAte ? new Date(sessao.testeAte).getTime() : 0;
   if (teste > agora) {
-    return { ok: true, tipo: 'teste', ate: teste, diasRestantes: Math.max(1, Math.ceil((teste - agora) / 86400000)) };
+    return { ok: true, tipo: 'teste', ate: teste, diasRestantes: Math.max(1, diasAte(teste, agora)) };
   }
 
   // ⚠️ QUEM NUNCA TEVE ACESSO NÃO É QUEM PERDEU O ACESSO, e antes desta linha

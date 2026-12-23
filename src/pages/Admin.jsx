@@ -6,11 +6,11 @@ import { useUI } from '../store/UIContext';
 import { supabase } from '../lib/supabase';
 import { buscarTodas } from '../lib/paginar';
 import ErrosDosAparelhos from '../components/ErrosDosAparelhos';
-import { statusRestaurante, produtoDe, precoPlano, planoPorId, rotuloRegime, fmtPreco, mensalComAparelhos, mensalCombinado, ADICIONAL_APARELHO, aparelhosInclusos, descontoDaLinha, descontoAtivo, rotuloDesconto, IMPRESSORA_PARCELADA, parcelaDasImpressoras, impressoraEmPagamento, saldoDaImpressora } from '../utils/assinatura';
+import { statusRestaurante, diasAte, produtoDe, precoPlano, planoPorId, rotuloRegime, fmtPreco, mensalComAparelhos, mensalCombinado, ADICIONAL_APARELHO, aparelhosInclusos, descontoDaLinha, descontoAtivo, rotuloDesconto, IMPRESSORA_PARCELADA, parcelaDasImpressoras, impressoraEmPagamento, saldoDaImpressora } from '../utils/assinatura';
 import { quandoFoiVisto } from '../lib/aparelhos';
 import { calcularEncargo } from '../utils/encargos';
 import {
-  filaDoPainel, numerosDoPainel, passaNoFiltro, situacaoPresenca, contasEmUso, planosDaConta, cobrancaDaConta, avisoDaConta,
+  filaDoPainel, numerosDoPainel, passaNoFiltro, situacaoPresenca, contasEmUso, planosDaConta, cobrancaDaConta, avisoDaConta, mesDaConta,
   SITUACOES, abaDoFeedback, resumoDoFeedback, linhaDoRegistro,
 } from '../utils/painel';
 import { lerDinheiro } from '../utils/dinheiro';
@@ -18,7 +18,7 @@ import { temCaixaDeEntrada } from '../utils/contas';
 import { formatarCNPJ, formatarTelefone, UFS } from '../utils/documentos';
 import Icon from '../components/Icons';
 import { plural, fmtDataDoBanco, diaDoBanco, hoje } from '../utils/formatters';
-import { textoDaFalhaDeRede } from '../utils/conexao';
+import { textoDaFalhaDeRede, ehFalhaDeRede } from '../utils/conexao';
 import { eContaDaAurum } from '../lib/superAdmin';
 
 
@@ -105,7 +105,61 @@ const daquiADias = (n) => new Date(Date.now() + n * 86400000).toISOString();
 const extrasDe = (r) => Math.max(0, Number(r?.aparelhos_extras) || 0);
 // Desconto combinado que vale hoje (M54), ou null
 const descontoDe = (r) => descontoAtivo(descontoDaLinha(r));
-const aindaVale = (iso, agora) => !!iso && new Date(iso).getTime() > agora;
+const aindaVale = (iso, agora = Date.now()) => !!iso && new Date(iso).getTime() > agora;
+
+// ── Ler o banco de novo antes de gravar (23/12/2026) ────────────────
+const mesmoInstante = (a, b) => (a ? new Date(a).getTime() : 0) === (b ? new Date(b).getTime() : 0);
+const FOTO_DA_CONTA = 'aviso_pagamento_em, aviso_pagamento_plano, aviso_pagamento_nome, assinatura_ate, aparelhos_extras, bloqueado';
+const fotoDaConta = (r) => ({ aviso_pagamento_em: r.aviso_pagamento_em, assinatura_ate: r.assinatura_ate, aparelhos_extras: extrasDe(r) });
+// Quantas vezes o cliente falou neste recado: se aumentou, ele escreveu de novo
+const falasDoCliente = (fb) => (Array.isArray(fb?.mensagens) ? fb.mensagens.filter(m => m?.de !== 'aurum').length : 0);
+
+const COLUNAS_DO_PAINEL = 'id, nome, created_at, assinatura_ate, max_usuarios, bloqueado, aviso_pagamento_em, aviso_pagamento_plano, aviso_pagamento_nome, produto, cnpj, whatsapp, cidade, uf, teste_ate, produto_teste, produto_teste_ate, regime, regime_motivo, cortesia_ate, parcela_contrato, desconto_tipo, desconto_valor, desconto_ate, desconto_motivo, aparelhos_extras';
+const agrupar = (linhas) => {
+  const por = {};
+  (linhas || []).forEach(l => { (por[l.restaurante_id] ||= []).push(l); });
+  return por;
+};
+
+/**
+ * As contas e tudo o que entra no valor de cada uma, lido de uma vez.
+ *
+ * ⚠️ O QUE FALHOU VAI EM `faltou`, COM NOME (23/12/2026). Os erros eram jogados
+ * fora: sem a lista de impressoras, a fila pedia R$ 99,90 de quem pagou
+ * R$ 159,90, e o pagamento registrado assim deixava a parcela sem baixa.
+ *
+ * ⚠️ NÃO EXISTE MAIS "tenta com menos colunas" (era para banco sem migração).
+ * Uma falha de rede na 1ª leitura caía nesse caminho, e toda conta aparecia
+ * como Cozinha Pro de R$ 399, sem cortesia, sem contrato e sem desconto.
+ */
+async function lerContas() {
+  const { data: rests, error } = await supabase.from('restaurantes').select(COLUNAS_DO_PAINEL).order('created_at', { ascending: false });
+  if (error || !rests) return { erro: error || { message: 'sem resposta' } };
+  const ids = rests.map(r => r.id);
+  const [enc, avs, imps, aps, docs] = await Promise.all([
+    supabase.rpc('encargos_pendentes_admin'),    // juros lançados e não pagos (M45)
+    supabase.rpc('cobrancas_avulsas_admin'),     // cobranças à parte abertas (M54)
+    supabase.rpc('impressoras_admin'),           // impressoras em parcelas (M60)
+    supabase.rpc('aparelhos_admin'),             // aparelhos conectados (M64)
+    // a autorização de suporte mora em documentos.chave = 'prefs'
+    ids.length ? supabase.from('documentos').select('restaurante_id, chave, dados').in('restaurante_id', ids).eq('chave', 'prefs') : { data: [] },
+  ]);
+  const faltou = [];
+  const util = (resposta, nome, montar) => {
+    if (resposta.error || !resposta.data) { faltou.push(nome); return null; }
+    return montar(resposta.data);
+  };
+  return {
+    rests, faltou,
+    encargos: util(enc, 'os juros de atraso', d => Object.fromEntries(d.map(e => [e.restaurante_id, e]))),
+    avulsas: util(avs, 'as cobranças à parte', agrupar),
+    impressoras: util(imps, 'as impressoras', agrupar),
+    aparelhos: util(aps, 'os aparelhos', agrupar),
+    prefs: util(docs, 'as autorizações de suporte', d => Object.fromEntries(d.map(x => [x.restaurante_id, x.dados || {}]))),
+  };
+}
+// Sem estas listas o valor a conferir sai errado: não dá para registrar.
+const ENTRAM_NO_VALOR = ['os juros de atraso', 'as impressoras'];
 
 const dataHoraBR = (iso) => {
   try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); }
@@ -166,6 +220,7 @@ export default function Admin() {
   const [restaurantes, setRestaurantes] = useState([]);
   const [carregando,   setCarregando]   = useState(true);
   const [erro,         setErro]         = useState(null);
+  const [faltou,       setFaltou]       = useState([]); // o que não carregou, com nome
   const [diasCustom,   setDiasCustom]   = useState({}); // rid -> string
   const [notasLocal,   setNotasLocal]   = useState({}); // rid -> string
   const [feedbacks,    setFeedbacks]    = useState([]);
@@ -195,6 +250,8 @@ export default function Admin() {
   // ⚠️ Consulta PRÓPRIA e leve, refeita a cada minuto enquanto o painel está
   // na tela — a lista de clientes não precisa ser recarregada para o
   // sinalzinho mudar. Sem a M58 (ou com erro), o mapa fica como estava.
+  const atualizarRef = useRef(null); // releitura silenciosa das contas (abaixo)
+  const emCurso = useRef(false);     // algum lançamento esperando o banco (umaPorVez)
   const carregarPresenca = useCallback(async () => {
     const { data, error } = await supabase.rpc('presenca_dos_restaurantes');
     if (error || !data) return;
@@ -203,118 +260,87 @@ export default function Admin() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- busca ao abrir (o mesmo padrão de carregar())
     carregarPresenca();
-    const relogio = setInterval(() => { if (document.visibilityState === 'visible') carregarPresenca(); }, 60 * 1000);
-    const aoVoltar = () => { if (document.visibilityState === 'visible') carregarPresenca(); };
-    document.addEventListener('visibilitychange', aoVoltar);
-    return () => { clearInterval(relogio); document.removeEventListener('visibilitychange', aoVoltar); };
+    const reler = () => { if (document.visibilityState === 'visible') { carregarPresenca(); atualizarRef.current?.(); } };
+    const relogio = setInterval(reler, 60 * 1000);
+    document.addEventListener('visibilitychange', reler);
+    return () => { clearInterval(relogio); document.removeEventListener('visibilitychange', reler); };
   }, [carregarPresenca]);
 
-  const carregar = useCallback(async () => {
-    setCarregando(true);
-    // select completo → fallback progressivo p/ bancos sem as colunas novas
-    let { data: rests, error: errR } = await supabase
-      .from('restaurantes')
-      // ⚠️ cnpj/whatsapp/cidade/uf (M28) entram SÓ nesta primeira tentativa. A
-      // cadeia de fallback abaixo existe para banco sem as colunas novas; pôr
-      // as colunas lá também faria a queda em cascata falhar inteira.
-      .select('id, nome, created_at, assinatura_ate, max_usuarios, bloqueado, aviso_pagamento_em, aviso_pagamento_plano, aviso_pagamento_nome, produto, cnpj, whatsapp, cidade, uf, teste_ate, produto_teste, produto_teste_ate, regime, regime_motivo, cortesia_ate, parcela_contrato, desconto_tipo, desconto_valor, desconto_ate, desconto_motivo, aparelhos_extras')
-      .order('created_at', { ascending: false });
-    if (errR) {
-      // banco sem a migração 27: cai para o select de antes e todo mundo
-      // aparece como 'completo' (produtoDe trata o undefined)
-      ({ data: rests, error: errR } = await supabase
-        .from('restaurantes')
-        .select('id, nome, created_at, assinatura_ate, max_usuarios, bloqueado, aviso_pagamento_em, aviso_pagamento_plano, aviso_pagamento_nome')
-        .order('created_at', { ascending: false }));
-    }
-    if (errR) {
-      ({ data: rests, error: errR } = await supabase
-        .from('restaurantes')
-        .select('id, nome, created_at, assinatura_ate')
-        .order('created_at', { ascending: false }));
-    }
-    if (errR) {
-      ({ data: rests, error: errR } = await supabase
-        .from('restaurantes')
-        .select('id, nome, created_at')
-        .order('created_at', { ascending: false }));
-    }
-    if (errR || !rests) {
-      setErro(errR?.message || 'Sem acesso');
-      setCarregando(false);
-      return;
-    }
-
-    const ids = rests.map(r => r.id);
-    // ⚠️ UMA CONSULTA SÓ (M57, 28/09/2026). Antes era uma por cliente, em fila
-    // (o "N+1"): com 50 clientes, 50 idas ao banco antes de a lista aparecer.
-    // Em páginas, porque o banco entrega no máximo 1.000 linhas por vez.
-    let perfis = [];
-    const { data: todosUsuarios, error: eUsu } = await buscarTodas(() => supabase.rpc('usuarios_de_todos_restaurantes'));
-    if (!eUsu && todosUsuarios) perfis = todosUsuarios;
-    else {
-      // banco sem a M57: o jeito antigo, cliente a cliente
-      for (const rid of ids) {
-        const { data: comEmail, error: eRpc } = await supabase.rpc('usuarios_do_restaurante', { p_restaurante: rid });
-        if (eRpc || !comEmail) break;
-        perfis.push(...comEmail.map(u => ({ ...u, restaurante_id: rid })));
-      }
-    }
-
-    // Encargos de atraso lançados e ainda não pagos (M45). Falhar aqui não
-    // derruba o painel — sem a migração, o mapa só fica vazio.
-    const { data: pendentes } = await supabase.rpc('encargos_pendentes_admin');
-    setEncargos(Object.fromEntries((pendentes || []).map(e => [e.restaurante_id, e])));
-    // Cobranças à parte pendentes (M54) — mesmo cuidado: sem a migração, vazio
-    const { data: avs } = await supabase.rpc('cobrancas_avulsas_admin');
-    const porRest = {};
-    (avs || []).forEach(a => { (porRest[a.restaurante_id] ||= []).push(a); });
-    setAvulsas(porRest);
-    // Impressoras vendidas em parcelas (M60) — sem a migração, vazio
-    const { data: imps } = await supabase.rpc('impressoras_admin');
-    const impPorRest = {};
-    (imps || []).forEach(i => { (impPorRest[i.restaurante_id] ||= []).push(i); });
-    setImpressoras(impPorRest);
-
-    // As prefs (incl. autorização de suporte) ficam em documentos.chave='prefs'.
-    const { data: docsPrefs } = ids.length
-      ? await supabase.from('documentos').select('restaurante_id, chave, dados').in('restaurante_id', ids).eq('chave', 'prefs')
-      : { data: [] };
-    const prefsPorRest = {};
-    (docsPrefs || []).forEach(d => { prefsPorRest[d.restaurante_id] = d.dados || {}; });
-
-    // ⚠️ APARELHOS CONECTADOS (M64, 24/11/2026), no lugar das unidades (M46),
-    // que saíram do app. Sem a migração, a lista só fica vazia.
-    const { data: todosAparelhos } = await supabase.rpc('aparelhos_admin');
-    const aparelhosPorRest = {};
-    (todosAparelhos || []).forEach(a => { (aparelhosPorRest[a.restaurante_id] ||= []).push(a); });
-
-    setRestaurantes(rests.map(r => {
-      const conf = prefsPorRest[r.id] || {};
+  // Põe na tela o que foi lido. O que não veio fica como estava.
+  const mostrarContas = useCallback((lido, perfis = null) => {
+    if (lido.encargos) setEncargos(lido.encargos);
+    if (lido.avulsas) setAvulsas(lido.avulsas);
+    if (lido.impressoras) setImpressoras(lido.impressoras);
+    setRestaurantes(prev => lido.rests.map(r => {
+      const antes = prev.find(x => x.id === r.id);
+      const conf = lido.prefs?.[r.id] || {};
       const suporteAtivo = conf.suporteAtivo && conf.suporteAtivo > Date.now();
       return {
         ...r,
-        usuarios: perfis.filter(p => p.restaurante_id === r.id),
-        suporteAtivo,
-        suporteAte: suporteAtivo ? conf.suporteAtivo : null,
-        podeMexer: suporteAtivo && conf.suportePermissao === 'mexer',
-        aparelhos: aparelhosPorRest[r.id] || [],
+        usuarios: perfis ? perfis.filter(p => p.restaurante_id === r.id) : antes?.usuarios || [],
+        ...(lido.prefs ? {
+          suporteAtivo,
+          suporteAte: suporteAtivo ? conf.suporteAtivo : null,
+          podeMexer: suporteAtivo && conf.suportePermissao === 'mexer',
+        } : { suporteAtivo: antes?.suporteAtivo, suporteAte: antes?.suporteAte, podeMexer: antes?.podeMexer }),
+        aparelhos: lido.aparelhos ? lido.aparelhos[r.id] || [] : antes?.aparelhos || [],
       };
     }));
-    // Notas internas: tabela admin_notas via RPC (migração 10) — o cliente não
-    // tem mais como ler; fallback lê a coluna antiga em banco pré-m10.
-    let notas = {};
-    const { data: nTodas, error: eNotas } = await supabase.rpc('notas_admin_todas');
-    if (!eNotas && nTodas) {
-      notas = Object.fromEntries(nTodas.map(n => [n.restaurante_id, n.notas || '']));
-    } else {
-      const { data: antigas } = await supabase.from('restaurantes').select('id, notas_admin');
-      (antigas || []).forEach(x => { notas[x.id] = x.notas_admin || ''; });
-    }
-    setNotasLocal(Object.fromEntries(rests.map(r => [r.id, notas[r.id] || ''])));
-
-    setCarregando(false);
   }, []);
+
+  const carregar = useCallback(async () => {
+    setCarregando(true);
+    const lido = await lerContas();
+    if (lido.erro) {
+      setErro(ehFalhaDeRede(lido.erro) ? await textoDaFalhaDeRede() : lido.erro.message || 'sem acesso');
+      setCarregando(false);
+      return;
+    }
+    const nao = [...lido.faltou];
+    // ⚠️ UMA CONSULTA SÓ (M57, 28/09/2026). Antes era uma por cliente, em fila
+    // (o "N+1"): com 50 clientes, 50 idas ao banco antes de a lista aparecer.
+    // Em páginas, porque o banco entrega no máximo 1.000 linhas por vez.
+    const [logins, notas] = await Promise.all([
+      buscarTodas(() => supabase.rpc('usuarios_de_todos_restaurantes')),
+      // Notas internas: tabela admin_notas (migração 10) — o cliente não lê.
+      supabase.rpc('notas_admin_todas'),
+    ]);
+    if (logins.error || !logins.data) nao.push('os logins');
+    mostrarContas(lido, logins.error ? null : logins.data || []);
+    // ⚠️ Sem as notas, o campo fica como estava e o "Salvar" recusa: com ele em
+    // branco, a nota nova apagava a antiga, que ninguém tinha visto.
+    if (notas.error || !notas.data) nao.push('as notas internas');
+    else {
+      const por = Object.fromEntries(notas.data.map(n => [n.restaurante_id, n.notas || '']));
+      setNotasLocal(Object.fromEntries(lido.rests.map(r => [r.id, por[r.id] || ''])));
+    }
+    setErro(null);
+    setFaltou(nao);
+    setCarregando(false);
+  }, [mostrarContas]);
+
+  // ⚠️ O PAINEL SE ATUALIZA SOZINHO (23/12/2026). Ele mostrava a fila de quando
+  // foi aberto: quem avisava o pagamento às 14h não aparecia para quem tinha o
+  // painel na tela desde a manhã. A cada minuto, e na volta à tela, relê as
+  // contas e as mensagens SEM apagar a lista nem o que está sendo digitado.
+  // ⚠️ Se algo foi gravado enquanto lia, o que veio é de antes: joga fora, e a
+  // próxima volta acerta. Se a leitura falhar, fica o que está na tela.
+  const naTela = useRef({});
+  useEffect(() => { naTela.current = { restaurantes, encargos, avulsas, impressoras, feedbacks }; });
+  const atualizar = async () => {
+    if (carregando || emCurso.current) return;
+    const antes = naTela.current;
+    const [lido, fbs] = await Promise.all([lerContas(), supabase.rpc('feedback_todos')]);
+    const mexeram = Object.keys(antes).some(k => naTela.current[k] !== antes[k]);
+    if (emCurso.current || mexeram) return;
+    if (!lido.erro) {
+      mostrarContas(lido);
+      setErro(null);
+      setFaltou(prev => [...lido.faltou, ...prev.filter(x => x === 'os logins' || x === 'as notas internas')]);
+    }
+    if (!fbs.error && fbs.data) { setFeedbacks(fbs.data); setErroFeedback(null); }
+  };
+  useEffect(() => { atualizarRef.current = atualizar; });
 
   useEffect(() => {
     if (!sessao?.eSuperAdmin) return;
@@ -327,12 +353,30 @@ export default function Admin() {
   // banco responder, e o segundo toque criava outra cobrança para o cliente. A
   // ref barra na hora; o estado desliga o botão e diz que está gravando.
   // ⚠️ Sempre DEPOIS do confirm(): presa na pergunta, a trava não soltaria.
-  const emCurso = useRef(false);
   const umaPorVez = async (qual, gravar) => {
-    if (emCurso.current) return;
+    if (emCurso.current) return undefined;
     emCurso.current = true;
     setGravando(qual);
-    try { await gravar(); } finally { emCurso.current = false; setGravando(''); }
+    try { return await gravar(); } finally { emCurso.current = false; setGravando(''); }
+  };
+
+  // ⚠️ A TELA É UMA FOTO, E O DINHEIRO NÃO (23/12/2026). O mesmo Pix registrado
+  // no celular de manhã era registrado de novo, à noite, no computador que ficou
+  // aberto: dois pagamentos no histórico, 60 dias e duas parcelas da impressora.
+  // Antes de gravar, relê a conta e compara com o que a pessoa VIU (`visto`: a
+  // foto de quando o formulário abriu). Mudou, não grava: mostra como está.
+  const contaMudou = async (r, visto, campos, frase = 'Confira o cartão e os Pagamentos antes de tentar de novo.') => {
+    const { data, error } = await supabase.from('restaurantes').select(FOTO_DA_CONTA).eq('id', r.id);
+    const agora = data?.[0];
+    if (error || !agora) {
+      toast(`Não consegui conferir a conta, e nada foi gravado. ${error && ehFalhaDeRede(error) ? await textoDaFalhaDeRede() : error?.message || ''}`.trim(), 'erro');
+      return true;
+    }
+    const mudou = campos.some(c => (c === 'aparelhos_extras' ? extrasDe(agora) !== extrasDe(visto) : !mesmoInstante(agora[c], visto[c])));
+    if (!mudou) return false;
+    setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x, ...agora } : x)));
+    toast(`${r.nome}: a conta mudou depois que você abriu esta tela, e nada foi gravado agora. ${frase}`, 'aviso', { duracao: 9000 });
+    return true;
   };
 
   // ── Ações comerciais ────────────────────────────────────────────
@@ -340,20 +384,26 @@ export default function Admin() {
   // o aviso, e mais nada: não grava o pagamento, não avança a parcela da
   // impressora, não baixa os juros. Os botões com preço passavam por aqui, e no
   // mês seguinte o Pix do cliente cobrava de novo o que ele já tinha pago.
+  // ⚠️ Pagar ou ganhar dias NÃO tira a suspensão: ela só sai em "Reativar". As
+  // perguntas prometiam acesso a quem continuava na tela de conta suspensa.
+  const avisoDeSuspensa = (r) => (r.bloqueado ? '\n\nA conta está SUSPENSA e continua assim. Para ela voltar a usar, reative depois.' : '');
   const liberarDias = async (r, dias) => {
     const ok = await confirm({
       titulo: 'Liberar dias de cortesia',
       mensagem: `Liberar ${plural(dias, 'dia', 'dias')} para "${r.nome}"?\n\nNenhum pagamento é registrado. Se o cliente pagou, use "Registrar pagamento".`
         + (r.aviso_pagamento_em ? '\n\nEle avisou que pagou, e esse aviso sai da fila.' : '')
-        + '\n\nA assinatura soma a partir do vencimento atual (renova sem perder dias).',
+        + '\n\nA assinatura soma a partir do vencimento atual (renova sem perder dias).'
+        + avisoDeSuspensa(r),
       confirmar: `Liberar ${plural(dias, 'dia', 'dias')}`,
     });
     if (!ok) return;
-    const { data, error } = await supabase.rpc('ativar_assinatura', { p_restaurante: r.id, p_dias: dias });
-    if (error) { toast('Erro ao liberar: ' + error.message, 'erro'); return; }
-    // ativar_assinatura (migração 13) também limpa o aviso de pagamento
-    setRestaurantes(prev => prev.map(x => x.id === r.id ? { ...x, assinatura_ate: data, aviso_pagamento_em: null, aviso_pagamento_plano: null } : x));
-    toast(`${r.nome}: acesso liberado até ${dataBR(data)}.`, 'sucesso');
+    await umaPorVez('dias', async () => {
+      const { data, error } = await supabase.rpc('ativar_assinatura', { p_restaurante: r.id, p_dias: dias });
+      if (error) { toast('Erro ao liberar: ' + error.message, 'erro'); return; }
+      // ativar_assinatura (migração 13) também limpa o aviso de pagamento
+      setRestaurantes(prev => prev.map(x => x.id === r.id ? { ...x, assinatura_ate: data, aviso_pagamento_em: null, aviso_pagamento_plano: null } : x));
+      toast(r.bloqueado ? `${r.nome}: assinatura até ${dataBR(data)}. A conta continua suspensa.` : `${r.nome}: acesso liberado até ${dataBR(data)}.`, r.bloqueado ? 'aviso' : 'sucesso');
+    });
   };
 
   // ⚠️ DEFINE A DATA EXATA, e é o que faltava. `ativar_assinatura` só sabe
@@ -388,11 +438,27 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
     toast(data ? `${r.nome}: vence em ${dataBR(data)}.` : `${r.nome}: assinatura removida.`, data ? 'sucesso' : 'aviso');
   };
 
-  const marcarFeedback = async (fb, status) => {
+  // ⚠️ O CLIENTE PODE TER ESCRITO DE NOVO (23/12/2026). Com o painel aberto, a
+  // resposta ao recado antigo (ou o "resolvido") tirava da lista a mensagem nova
+  // sem ninguém ter lido. Relê antes de gravar; se ele falou mais, mostra e para.
+  const clienteEscreveu = async (fb, falas) => {
+    const { data, error } = await supabase.rpc('feedback_todos');
+    if (error || !data) {
+      toast(`Não consegui conferir a conversa, e nada foi gravado. ${ehFalhaDeRede(error) ? await textoDaFalhaDeRede() : error?.message || ''}`.trim(), 'erro');
+      return true;
+    }
+    if (falasDoCliente(data.find(x => x.id === fb.id)) <= falas) return false;
+    setFeedbacks(data);
+    setRespondendo(v => (v?.id === fb.id ? { ...v, falas: falasDoCliente(data.find(x => x.id === fb.id)) } : v));
+    toast('O cliente escreveu de novo. Leia antes de responder.', 'aviso', { duracao: 8000 });
+    return true;
+  };
+  const marcarFeedback = (fb, status) => umaPorVez('mensagem', async () => {
+    if (status === 'resolvido' && await clienteEscreveu(fb, falasDoCliente(fb))) return;
     const { error } = await supabase.rpc('marcar_feedback', { p_id: fb.id, p_status: status });
     if (error) { toast('Erro: ' + error.message, 'erro'); return; }
     setFeedbacks(prev => prev.map(x => x.id === fb.id ? { ...x, status } : x));
-  };
+  });
 
   // ⚠️ UM TOQUE FAZ AS TRÊS COISAS: grava o pagamento, soma os dias e limpa o
   // aviso. Antes eram dois botões separados (liberar dias / dispensar aviso) e
@@ -420,6 +486,8 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       incluiEncargo: c.incluiEncargo,
       incluiImpressora: c.incluiImpressora,
       obs: v?.id === r.id ? v.obs : '',
+      visto: fotoDaConta(r),      // a conta como estava ao abrir (ver contaMudou)
+      sugerido: fmtPreco(c.valor),
     }));
     // ⚠️ O formulário abre bem ACIMA de "Ativar plano pago": sem rolar até ele,
     // quem tocou no preço acha que nada aconteceu. O foco vai para o bloco e
@@ -436,14 +504,27 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
   const mudarCobranca = (r, mudou) => setCobrando(v => {
     const c = cobrancaDe(r, { planoId: v.plano, incluiEncargo: v.incluiEncargo, incluiImpressora: v.incluiImpressora, ...mudou });
     return {
-      ...v, plano: c.plano.id, valor: fmtPreco(c.valor), dias: mudou.planoId ? String(c.plano.dias) : v.dias,
+      ...v, plano: c.plano.id, valor: fmtPreco(c.valor), sugerido: fmtPreco(c.valor), dias: mudou.planoId ? String(c.plano.dias) : v.dias,
       incluiEncargo: c.incluiEncargo, incluiImpressora: c.incluiImpressora,
     };
+  });
+
+  // O preço mudou com o formulário aberto (aparelho a mais, desconto, parcela):
+  // o valor sugerido acompanha. O que a pessoa digitou fica como está.
+  const recalcularCobranca = (r) => setCobrando(v => {
+    if (v?.id !== r.id || v.valor !== v.sugerido) return v;
+    const valor = fmtPreco(cobrancaDe(r, { planoId: v.plano, incluiEncargo: v.incluiEncargo, incluiImpressora: v.incluiImpressora }).valor);
+    return { ...v, valor, sugerido: valor, visto: { ...v.visto, aparelhos_extras: extrasDe(r) } };
   });
 
   const registrarPagamento = async (r) => {
     const c = cobrando;
     if (!c) return;
+    const falta = faltou.filter(x => ENTRAM_NO_VALOR.includes(x));
+    if (falta.length) {
+      toast(`Não carreguei ${falta.join(' e ')}, e o valor pode estar incompleto. Toque em "Tentar de novo", no alto da tela, antes de registrar.`, 'aviso', { duracao: 8000 });
+      return;
+    }
     const { valor, erro: valorErrado } = lerDinheiro(c.valor, 'o valor recebido');
     if (valorErrado) { toast(valorErrado, 'aviso'); return; }
     const dias = parseInt(c.dias, 10) || 0;
@@ -456,18 +537,32 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       titulo: 'Registrar pagamento',
       mensagem: `${r.nome}\n\nRecebido: ${brlAdmin(valor + valorExtras)}`
         + (c.incluiImpressora ? '\nInclui a parcela da impressora.' : '')
-        + (dias > 0 ? `\nAcesso liberado por mais ${plural(dias, 'dia', 'dias')}.` : '\nSem alterar a data de acesso.')
+        + (dias > 0 ? `\n${r.bloqueado ? 'Assinatura' : 'Acesso liberado'} por mais ${plural(dias, 'dia', 'dias')}.` : '\nSem alterar a data de acesso.')
+        // o registro apaga o aviso, qualquer que ele seja: é um campo só
+        + (r.aviso_pagamento_em && avisoDe(r).aParte ? `\n\nO aviso deste cliente é de "${avisoDe(r).texto}", e ele sai da fila. A cobrança à parte continua aberta.` : '')
+        + avisoDeSuspensa(r)
         + '\n\nIsto fica registrado no histórico financeiro da conta.',
       confirmar: 'Registrar',
     });
     if (!ok) return;
-    await umaPorVez('pagamento', async () => {
+    const mudou = await umaPorVez('pagamento', async () => {
+      if (await contaMudou(r, c.visto, ['aviso_pagamento_em', 'assinatura_ate'], 'O pagamento já pode ter sido registrado: confira em Pagamentos.')) { setCobrando(null); return true; }
       const { data, error } = await supabase.rpc('registrar_pagamento', {
         p_restaurante: r.id, p_valor: valor, p_dias: dias, p_plano: c.plano,
         p_meio: 'pix', p_contas_extras: extras, p_valor_extras: valorExtras,
-        p_observacao: c.obs || null, p_pago_em: null,
+        p_observacao: c.obs || null,
+        // ⚠️ O DIA DAQUI: em branco, o banco usa o dele (UTC), e o Pix das 22h
+        // do dia 31 entrava no mês seguinte.
+        p_pago_em: hoje(),
       });
-      if (error) { toast('Erro ao registrar: ' + error.message, 'erro'); return; }
+      if (error) {
+        // ⚠️ SEM RESPOSTA NÃO É "NÃO GRAVOU": pode ter gravado e a volta se
+        // perdido. O histórico é quem sabe, e abre sozinho.
+        const semResposta = ehFalhaDeRede(error);
+        toast('Erro ao registrar: ' + (semResposta ? 'o banco não respondeu. Confira em Pagamentos se entrou, antes de tentar de novo.' : error.message), 'erro', { duracao: semResposta ? 9000 : 4000 });
+        if (semResposta) carregarPagamentos(r);
+        return undefined;
+      }
       setRestaurantes(prev => prev.map(x => x.id === r.id
         ? { ...x, assinatura_ate: data, aviso_pagamento_em: null, aviso_pagamento_plano: null, aviso_pagamento_nome: null }
         : x));
@@ -487,8 +582,11 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       }
       setCobrando(null);
       if (pagamentos?.id === r.id) carregarPagamentos(r);
-      toast(`${r.nome}: ${brlAdmin(valor + valorExtras)} registrado${dias > 0 ? `, acesso até ${dataBR(data)}` : ''}.`, 'sucesso');
+      toast(`${r.nome}: ${brlAdmin(valor + valorExtras)} registrado${dias > 0 ? `, ${r.bloqueado ? 'assinatura' : 'acesso'} até ${dataBR(data)}` : ''}.`
+        + (r.bloqueado ? ' A conta continua suspensa: reative para liberar.' : ''), r.bloqueado ? 'aviso' : 'sucesso', r.bloqueado ? { duracao: 8000 } : undefined);
+      return undefined;
     });
+    if (mudou) await atualizar();
   };
 
   // ── Contrato parcelado e encargos de atraso (M45) ─────────────
@@ -524,6 +622,7 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       const { error } = await supabase.rpc('definir_parcela_contrato', { p_restaurante: r.id, p_valor: v });
       if (error) { toast('Não salvou: ' + error.message, 'erro'); return; }
       setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x, parcela_contrato: v } : x)));
+      recalcularCobranca({ ...r, parcela_contrato: v });
       setParcelaEdit(null);
       toast(v === null ? 'Contrato encerrado.' : `Contrato registrado: parcela de R$ ${fmtPreco(v)}.`, 'sucesso');
     });
@@ -565,22 +664,26 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
   // (M64) sem subir a parcela deixa o aparelho a mais sem cobrança. Por isso
   // o painel OFERECE o ajuste, e quem decide é a Aurum: o adicional pode ter
   // ficado fora do contrato. (Era o mesmo cuidado com as unidades da M46.)
-  const oferecerAjusteParcela = async (r, delta, porque) => {
+  const oferecerAjusteParcela = async (r, delta, porque, condicao = `o aparelho a mais ${delta > 0 ? 'entra no' : 'estava no'} contrato`) => {
     const atual = Number(r.parcela_contrato) || 0;
-    if (!atual) return;
+    if (!atual || !delta) return;
     const novaParcela = Math.round((atual + delta) * 100) / 100;
-    if (!(novaParcela > 0)) return;
+    if (!(novaParcela > 0)) {
+      toast(`A parcela do contrato continua R$ ${fmtPreco(atual)}. Se ela muda, corrija em Contrato.`, 'aviso', { duracao: 8000 });
+      return;
+    }
     const ok = await confirm({
       titulo: 'Parcela do contrato',
       mensagem: `Esta conta tem contrato parcelado de R$ ${fmtPreco(atual)}.
 
-Atualizar a parcela para R$ ${fmtPreco(novaParcela)}, ${porque}? Faça isso se o aparelho a mais ${delta > 0 ? 'entra no' : 'estava no'} contrato.`,
+Atualizar a parcela para R$ ${fmtPreco(novaParcela)}, ${porque}? Faça isso se ${condicao}.`,
       confirmar: 'Atualizar parcela',
     });
     if (!ok) return;
     const { error: eP } = await supabase.rpc('definir_parcela_contrato', { p_restaurante: r.id, p_valor: novaParcela });
     if (eP) { toast('A parcela não foi atualizada: ' + eP.message, 'erro'); return; }
     setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x, parcela_contrato: novaParcela } : x)));
+    recalcularCobranca({ ...r, parcela_contrato: novaParcela });
     toast(`Parcela atualizada para R$ ${fmtPreco(novaParcela)}.`, 'sucesso');
   };
 
@@ -590,24 +693,39 @@ Atualizar a parcela para R$ ${fmtPreco(novaParcela)}, ${porque}? Faça isso se o
   // para dentro e grava o pagamento no histórico — tudo no banco, numa
   // função só (confirmar_aparelho_extra).
   const trocarAparelhos = (rid, mudar) => setRestaurantes(prev => prev.map(x => (x.id === rid ? mudar(x) : x)));
+  // ⚠️ O MÊS É O DO PIX DO CLIENTE (23/12/2026): com desconto ou contrato, a
+  // pergunta anunciava o preço da tabela, que ninguém ia cobrar dele.
+  const frasDoMes = (r, extras, produto = r.produto) => (Number(r.parcela_contrato) > 0
+    ? `Esta conta paga a parcela do contrato (R$ ${fmtPreco(r.parcela_contrato)}/mês), que não muda sozinha: a seguir eu pergunto se ela muda.`
+    : `O mês fica em R$ ${fmtPreco(mesDaConta({ ...r, produto, aparelhos_extras: extras }))} a partir da próxima cobrança.`);
   const confirmarAparelho = async (r, a) => {
     const extras = extrasDe(r) + 1;
+    // o aviso do plano não guarda o valor: com o aparelho somado, o painel
+    // passaria a sugerir R$ 20 a mais do que ele pagou
+    const aviso = r.aviso_pagamento_em ? avisoDe(r) : null;
     const ok = await confirm({
       titulo: 'Confirmar o Pix do aparelho a mais',
       mensagem: `${r.nome} — ${a.nome || 'aparelho'}${a.pagador ? `, Pix de ${a.pagador}` : ''}.
 
-Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozinho, o pagamento vai para o histórico, e a conta passa a pagar ${plural(extras, 'aparelho', 'aparelhos')} a mais: R$ ${fmtPreco(mensalComAparelhos(r.produto, extras))}/mês a partir da próxima cobrança.`,
+Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozinho, o pagamento vai para o histórico, e a conta passa a pagar ${plural(extras, 'aparelho', 'aparelhos')} a mais. ${frasDoMes(r, extras)}${aviso && !aviso.aParte && !(Number(r.parcela_contrato) > 0)
+        ? `\n\nEle também avisou a mensalidade, de ${brlAdmin(aviso.valor)}. Registre esse pagamento ANTES: depois de confirmar o aparelho, o valor sugerido sobe.` : ''}`,
       confirmar: 'Confirmar',
     });
     if (!ok) return;
-    const { data, error } = await supabase.rpc('confirmar_aparelho_extra', { p_restaurante: r.id, p_aparelho: a.id, p_valor: ADICIONAL_APARELHO });
-    if (error) { toast('Não confirmou: ' + error.message, 'erro'); return; }
-    trocarAparelhos(r.id, x => ({
-      ...x, aparelhos_extras: Number(data) || extras,
-      aparelhos: (x.aparelhos || []).map(y => (y.id === a.id ? { ...y, situacao: 'ativo', pedido_em: null, pagador: null } : y)),
-    }));
-    toast(`Confirmado: ${a.nome || 'o aparelho'} entra, e ${r.nome} paga ${plural(extras, 'aparelho', 'aparelhos')} a mais.`, 'sucesso');
-    await oferecerAjusteParcela(r, ADICIONAL_APARELHO, 'somando o aparelho a mais');
+    const feito = await umaPorVez('aparelho', async () => {
+      if (await contaMudou(r, r, ['aparelhos_extras'], 'O aparelho já pode ter sido confirmado.')) return 'mudou';
+      const { data, error } = await supabase.rpc('confirmar_aparelho_extra', { p_restaurante: r.id, p_aparelho: a.id, p_valor: ADICIONAL_APARELHO });
+      if (error) { toast('Não confirmou: ' + (ehFalhaDeRede(error) ? 'o banco não respondeu. Espere um minuto e veja se o aparelho entrou.' : error.message), 'erro'); return 'mudou'; }
+      trocarAparelhos(r.id, x => ({
+        ...x, aparelhos_extras: Number(data) || extras,
+        aparelhos: (x.aparelhos || []).map(y => (y.id === a.id ? { ...y, situacao: 'ativo', pedido_em: null, pagador: null } : y)),
+      }));
+      recalcularCobranca({ ...r, aparelhos_extras: Number(data) || extras });
+      toast(`Confirmado: ${a.nome || 'o aparelho'} entra, e ${r.nome} paga ${plural(extras, 'aparelho', 'aparelhos')} a mais.`, 'sucesso');
+      return 'sim';
+    });
+    if (feito === 'mudou') await atualizar();
+    if (feito === 'sim') await oferecerAjusteParcela(r, ADICIONAL_APARELHO, 'somando o aparelho a mais');
   };
   const dispensarAparelho = async (r, a) => {
     const ok = await confirm({
@@ -639,14 +757,19 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     if (n < 0 || n > 50) return;
     const ok = await confirm({
       titulo: 'Aparelhos a mais pagos',
-      mensagem: `${r.nome}: ${plural(n, 'aparelho', 'aparelhos')} a mais — R$ ${fmtPreco(mensalComAparelhos(r.produto, n))}/mês a partir da próxima cobrança.${n < extrasDe(r) ? '\n\nQuem já está conectado continua; a vaga some quando um aparelho sair.' : ''}`,
+      mensagem: `${r.nome}: ${plural(n, 'aparelho', 'aparelhos')} a mais. ${frasDoMes(r, n)}${n < extrasDe(r) ? '\n\nQuem já está conectado continua; a vaga some quando um aparelho sair.' : ''}`,
       confirmar: 'Salvar',
     });
     if (!ok) return;
-    const { error } = await supabase.rpc('definir_aparelhos_extras', { p_restaurante: r.id, p_extras: n });
-    if (error) { toast('Erro: ' + error.message, 'erro'); return; }
-    trocarAparelhos(r.id, x => ({ ...x, aparelhos_extras: n }));
-    toast(`${r.nome}: ${plural(n, 'aparelho', 'aparelhos')} a mais.`, 'sucesso');
+    const feito = await umaPorVez('aparelho', async () => {
+      const { error } = await supabase.rpc('definir_aparelhos_extras', { p_restaurante: r.id, p_extras: n });
+      if (error) { toast('Erro: ' + error.message, 'erro'); return false; }
+      trocarAparelhos(r.id, x => ({ ...x, aparelhos_extras: n }));
+      recalcularCobranca({ ...r, aparelhos_extras: n });
+      toast(`${r.nome}: ${plural(n, 'aparelho', 'aparelhos')} a mais.`, 'sucesso');
+      return true;
+    });
+    if (feito) await oferecerAjusteParcela(r, (n - extrasDe(r)) * ADICIONAL_APARELHO, n > extrasDe(r) ? 'somando o aparelho a mais' : 'tirando o aparelho a mais');
   };
 
   // ── Desconto combinado e cobrança à parte (M54) ─────────────────
@@ -693,7 +816,10 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
   const baixarAvulsa = async (r, a, pago) => {
     const ok = await confirm({
       titulo: pago ? 'Cobrança recebida' : 'Dispensar cobrança',
-      mensagem: `${a.descricao} — R$ ${fmtPreco(a.valor)}\n\n${pago ? 'Marcar como paga?' : 'O cliente deixa de ver esta cobrança.'}`,
+      // ⚠️ O saldo da impressora tirou as parcelas do Pix: dispensar a cobrança
+      // não as traz de volta, e a impressora ficava sem ninguém cobrar.
+      mensagem: `${a.descricao} — R$ ${fmtPreco(a.valor)}\n\n${pago ? 'Marcar como paga?' : 'O cliente deixa de ver esta cobrança.'}${!pago && /^Saldo da impressora/i.test(a.descricao || '')
+        ? '\n\nAs parcelas da impressora NÃO voltam para o Pix. Se ele vai continuar pagando, venda a impressora de novo com as parcelas que faltam.' : ''}`,
       confirmar: pago ? 'Recebi' : 'Dispensar', perigo: !pago,
     });
     if (!ok) return;
@@ -722,21 +848,30 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     if (!(parcelas >= 1 && parcelas <= 24)) { toast('Confira as parcelas (1 a 24).', 'aviso'); return; }
     const { valor, erro: valorErrado } = lerDinheiro(f.valor, 'o valor da parcela');
     if (valorErrado) { toast(valorErrado, 'aviso'); return; }
+    // ⚠️ DIZ QUANDO O DINHEIRO ENTRA (23/12/2026): a parcela vai junto do plano.
+    // Quem pagou o ano adiantado só vê o próximo Pix quando ele acabar, e a
+    // Aurum contava com R$ 60 por mês que ninguém ia pedir.
+    const pagoAte = aindaVale(r.assinatura_ate) ? r.assinatura_ate : null;
+    const quandoEntra = (parcelas === 1 ? 'A parcela entra no próximo pagamento do cliente' : `Uma parcela entra em cada um dos próximos ${parcelas} pagamentos do cliente`)
+      + (f.inicio > hoje() ? `, a partir de ${dataBR(f.inicio)}` : '')
+      + (pagoAte ? `. O plano dele está pago até ${dataBR(pagoAte)}` : '') + '.'
+      + (pagoAte && diasAte(pagoAte) > 45 ? ' Para receber antes, use "Cobrança à parte".' : '');
+    const travaPlano = Number(r.parcela_contrato) > 0 ? '' : `\n\nEnquanto a impressora estiver sendo paga, o plano dele fica no ${ROTULO_FORMA_IMP[f.forma]}.`;
     const ok = await confirm({
       titulo: 'Vender impressora',
-      mensagem: `${r.nome}\n\n${parcelas} × R$ ${fmtPreco(valor)} (${ROTULO_FORMA_IMP[f.forma]}) = R$ ${fmtPreco(parcelas * valor)}.\n\nA parcela entra no próximo Pix do cliente e, enquanto a impressora estiver sendo paga, o plano dele fica no ${ROTULO_FORMA_IMP[f.forma]}.`,
+      mensagem: `${r.nome}\n\n${parcelas} × R$ ${fmtPreco(valor)} (${ROTULO_FORMA_IMP[f.forma]}) = R$ ${fmtPreco(parcelas * valor)}.\n\n${quandoEntra}${travaPlano}`,
       confirmar: 'Vender',
     });
     if (!ok) return;
     await umaPorVez('impressora', async () => {
       const { data, error } = await supabase.rpc('adicionar_impressora', {
         p_restaurante: r.id, p_forma: f.forma, p_parcelas: parcelas, p_valor_parcela: valor,
-        p_inicio: f.inicio || null, p_unidade: f.unidade || null, p_observacao: f.obs || null,
+        p_inicio: f.inicio || hoje(), p_unidade: f.unidade || null, p_observacao: f.obs || null,
       });
       if (error || !data) { toast('Não lançou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
       setImpressoras(prev => ({ ...prev, [r.id]: [...(prev[r.id] || []), data] }));
       setImpForm(null);
-      toast('Impressora lançada: a parcela entra no próximo Pix do cliente.', 'sucesso');
+      toast(f.inicio > hoje() ? `Impressora lançada: a parcela entra no Pix a partir de ${dataBR(f.inicio)}.` : 'Impressora lançada: a parcela entra no próximo Pix do cliente.', 'sucesso');
     });
   };
   const cobrarSaldoImpressora = async (r, i) => {
@@ -751,8 +886,9 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     if (error) { toast('Não cobrou: ' + error.message, 'erro'); return; }
     setImpressoras(prev => ({ ...prev, [r.id]: (prev[r.id] || []).map(x => (x.id === i.id ? { ...x, saldo_cobrado_em: new Date().toISOString() } : x)) }));
     // a cobrança à parte nova aparece na lista do cartão
-    const { data: avs } = await supabase.rpc('cobrancas_avulsas_admin');
-    setAvulsas(prev => ({ ...prev, [r.id]: (avs || []).filter(a => a.restaurante_id === r.id) }));
+    const { data: avs, error: eAvs } = await supabase.rpc('cobrancas_avulsas_admin');
+    if (eAvs || !avs) setFaltou(prev => [...new Set([...prev, 'as cobranças à parte'])]);
+    else setAvulsas(prev => ({ ...prev, [r.id]: avs.filter(a => a.restaurante_id === r.id) }));
     toast(`Saldo de R$ ${fmtPreco(saldo)} lançado como cobrança à parte.`, 'sucesso');
   };
   const corrigirParcelasImpressora = async (r, i) => {
@@ -808,6 +944,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
       setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x,
         desconto_tipo: data.desconto_tipo, desconto_valor: data.desconto_valor,
         desconto_ate: data.desconto_ate, desconto_motivo: data.desconto_motivo } : x)));
+      recalcularCobranca({ ...r, ...data });
       setDescontoForm(null);
       toast(remover ? 'Desconto removido.' : 'Desconto salvo: o cliente já vê os preços com ele.', 'sucesso');
     });
@@ -843,12 +980,13 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     toast(e.regime === 'pagante' ? 'Voltou a ser conta paga.' : `Agora é conta de ${e.regime}.`, 'sucesso');
   };
 
-  const dispensarAviso = async (r) => {
+  const dispensarAviso = (r) => umaPorVez('aviso', async () => {
+    if (await contaMudou(r, r, ['aviso_pagamento_em'], 'Veja o aviso que está valendo.')) return;
     const { error } = await supabase.rpc('limpar_aviso_pagamento', { p_restaurante: r.id });
     if (error) { toast('Erro: ' + error.message, 'erro'); return; }
     setRestaurantes(prev => prev.map(x => x.id === r.id ? { ...x, aviso_pagamento_em: null, aviso_pagamento_plano: null } : x));
     toast('Aviso dispensado.', 'sucesso');
-  };
+  });
 
   // Upgrade/downgrade comercial. É a troca de UMA coluna: nada é copiado,
   // movido ou apagado, porque o plano Etiquetas grava nas mesmas chaves que o
@@ -885,16 +1023,16 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
   };
 
   // ⚠️ "ZERAR" TIRA A DATA DO TESTE, e o efeito depende do resto da conta —
-  // por isso a confirmação diz qual é. Sem assinatura nem cortesia, a conta
-  // volta a "aguardando liberação" e o cliente perde o acesso NA HORA.
+  // por isso a confirmação diz qual é. ⚠️ Quem responde é a MESMA régua do app
+  // (23/12/2026): a cortesia que já acabou contava como acesso, e a pergunta
+  // dizia "continua com acesso" para quem ia ficar de fora.
   const zerarTeste = async (r) => {
-    const semOutraCobertura = !aindaVale(r.assinatura_ate, Date.now())
-      && (r.regime || 'pagante') === 'pagante';
+    const semOutraCobertura = !statusRestaurante({ ...r, teste_ate: null }, Date.now()).ok;
     const ok = await confirm({
       titulo: 'Zerar teste grátis',
       mensagem: `Zerar o teste de "${r.nome}"?\n\nO teste acaba agora.`
         + (semOutraCobertura
-          ? ' Como a conta não tem assinatura em dia nem cortesia, o cliente perde o acesso na hora e a conta volta a ficar aguardando liberação.'
+          ? ' Como a conta não tem assinatura em dia nem cortesia valendo, o cliente perde o acesso na hora.'
           : ' A conta continua com acesso pela assinatura ou cortesia que já tem.')
         + '\n\nDá para liberar um teste novo depois, com os dias que quiser.',
       confirmar: 'Zerar teste',
@@ -926,19 +1064,21 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     const paraEtiquetas = novo === 'etiquetas';
     // o valor do mês muda junto (com os aparelhos a mais pagos, M64)
     const extras = extrasDe(r);
-    const mes = `R$ ${fmtPreco(mensalComAparelhos(novo, extras))}/mês${extras ? `, com ${plural(extras, 'aparelho', 'aparelhos')} a mais` : ''}`;
+    const mes = frasDoMes(r, extras, novo) + (extras ? ` A conta tem ${plural(extras, 'aparelho', 'aparelhos')} a mais.` : '');
     const ok = await confirm({
       titulo: paraEtiquetas ? 'Mudar para Aurum Etiquetas' : 'Mudar para Aurum Cozinha Pro',
       mensagem: paraEtiquetas
-        ? `"${r.nome}" passa a ver só as telas de etiqueta (${mes}).\n\nNENHUM dado é apagado: o estoque, as compras e o histórico continuam no banco e reaparecem inteiros se você voltar para o plano completo.`
-        : `"${r.nome}" passa a ver o app inteiro (${mes}).\n\nOs itens e as etiquetas que ele já cadastrou continuam onde estão — aparecem na Cozinha de Produção.`,
+        ? `"${r.nome}" passa a ver só as telas de etiqueta. ${mes}\n\nNENHUM dado é apagado: o estoque, as compras e o histórico continuam no banco e reaparecem inteiros se você voltar para o plano completo.`
+        : `"${r.nome}" passa a ver o app inteiro. ${mes}\n\nOs itens e as etiquetas que ele já cadastrou continuam onde estão — aparecem na Cozinha de Produção.`,
       confirmar: paraEtiquetas ? 'Mudar para Etiquetas' : 'Mudar para Cozinha Pro',
     });
     if (!ok) return;
     const { error } = await supabase.rpc('definir_produto', { p_restaurante: r.id, p_produto: novo });
     if (error) { toast('Erro: ' + error.message, 'erro'); return; }
     setRestaurantes(prev => prev.map(x => x.id === r.id ? { ...x, produto: novo } : x));
+    recalcularCobranca({ ...r, produto: novo });
     toast(`"${r.nome}" agora é ${paraEtiquetas ? 'Aurum Etiquetas' : 'Aurum Cozinha Pro'}.`, 'sucesso');
+    await oferecerAjusteParcela(r, mensalComAparelhos(novo, extras) - mensalComAparelhos(atual, extras), 'pela diferença de preço entre os planos', 'o contrato muda junto com o plano');
   };
 
   // ⚠️ RENOMEAR É COISA DA AURUM, não do cliente. O nome sai IMPRESSO no
@@ -1217,14 +1357,17 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
   // "resolvido", e ele nunca ficava sabendo de nada. Do lado dele o botão
   // Ajuda parecia um buraco — escreveu, sumiu. A resposta volta pelo mesmo
   // lugar e ele vê um aviso quando chega.
-  const responder = async (fb) => {
+  const responder = (fb) => {
     const txt = (respondendo?.texto || '').trim();
-    if (!txt) { toast('Escreva a resposta.', 'aviso'); return; }
-    const { error } = await supabase.rpc('responder_feedback', { p_id: fb.id, p_resposta: txt });
-    if (error) { toast('Erro: ' + error.message, 'erro'); return; }
-    setRespondendo(null);
-    toast('Resposta enviada ao cliente.', 'sucesso');
-    carregarFeedback();
+    if (!txt) { toast('Escreva a resposta.', 'aviso'); return undefined; }
+    return umaPorVez('mensagem', async () => {
+      if (await clienteEscreveu(fb, respondendo.falas ?? falasDoCliente(fb))) return;
+      const { error } = await supabase.rpc('responder_feedback', { p_id: fb.id, p_resposta: txt });
+      if (error) { toast('Erro: ' + error.message, 'erro'); return; }
+      setRespondendo(null);
+      toast('Resposta enviada ao cliente.', 'sucesso');
+      carregarFeedback();
+    });
   };
 
   // ⚠️ CAMPO EM BRANCO NÃO APAGA. A função no banco trata null como "não
@@ -1368,6 +1511,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
   };
 
   const salvarNotas = async (r) => {
+    if (faltou.includes('as notas internas')) { toast('As notas não carregaram: salvar agora apagaria a que está guardada. Toque em "Tentar de novo", no alto da tela.', 'aviso', { duracao: 8000 }); return; }
     const { error } = await supabase.rpc('salvar_notas_admin', { p_restaurante: r.id, p_notas: notasLocal[r.id] || '' });
     if (error) { toast('Erro ao salvar notas: ' + error.message, 'erro'); return; }
     toast('Notas salvas (só você vê).', 'sucesso');
@@ -1396,6 +1540,18 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
           <p className="text-xs text-white/80 mt-0.5 break-words">Logado como {sessao.email}</p>
         </div>
 
+        {/* ⚠️ O QUE NÃO CARREGOU, COM NOME (23/12/2026): a tela seguia sem dizer
+            nada, e o valor a conferir saía sem a parcela da impressora. */}
+        {!carregando && (erro || faltou.length > 0) && (
+          <div role="alert" className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-2">
+            <p className="text-sm font-bold text-red-700">{erro ? 'Não consegui carregar as contas' : `Não carregou: ${faltou.join(', ')}`}</p>
+            <p className="text-xs text-red-700">
+              {erro || (faltou.some(x => ENTRAM_NO_VALOR.includes(x)) ? 'Os valores a conferir podem estar incompletos.' : 'O resto do painel está certo.')}
+            </p>
+            <button onClick={() => { carregar(); if (erro) carregarFeedback(); }} className="text-xs font-bold text-red-700 border border-red-300 rounded-lg px-3 min-h-11 bg-white">Tentar de novo</button>
+          </div>
+        )}
+
         {/* ══ A FILA DO DIA ══════════════════════════════════════════
             ⚠️ VEM ANTES DE TUDO, e some sozinha quando está vazia. É a única
             parte do painel que responde "o que eu preciso fazer agora": o
@@ -1409,7 +1565,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
               </p>
             </div>
             <div className="divide-y divide-gray-100">
-              {fila.map(({ r, tipo, feedback, aparelho }) => {
+              {fila.map(({ r, tipo, quando, feedback, aparelho }) => {
                 const aviso = tipo === 'aviso' ? avisoDe(r) : null;
                 return (
                   <button key={`${tipo}-${feedback?.id || aparelho?.id || r.id}`}
@@ -1436,7 +1592,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                           {' · '}{dataBRHora(aparelho?.pedido_em)}
                         </>}
                         {tipo === 'teste' && <>Teste acabando: {plural(statusRestaurante(r).diasRestantes, 'dia', 'dias')}</>}
-                        {tipo === 'vencido' && <>Vencido desde {dataBR(r.assinatura_ate)}</>}
+                        {tipo === 'vencido' && <>Sem acesso desde {dataBR(new Date(quando).toISOString())}</>}
                         {tipo === 'atraso' && <>
                           Contrato em atraso há {plural(statusRestaurante(r).diasAtraso, 'dia', 'dias')}
                           {encargos[r.id] ? ' — juros já lançados' : ' — cobrar juros'}
@@ -1513,17 +1669,6 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
             ))}
           </div>
         </div>
-
-        {/* Erro de RLS */}
-        {erro && (
-          <div className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-3">
-            <p className="text-sm font-bold text-red-700">Sem acesso aos dados ({erro})</p>
-            <p className="text-xs text-red-600">
-              Confira no README a ordem dos scripts SQL (migrations 1–11) e as policies do super-admin
-              (a conta da Aurum, com a verificação em duas etapas) no Supabase.
-            </p>
-          </div>
-        )}
 
         {/* Feedback dos clientes (bug/sugestão)
             SEMPRE renderizado. Antes era `feedbacks.length > 0 && ...`: lista
@@ -1615,7 +1760,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                           a Aurum escreveu esconderia justamente o que ele disse
                           depois — e a decisão de reabrir ou encerrar depende
                           disso. */}
-                      {Array.isArray(fb.mensagens) && fb.mensagens.length > 0 && respondendo?.id !== fb.id && (
+                      {Array.isArray(fb.mensagens) && fb.mensagens.length > 0 && (
                         <div className="mt-2 space-y-1.5">
                           {fb.mensagens.map((m, i) => (
                             <div key={i} className={`rounded-lg px-2.5 py-2 ${m.de === 'aurum' ? 'bg-polo-beige' : 'bg-gray-100'}`}>
@@ -1640,12 +1785,12 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                         <div className="mt-2 space-y-2">
                           <textarea rows={3} autoFocus value={respondendo.texto} maxLength={4000}
                             aria-label="Resposta ao cliente"
-                            onChange={e => setRespondendo({ id: fb.id, texto: e.target.value })}
+                            onChange={e => setRespondendo(v => ({ ...v, id: fb.id, texto: e.target.value }))}
                             placeholder="O cliente lê isto dentro do app, em Ajuda → Conversa."
                             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs text-gray-900" />
                           <div className="flex gap-2">
-                            <button onClick={() => responder(fb)}
-                              className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-3 min-h-11">Enviar resposta</button>
+                            <button onClick={() => responder(fb)} disabled={!!gravando}
+                              className="text-xs font-bold bg-polo-navy text-polo-gold rounded-lg px-3 min-h-11 disabled:opacity-50">Enviar resposta</button>
                             <button onClick={() => setRespondendo(null)}
                               className="min-h-11 text-xs text-gray-600 px-2">Cancelar</button>
                           </div>
@@ -1672,7 +1817,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                               Abrir o cliente
                             </button>
                           )}
-                          <button onClick={() => setRespondendo({ id: fb.id, texto: '' })}
+                          <button onClick={() => setRespondendo({ id: fb.id, texto: '', falas: falasDoCliente(fb) })}
                             className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 min-h-11">
                             {Array.isArray(fb.mensagens) && fb.mensagens.length ? 'Responder de novo' : 'Responder'}
                           </button>
@@ -2029,8 +2174,8 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                           </span>
                           <span className="flex items-center gap-2 flex-shrink-0">
                             {a.pedido_em ? (<>
-                              <button onClick={() => confirmarAparelho(r, a)}
-                                className="text-xs font-bold text-polo-gold bg-polo-navy rounded-lg px-2.5 min-h-11">Confirmar Pix</button>
+                              <button onClick={() => confirmarAparelho(r, a)} disabled={!!gravando}
+                                className="text-xs font-bold text-polo-gold bg-polo-navy rounded-lg px-2.5 min-h-11 disabled:opacity-50">Confirmar Pix</button>
                               <button onClick={() => dispensarAparelho(r, a)}
                                 className="text-xs font-semibold text-gray-600 underline underline-offset-2 min-h-11">dispensar</button>
                             </>) : (
@@ -2045,11 +2190,11 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                     {inclusos != null && (
                       <div className="flex items-center gap-2">
                         <span className="text-xs text-gray-600">Aparelhos a mais pagos:</span>
-                        <button onClick={() => mudarExtras(r, extras - 1)} disabled={extras <= 0}
+                        <button onClick={() => mudarExtras(r, extras - 1)} disabled={extras <= 0 || !!gravando}
                           aria-label={`Tirar um aparelho a mais: ${r.nome}`}
                           className="min-w-11 min-h-11 rounded-lg border border-gray-300 text-polo-navy font-bold disabled:opacity-40">−</button>
                         <strong className="text-sm text-polo-navy tabular-nums w-6 text-center">{extras}</strong>
-                        <button onClick={() => mudarExtras(r, extras + 1)}
+                        <button onClick={() => mudarExtras(r, extras + 1)} disabled={!!gravando}
                           aria-label={`Pôr um aparelho a mais: ${r.nome}`}
                           className="min-w-11 min-h-11 rounded-lg border border-gray-300 text-polo-navy font-bold">+</button>
                       </div>
@@ -2171,7 +2316,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                       <div key={i.id} className="bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 space-y-1">
                         <p className="text-xs text-gray-700">
                           <strong className="text-polo-navy">{i.parcelas} × R$ {fmtPreco(i.valor_parcela)}</strong> ({ROTULO_FORMA_IMP[i.forma]})
-                          {' '}· desde {dataBR(i.inicio)}
+                          {' '}· {i.inicio > hoje() ? 'a partir de' : 'desde'} {dataBR(i.inicio)}
                           {' '}· {impressoraEmPagamento(i)
                             ? <>pagas {i.parcelas_pagas} de {i.parcelas} · falta <strong>R$ {fmtPreco(saldoDaImpressora(i))}</strong></>
                             : i.saldo_cobrado_em ? `saldo cobrado à parte em ${dataBR(i.saldo_cobrado_em)}`
@@ -2229,7 +2374,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                           </label>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
-                          <label className="text-xs text-gray-600">Início (opcional)
+                          <label className="text-xs text-gray-600">Cobrar a partir de (opcional)
                             <input type="date" value={impForm.inicio} aria-label="Início do pagamento da impressora"
                               onChange={e => setImpForm(v => ({ ...v, inicio: e.target.value }))}
                               className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm bg-white" />
@@ -2478,6 +2623,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                               {cortesia ? 'Conta em cortesia: sem juros de atraso enquanto durar.'
                                 : emDia ? `Em dia — a próxima parcela vence em ${dataBR(r.assinatura_ate)}.`
                                 : st.tipo === 'atraso' ? `Em atraso — o acesso será suspenso em ${dataBR(st.suspendeEm)} se não pagar.`
+                                : st.tipo === 'teste' ? `Em teste até ${dataBR(r.teste_ate)}. A 1ª parcela é depois disso.`
+                                : st.tipo === 'bloqueado' ? 'A conta está suspensa.'
+                                : !r.assinatura_ate ? 'Nenhuma parcela registrada ainda.'
                                 : 'Em atraso há mais de 10 dias — o acesso está suspenso.'}
                             </p>
                           </div>
@@ -2925,8 +3073,8 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                     <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Cortesia (dias avulsos)</p>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {[7, 14, 30, 90].map(d => (
-                        <button key={d} onClick={() => liberarDias(r, d)}
-                          className="text-xs font-bold text-polo-navy border border-polo-navy rounded-lg px-2.5 min-h-11">
+                        <button key={d} onClick={() => liberarDias(r, d)} disabled={!!gravando}
+                          className="text-xs font-bold text-polo-navy border border-polo-navy rounded-lg px-2.5 min-h-11 disabled:opacity-50">
                           +{d}d
                         </button>
                       ))}

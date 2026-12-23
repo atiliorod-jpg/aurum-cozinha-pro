@@ -71,6 +71,7 @@ export function ResumoDoPlano() {
     : st.tipo === 'isento' ? 'sem cobrança'
     : st.tipo === 'cortesia' ? 'cortesia'
     : st.tipo === 'aguardando' ? 'aguardando liberação'
+    : st.tipo === 'indeterminado' ? 'situação indisponível'
     : 'assinatura vencida';
   const valor = parcela ? brl(parcela) : brl(mensalCombinado(prod.id, extras, sessao?.desconto));
   // ⚠️ REDESIGN (26/11/2026): a faixa azul-marinho com o botão dourado. O

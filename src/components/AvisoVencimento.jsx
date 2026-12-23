@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../store/AuthContext';
-import { statusAssinatura } from '../utils/assinatura';
+import { statusAssinatura, diasAte } from '../utils/assinatura';
 import Icon from './Icons';
 import { hoje } from '../utils/formatters';
 
@@ -28,10 +28,9 @@ export default function AvisoVencimento() {
   const st = statusAssinatura(sessao, agora);
   // vencido já mostra a tela de bloqueio; aqui só avisamos quando está PERTO de vencer
   if (st.tipo !== 'teste' && st.tipo !== 'assinatura') return null;
-  const dias = st.tipo === 'teste'
-    ? st.diasRestantes
-    : Math.ceil((st.ate - agora) / 86400000);
-  if (dias == null || dias < 0 || dias > 3) return null;
+  // dias de CALENDÁRIO: no próprio dia é "vence hoje" (ver diasAte)
+  const dias = diasAte(st.ate, agora);
+  if (dias > 3) return null;
   if (dispensadoEm === hojeStr()) return null;
 
   const dispensar = () => {

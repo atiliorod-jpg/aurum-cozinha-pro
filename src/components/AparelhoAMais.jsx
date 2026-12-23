@@ -32,7 +32,7 @@ export default function AparelhoAMais({ aoSair }) {
     sessao, aparelho, conferirAparelho, pedirAparelhoExtra, listarAparelhos, removerAparelho,
     abrirAdministracao, administracaoAberta,
   } = useAuth();
-  const { toast } = useUI();
+  const { toast, confirm } = useUI();
   const limite = aparelho?.limite || 3;
   const pediu = !!aparelho?.pedido_em;
   const valor = fmtPreco(ADICIONAL_APARELHO);
@@ -71,6 +71,21 @@ export default function AparelhoAMais({ aoSair }) {
     setEnviando(false);
     if (erro) { toast(erro, 'erro'); return; }
     toast('Aviso enviado. Mande o comprovante no WhatsApp.', 'sucesso', { duracao: 6000 });
+  };
+
+  // ⚠️ SAIR APAGA O AVISO DO PIX (23/12/2026): o banco tira da conta o aparelho
+  // que sai, e o "já paguei" dele vai junto. Quem saía para "tentar de novo"
+  // sumia da fila da Aurum e, ao voltar, via o Pix de R$ 20 outra vez.
+  const sair = async () => {
+    if (pediu) {
+      const ok = await confirm({
+        titulo: 'Sair e perder o aviso?',
+        mensagem: `Você avisou o Pix de R$ ${valor}. Se sair agora, a Aurum deixa de ver esse aviso, e a tela pede o Pix de novo quando você voltar.\n\nNão precisa sair: este aparelho entra sozinho quando a Aurum confirmar.`,
+        confirmar: 'Sair mesmo assim', cancelar: 'Esperar aqui', perigo: true,
+      });
+      if (!ok) return;
+    }
+    aoSair();
   };
 
   const conferir = async () => {
@@ -198,7 +213,7 @@ export default function AparelhoAMais({ aoSair }) {
           </section>
         </>)}
 
-        <button onClick={aoSair} className="w-full min-h-11 text-sm font-semibold text-gray-600">Sair desta conta</button>
+        <button onClick={sair} className="w-full min-h-11 text-sm font-semibold text-gray-600">Sair desta conta</button>
       </div>
     </div>
   );

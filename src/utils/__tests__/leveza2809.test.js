@@ -11,7 +11,7 @@ const app = ler('../../store/AppContext.jsx');
 describe('menos idas ao banco', () => {
   it('painel: uma consulta para os usuários de todos os clientes (sem N+1)', () => {
     const adm = ler('../../pages/Admin.jsx');
-    expect(adm).toMatch(/await buscarTodas\(\(\) => supabase\.rpc\('usuarios_de_todos_restaurantes'\)\)/);
+    expect(adm).toMatch(/buscarTodas\(\(\) => supabase\.rpc\('usuarios_de_todos_restaurantes'\)\)/);
     expect(ler('../../lib/migration57_leveza.sql')).toMatch(/order by p\.restaurante_id, p\.cargo, p\.nome, p\.id;/);
   });
 

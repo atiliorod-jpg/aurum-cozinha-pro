@@ -73,7 +73,7 @@ const RECURSOS_POR_PRODUTO = {
 };
 
 export default function Pagamento() {
-  const { sessao, avisarPagamento, aparelho, conferirAparelho } = useAuth();
+  const { sessao, avisarPagamento, aparelho, conferirAparelho, reconfirmar } = useAuth();
   const { toast } = useUI();
   const st = statusAssinatura(sessao);
 
@@ -85,7 +85,10 @@ export default function Pagamento() {
   // QR já sai com a soma. As unidades (outro CNPJ) saíram do app no mesmo dia.
   // ⚠️ CONFERE NA REDE AO ABRIR: uma vaga paga confirmada pela Aurum de manhã
   // tem de estar no QR à tarde, senão o valor não bate com o do painel.
-  useEffect(() => { conferirAparelho(); }, [conferirAparelho]);
+  // ⚠️ E A CONTA TAMBÉM (23/12/2026): o desconto e o contrato que a Aurum
+  // registra só chegavam em até 15 minutos, e o cliente pagava o preço cheio
+  // com o painel dizendo "ele já vê os preços novos".
+  useEffect(() => { conferirAparelho(); reconfirmar?.(); }, [conferirAparelho, reconfirmar]);
   const extras = Number(aparelho?.extras) || 0;
   const inclusos = aparelhosInclusos(prod.id);
   // desconto combinado com a Aurum (M54) — vale até a data, se houver
@@ -132,7 +135,10 @@ export default function Pagamento() {
   const valorEncargo = Number(encargo?.valor) || 0;
   const valorSistema = parcela || precoPlano(plano, prod.id, extras, desconto);
   const valor = Math.round((valorSistema + imp.total + valorEncargo) * 100) / 100;
-  const brcode = PIX_CHAVE
+  // ⚠️ SEM A CONTA LIDA NÃO HÁ PIX (23/12/2026): plano, contrato e desconto
+  // vazios viravam o preço do Cozinha Pro no QR de quem paga o Etiquetas.
+  const contaLida = sessao?.assinaturaLida !== false;
+  const brcode = PIX_CHAVE && contaLida
     ? montarPixBRCode({ chave: PIX_CHAVE, nome: PIX_NOME, cidade: PIX_CIDADE, valor, txid: plano.id.toUpperCase() })
     : '';
 
@@ -140,6 +146,7 @@ export default function Pagamento() {
   const [avisando, setAvisando] = useState(false);
   const [confirmando, setConfirmando] = useState(false); // revela o campo do nome
   const [nomePagador, setNomePagador] = useState('');
+  const [semAviso, setSemAviso] = useState(false); // o aviso não entrou: o comprovante é que avisa
   const [wppPronto, setWppPronto] = useState(''); // link do comprovante, se o pop-up for bloqueado
 
   // ⚠️ INDIQUE E GANHE (pedido do dono, 10/09/2026). A indicação viaja DENTRO
@@ -176,7 +183,17 @@ export default function Pagamento() {
     const url = linkWpp(parcela ? 'a parcela do contrato' : `o plano ${plano.label}`, valor, nomePagador.trim(), sessao?.restauranteNome, prod.label, imp.total > 0);
     const erro = await avisarPagamento(plano.id, nomePagador.trim());
     setAvisando(false);
-    if (erro) { toast('Não registrou o aviso: ' + erro, 'erro'); return; }
+    // ⚠️ O COMPROVANTE SAI DE QUALQUER JEITO (23/12/2026). Cabe um aviso por vez
+    // na conta: quem pagava a cobrança à parte e, em seguida, o plano ouvia
+    // "você já avisou há pouco" e ficava sem o botão do WhatsApp — com o
+    // dinheiro enviado e ninguém sabendo. Aqui o WhatsApp é o aviso.
+    if (erro) {
+      toast(`O aviso não entrou (${erro.replace(/\.$/, '')}). Mande o comprovante pelo WhatsApp.`, 'aviso', { duracao: 8000 });
+      setSemAviso(true);
+      setWppPronto(url);
+      return;
+    }
+    setSemAviso(false);
     toast('Recebemos seu aviso! Agora mande o comprovante no WhatsApp.', 'sucesso', { duracao: 6000 });
     // Guarda o link e mostra um botão: o navegador do celular BLOQUEIA
     // window.open chamado depois de um await (perdeu o gesto do usuário), e o
@@ -344,7 +361,13 @@ export default function Pagamento() {
       )}
 
       {/* Pagamento por Pix */}
-      {PIX_CHAVE ? (
+      {!contaLida ? (
+        <div className="border-2 border-amber-300 bg-amber-50 rounded-2xl p-5 mb-5 space-y-3">
+          <p className="text-sm text-amber-900">Não consegui ler o seu plano agora, por isso o Pix não aparece. Veja a conexão.</p>
+          <button onClick={() => { conferirAparelho(); reconfirmar?.(); }}
+            className="w-full bg-polo-navy text-polo-gold font-bold min-h-11 rounded-xl text-sm">Tentar de novo</button>
+        </div>
+      ) : PIX_CHAVE ? (
         <div className="border-2 border-polo-gold bg-white rounded-2xl p-5 mb-5">
           <p className="font-bold text-polo-navy">Pague por Pix — {brl(valor)}</p>
           <p className="text-xs text-gray-500 mt-0.5 mb-3">
@@ -376,7 +399,8 @@ export default function Pagamento() {
           {wppPronto ? (
             <div className="mt-3 bg-green-50 border border-green-300 rounded-xl p-3">
               <p className="text-xs text-green-800 mb-2">
-                Aviso registrado. Agora <strong>envie o comprovante</strong> para a equipe confirmar:
+                {semAviso ? <><strong>Envie o comprovante</strong>: é por ele que a equipe vai saber deste pagamento.</>
+                  : <>Aviso registrado. Agora <strong>envie o comprovante</strong> para a equipe confirmar:</>}
               </p>
               <a href={wppPronto} target="_blank" rel="noopener noreferrer"
                 className="block w-full bg-green-600 text-white font-bold py-3 rounded-xl text-sm text-center">
