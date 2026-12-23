@@ -6,6 +6,7 @@ import { useApp } from '../store/AppContext';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
 import { supabase } from '../lib/supabase';
+import { buscarTodas } from '../lib/paginar';
 import { hoje, fmtData } from '../utils/formatters';
 import { produtoAtivo, soEtiquetas as ehSoEtiquetas } from '../utils/produto';
 import { temUnidadesExtras, opcoesDeUnidade, nomeDaUnidade } from '../utils/unidades';
@@ -101,7 +102,14 @@ export default function RelatorioEtiquetas() {
     const fim = (linhas, erro) => { if (vivo) setResposta({ chave, linhas, erro }); };
     // `p_restaurante` só é ouvido pelo banco quando quem pede é o super-admin
     // (modo suporte); para a própria casa ele é ignorado — ver M43.
-    supabase.rpc('relatorio_etiquetas', { p_de: anterior.de, p_ate: periodo.ate, p_restaurante: rid })
+    // ⚠️ EM PÁGINAS (23/12/2026): vem uma linha por dia, item e pessoa, e o
+    // Supabase entrega no máximo 1.000 por resposta, sem avisar. Nos dois meses
+    // da comparação, uma casa com 30 linhas por dia passava disso, e o que sumia
+    // eram os dias MAIS NOVOS. A ordem por todas as colunas do agrupamento é o
+    // que impede uma página de repetir ou pular linha.
+    buscarTodas(() => supabase
+      .rpc('relatorio_etiquetas', { p_de: anterior.de, p_ate: periodo.ate, p_restaurante: rid })
+      .order('dia').order('item').order('responsavel').order('reimpressao').order('unidade_id'))
       .then(({ data, error }) => fim(error ? [] : (data || []), error ? (error.message || 'erro') : ''))
       .catch((e) => fim([], e?.message || 'erro'));
     return () => { vivo = false; };

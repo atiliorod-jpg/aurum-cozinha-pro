@@ -112,6 +112,15 @@ const ALCANCAVEL = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+// ⚠️ SÓ A JANELA DE CIMA OUVE O TECLADO (23/12/2026). Com a pergunta "Remover
+// este item?" aberta sobre a ficha, as duas janelas escutavam no mesmo lugar, e
+// a de baixo ouvia PRIMEIRO (abriu antes): um Esc fechava as duas e perdia o que
+// foi digitado na ficha, e o Tab voltava sempre para o "Cancelar" — pelo
+// teclado, ninguém chegava ao "Remover". `stopPropagation` não resolve: ele não
+// cala outro ouvinte do MESMO elemento.
+const abertas = []; // na ordem em que abriram
+const aDeCima = () => abertas.reduce((topo, j) => (!topo || j.camada >= topo.camada ? j : topo), null);
+
 function focaveis(raiz) {
   if (!raiz) return [];
   return Array.from(raiz.querySelectorAll(ALCANCAVEL))
@@ -184,7 +193,11 @@ export default function Dialogo({
       (primeiro || painel.current)?.focus();
     }
 
+    const eu = { camada };
+    abertas.push(eu);
+
     const naTecla = (e) => {
+      if (aDeCima() !== eu) return;
       if (e.key === 'Escape') { e.stopPropagation(); aoFechar?.(); return; }
       if (e.key !== 'Tab') return;
       const lista = focaveis(painel.current);
@@ -199,12 +212,12 @@ export default function Dialogo({
       else if (!e.shiftKey && atual === ultimo) { e.preventDefault(); primeiro.focus(); }
     };
 
-    // Na fase de CAPTURA: dois diálogos empilhados (a ficha do item abre um
-    // confirmar por cima) receberiam o Escape nos dois ouvintes e fechariam
-    // os dois de uma vez. O de cima captura primeiro e corta a propagação.
+    // Na fase de CAPTURA, para o Escape não chegar aos ouvintes das telas (a de
+    // imprimir e a ficha do item também fecham com ele).
     document.addEventListener('keydown', naTecla, true);
     return () => {
       document.removeEventListener('keydown', naTecla, true);
+      abertas.splice(abertas.indexOf(eu), 1);
       // Só devolve o foco se o elemento ainda existir: quem abriu pode ter
       // sido removido da tela pela própria ação (apagar um item, por exemplo),
       // e focar um nó órfão joga o foco no <body> — de novo o topo da página.
