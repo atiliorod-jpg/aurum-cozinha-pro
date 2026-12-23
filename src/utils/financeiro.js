@@ -13,36 +13,32 @@
 // Por isso `custoUnitario` devolve null quando não dá para converter, e quem
 // soma precisa dizer na tela o que ficou de fora.
 
-import { controlaEstoque } from './itens.js';
+import { controlaEstoque, fatorDeConversao } from './itens.js';
 
 /** Converte o custo da unidade da COMPRA para a unidade do ESTOQUE. */
 export function custoUnitario(produto, registro) {
   if (!produto || !registro) return null;
   const custo = Number(registro.custo);
   if (!Number.isFinite(custo) || custo <= 0) return null;
+  // sem unidade anotada não dá para saber do que é o custo
+  if (!String(registro.unidade || '').trim() || !String(produto.unidade || '').trim()) return null;
 
-  const daCompra = String(registro.unidade || '').trim().toLowerCase();
-  const doEstoque = String(produto.unidade || '').trim().toLowerCase();
-  if (!daCompra || !doEstoque) return null;
-
-  if (daCompra === doEstoque) return custo;
-
-  // Único caso convertível com o que o catálogo já guarda: comprado a granel
-  // (kg) e estocado por peça, com o peso da peça cadastrado em gramas.
-  const peso = Number(produto.pesoUnidade);
-  if (daCompra === 'kg' && doEstoque === 'unid' && Number.isFinite(peso) && peso > 0) {
-    return custo * (peso / 1000);
-  }
-  if (daCompra === 'unid' && doEstoque === 'kg' && Number.isFinite(peso) && peso > 0) {
-    return custo / (peso / 1000);
-  }
-
-  // Litro x quilo exigiria densidade, que o app não guarda. Devolver um número
-  // aqui seria inventar dado.
-  return null;
+  // Comprado a granel (kg) e contado em gramas ou por peça, pelo peso dela.
+  // Caixa não tem tamanho fixo, e litro x quilo exigiria densidade: aí volta
+  // null, porque devolver um número seria inventar dado.
+  const cabem = fatorDeConversao(produto.unidade, registro.unidade, produto.pesoUnidade);
+  return cabem == null ? null : custo * cabem;
 }
 
 const arred2 = (n) => Math.round(n * 100) / 100;
+// ⚠️ O CUSTO DE UMA UNIDADE GUARDA SEIS CASAS (22/12/2026): em centavos, o
+// grama de R$ 0,004 virava zero e a compra saía sem custo.
+const arred6 = (n) => Math.round(n * 1e6) / 1e6;
+
+/** O custo de UMA unidade na tela: abaixo de 10 centavos, com quatro casas ("R$ 0,0042" o grama). */
+export const custoEmReais = (v) => (Number(v) || 0).toLocaleString('pt-BR', {
+  style: 'currency', currency: 'BRL', maximumFractionDigits: v < 0.1 ? 4 : 2,
+});
 
 /**
  * Quanto há parado na prateleira, em R$.
@@ -118,9 +114,10 @@ export function custoDosRegistros(registros, produtos, precos, { de, ate, compra
   const porProduto = {};
   let semCusto = 0;
 
-  const somar = (produtoId, quantidade) => {
+  // a perda diz a própria unidade; saída e entrada vão na do item
+  const somar = (produtoId, quantidade, unidade) => {
     const p = porId.get(produtoId);
-    const unit = custoUnitario(p, precos?.[produtoId]);
+    const unit = custoUnitario(p && unidade ? { ...p, unidade } : p, precos?.[produtoId]);
     const qtd = Number(quantidade) || 0;
     if (!p || unit == null || qtd <= 0) { if (qtd > 0) semCusto++; return; }
     const valor = arred2(qtd * unit);
@@ -133,26 +130,18 @@ export function custoDosRegistros(registros, produtos, precos, { de, ate, compra
     if (de && r.data && r.data < de) return;
     if (ate && r.data && r.data > ate) return;
     if (Array.isArray(r.itens) && r.itens.length) r.itens.forEach(i => somar(i.produtoId, i.quantidade));
-    else if (r.produtoId) somar(r.produtoId, r.quantidade);
+    else if (r.produtoId) somar(r.produtoId, r.quantidade, r.unidade);
     else {
       // Perda no RECEBIMENTO nunca tem produtoId: OrigemCorrecao limpa o campo
-      // e o formulário troca o seletor de produto pelo de COMPRA. Ela caía fora
-      // dos dois ramos acima — não somava e nem contava como "sem custo" — e o
-      // card do Financeiro imprimia "R$ 0,00 · nada registrado" num mês em que
-      // a cozinha jogou 40 kg de matéria-prima fora no recebimento.
-      const qtd = Number(r.quantidade) || 0;
-      if (qtd <= 0) return;
+      // e o formulário troca o seletor de produto pelo de COMPRA. O item é o da
+      // compra ligada; sem compra, ou comprado fora do catálogo, ela ao menos
+      // conta como "sem custo".
+      // ⚠️ O CUSTO VEM DE `precos` (22/12/2026). Era lido do valor pago na
+      // compra, que ela não guarda (Compras.jsx tira antes de gravar, para a
+      // cozinha não ver), e 40 kg jogados fora saíam por R$ 0,00.
       const c = r.compraId ? porCompra.get(r.compraId) : null;
-      const qtdCompra = Number(c?.quantidade);
-      const valorCompra = Number(c?.valorTotal);
-      // Só custeia quando a unidade da perda BATE com a da compra: o custo da
-      // compra é por caixa, e dividir kg por ele daria valor inventado. Unidade
-      // ausente assume a da compra (registro antigo não tinha o campo).
-      const mesmaUnidade = !r.unidade || !c?.unidade
-        || String(r.unidade).toLowerCase() === String(c.unidade).toLowerCase();
-      if (!c || !mesmaUnidade || !(qtdCompra > 0) || !(valorCompra > 0)) { semCusto++; return; }
-      total += arred2(qtd * (valorCompra / qtdCompra));
-      // sem produtoId não há a quem atribuir na curva ABC — entra só no total
+      // unidade ausente assume a da compra (registro antigo não tinha o campo)
+      somar(c?.produtoId, r.quantidade, r.unidade || c?.unidade);
     }
   });
 
@@ -173,7 +162,7 @@ export function precoDaCompra(compra) {
   if (!compra?.produtoId || !Number.isFinite(qtd) || qtd <= 0) return null;
   if (!Number.isFinite(valor) || valor <= 0) return null;
   return {
-    custo: arred2(valor / qtd),
+    custo: arred6(valor / qtd),
     unidade: compra.unidade || '',
     em: compra.data || '',
     fornecedor: compra.fornecedor || '',

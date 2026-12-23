@@ -15,6 +15,7 @@ import { temRecurso } from '../utils/modulos';
 import { acharArmazenamento } from '../utils/armazenamento';
 import { pode } from '../utils/permissoes';
 import { ativoNoEstoque } from '../utils/itens';
+import { anotarMudancasDeEstoque } from '../utils/trilhaItens';
 
 // situação → as que entram no filtro
 const SITUACOES = {
@@ -36,7 +37,7 @@ const SITUACOES = {
  * da Produção. Aqui ela vê só quanto tem e os lotes, sem selo nem barra.
  */
 export default function Estoque() {
-  const { produtos, setProdutos, saidasParaConsumo, producoes, estoque, lotes, categorias, prefs, modulo, permissoes } = useApp();
+  const { produtos, setProdutos, saidasParaConsumo, producoes, estoque, lotes, categorias, prefs, modulo, permissoes, logAudit } = useApp();
   const { sessao } = useAuth();
   const { toast } = useUI();
   const comMetas = temRecurso(modulo, 'metasDeEstoque');
@@ -72,6 +73,7 @@ export default function Estoque() {
       return { ...p, min: sugestoes[p.id].min, max: sugestoes[p.id].max };
     });
     setProdutos(next);
+    anotarMudancasDeEstoque(logAudit, produtos, next);
     toast(ids.length === 1 ? 'Mínimo e máximo atualizados.' : `Mínimo e máximo de ${plural(ids.length, 'item atualizados', 'itens atualizados')}.`, 'sucesso');
   };
 

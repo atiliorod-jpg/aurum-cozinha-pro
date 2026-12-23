@@ -11,9 +11,12 @@ const ler = (caminho) => readFileSync(new URL(caminho, import.meta.url), 'utf8')
 describe('perda e validades', () => {
   const perdas = ler('../../pages/AparasPerdas.jsx');
 
+  // ⚠️ O segundo padrão guardava o defeito (22/12/2026): conferia a unidade
+  // DEPOIS de virar kg, e o item contado em gramas não aceitava perda nenhuma.
+  // A regra é a mesma, e agora é testada na tela: pages/__tests__/pro2212.test.jsx
   it('perda do estoque só na unidade do item (e g quando ele é em kg)', () => {
-    expect(perdas).toMatch(/\(prodPerda\.unidade === 'kg' \? \['kg', 'g'\] : \[prodPerda\.unidade\]\)/);
-    expect(perdas).toMatch(/if \(prodDaPerda\?\.unidade && unidPerda !== prodDaPerda\.unidade\)/);
+    expect(perdas).toMatch(/mesmaUnidade\(prodPerda\.unidade, 'kg'\) \? \[prodPerda\.unidade, 'g'\] : \[prodPerda\.unidade\]/);
+    expect(perdas).toMatch(/const unidGravada = prodPerda\?\.unidade \|\| /);
   });
 
   it('Validades dá baixa pela mesma folha da leitura do QR, que já lança a perda no estoque (30/09/2026)', () => {

@@ -1,11 +1,12 @@
 import { useState, useMemo } from 'react';
+import { useDataDoLancamento } from '../lib/useDataDoLancamento';
 import Layout from '../components/Layout';
 import { useApp } from '../store/AppContext';
 import { useUI } from '../store/UIContext';
 import QuemRegistra from '../components/QuemRegistra';
 import { useQuemRegistra, AVISO_FALTA_QUEM } from '../store/OperadorContext';
 import { hoje, fmtHora, fmtNum, fmtData } from '../utils/formatters';
-import { turnoAberto, consumoDoTurno, linhasParaGravar } from '../utils/turno';
+import { turnoAberto, consumoDoTurno, linhasParaGravar, turnoDaLista } from '../utils/turno';
 import { plural } from '../utils/formatters';
 import RodapeLancamento from '../components/lancamento/RodapeLancamento';
 import Passador from '../components/lancamento/Passador';
@@ -24,18 +25,20 @@ export default function FecharTurno() {
   const { produtos, recebimentos, desperdicio, ajustes, addAjuste, prefs, setPref } = useApp();
   const { toast, confirm } = useUI();
 
-  const [data, setData] = useState(hoje());
-  const [turno, setTurno] = useState(prefs.turno === 'Noite' ? 'Jantar' : (TURNOS.includes(prefs.turno) ? prefs.turno : 'Almoço'));
+  const [sobras, setSobras] = useState({});
+  const [data, setData] = useDataDoLancamento(Object.values(sobras).some(v => v !== ''));
+  const [turno, setTurno] = useState(() => turnoDaLista(prefs.turno, TURNOS));
   const [responsavel, setResponsavel] = useState(prefs.responsavel || '');
   // quem assina: com equipe, quem entrou pelo nome (Lote 2); sem, o seletor
   const quem = useQuemRegistra(responsavel);
-  const [sobras, setSobras] = useState({});
   const [salvando, setSalvando] = useState(false);
 
-  // `ajustes` no módulo finalização = fechamentos de turno já gravados
+  // `ajustes` no módulo finalização = fechamentos de turno já gravados.
+  // Fechamento de outro dia: conta só até o fim dele (ver turnoAberto)
+  const ate = data < hoje() ? data : '';
   const aberto = useMemo(
-    () => turnoAberto({ produtos, recebimentos, perdas: desperdicio, fechamentos: ajustes }),
-    [produtos, recebimentos, desperdicio, ajustes]);
+    () => turnoAberto({ produtos, recebimentos, perdas: desperdicio, fechamentos: ajustes, ate }),
+    [produtos, recebimentos, desperdicio, ajustes, ate]);
 
   const linhas = useMemo(() => consumoDoTurno(aberto.linhas, sobras), [aberto.linhas, sobras]);
   const temInconsistencia = linhas.some(l => l.inconsistente);

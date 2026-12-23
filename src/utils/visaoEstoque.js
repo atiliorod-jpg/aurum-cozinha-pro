@@ -11,8 +11,8 @@
 // aproveita o que já está na mão. É a mesma base do balanço consolidado.
 
 import { lerTipo, ehTipoGlobal, chaveModulo, catalogoDe, tipoBase, temRecurso, MODULO_PADRAO } from './modulos';
-import { calcEstoquePuro } from './estoque';
-import { controlaEstoque } from './itens';
+import { calcEstoquePuro, contagensEmOrdem, ordemDoLancamento, vemDepois } from './estoque';
+import { controlaEstoque, ativoNoEstoque, converterQuantidade } from './itens';
 
 const PARA_LISTA = {
   compra: 'compras', entrada: 'entradas', saida: 'saidas',
@@ -69,6 +69,15 @@ export function fatiarPorEstoque(linhas, idsDosEstoques, linhaParaRegistro) {
 }
 
 
+const ligadaAUmItem = (c) => !!c?.produtoId && Number(c.quantidade) > 0;
+
+// A compra na unidade do item; null quando não converte. Item que saiu do
+// catálogo não tem unidade para conferir, e compra antiga sem unidade foi
+// digitada na do item: as duas ficam com o número que têm.
+const quantoEntra = (c, produto) => (produto
+  ? converterQuantidade(c.quantidade, c.unidade || produto.unidade, produto.unidade, produto.pesoUnidade)
+  : Number(c.quantidade));
+
 /**
  * Compras que CONTAM como entrada de estoque.
  *
@@ -78,22 +87,45 @@ export function fatiarPorEstoque(linhas, idsDosEstoques, linhaParaRegistro) {
  *
  * Compra SEM produto vinculado não entra: não há a quem somar, e inventar um
  * item pelo nome digitado criaria saldo fantasma.
+ *
+ * ⚠️ NA UNIDADE DO ITEM (22/12/2026): somava o número digitado, e 2 caixas de
+ * 24 latas viravam 2 latas. Compra em unidade que não vira a do item fica fora
+ * do saldo, e a tela de Compras diz qual foi (`comprasForaDoSaldo`).
  */
-export function comprasQueEntram(idEstoque, compras) {
+export function comprasQueEntram(idEstoque, compras, produtos = []) {
   if (!temRecurso(idEstoque, 'compraEntraNoEstoque')) return [];
+  const porId = new Map(produtos.map(p => [p.id, p]));
   return (compras || [])
-    .filter(c => c && c.produtoId && Number(c.quantidade) > 0)
+    .filter(ligadaAUmItem)
     .map(c => ({
       id: c.id,
       ts: c.ts,
       data: c.data,
       itens: [{
         produtoId: c.produtoId,
-        quantidade: Number(c.quantidade),
+        quantidade: quantoEntra(c, porId.get(c.produtoId)),
         // validade DO PRODUTOR, digitada na compra (a impressa na embalagem)
         ...(c.validade ? { validade: c.validade } : {}),
       }],
-    }));
+    }))
+    .filter(e => e.itens[0].quantidade != null);
+}
+
+/**
+ * As compras que NÃO entraram no saldo porque a unidade não vira a do item, da
+ * mais nova para a mais antiga. A que já tem contagem depois dela fica de fora:
+ * o saldo foi acertado à mão e não há mais o que resolver.
+ */
+export function comprasForaDoSaldo(idEstoque, compras, produtos = [], ajustes = []) {
+  if (!temRecurso(idEstoque, 'compraEntraNoEstoque')) return [];
+  const porId = new Map(produtos.filter(ativoNoEstoque).map(p => [p.id, p]));
+  const contado = new Map(contagensEmOrdem(ajustes).map(c => [c.produtoId, c.quando]));
+  return (compras || [])
+    .filter(c => ligadaAUmItem(c) && porId.has(c.produtoId)
+      && quantoEntra(c, porId.get(c.produtoId)) == null
+      && vemDepois(ordemDoLancamento(c), contado.get(c.produtoId)))
+    .map(compra => ({ compra, produto: porId.get(compra.produtoId) }))
+    .reverse();
 }
 
 /**
@@ -126,19 +158,22 @@ export function visaoDoEstoque({ id, docs, registrosFatiados, padroes, aplicarMe
   const destinos   = docs?.[chaveMod('destinos')]   ?? padroes?.destinos   ?? [];
 
   const regs = registrosFatiados?.[id] || vazio();
+  // No Estoque Seco a COMPRA já é a entrada — o mantimento comprado É o item
+  // do estoque, sem porcionamento no meio. Na Produção não: lá a compra é do
+  // insumo cru e quem entra é a porção produzida, então somar as duas contaria
+  // o mesmo insumo duas vezes.
+  const entradasDoSaldo = [...regs.entradas, ...regs.recebimentos, ...comprasQueEntram(id, regs.compras, produtos)];
   const estoque = calcEstoquePuro({
     produtos,
-    // No Estoque Seco a COMPRA já é a entrada — o mantimento comprado É o item
-    // do estoque, sem porcionamento no meio. Na Produção não: lá a compra é do
-    // insumo cru e quem entra é a porção produzida, então somar as duas contaria
-    // o mesmo insumo duas vezes.
-    entradas: [...regs.entradas, ...regs.recebimentos, ...comprasQueEntram(id, regs.compras)],
+    entradas: entradasDoSaldo,
     saidas: regs.saidas,
     ajustes: regs.ajustes,
     desperdicio: regs.desperdicio,
   });
 
-  return { id, produtos, metas, categorias, locais, destinos, estoque, ...regs };
+  // `entradasDoSaldo` vai junto para o relatório contar as MESMAS entradas do
+  // saldo (22/12/2026): o do Seco dizia "0 entradas" com o saldo subindo
+  return { id, produtos, metas, categorias, locais, destinos, estoque, entradasDoSaldo, ...regs };
 }
 
 /**

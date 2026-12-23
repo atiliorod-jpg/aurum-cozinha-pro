@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useDataDoLancamento } from '../lib/useDataDoLancamento';
 import Abas from '../components/ui/Abas';
 import Vazio from '../components/ui/Vazio';
 import Layout from '../components/Layout';
@@ -15,10 +16,11 @@ import { DESTINOS_APARA, MOTIVOS_DESPERDICIO, rotuloMotivo } from '../data/produ
 import { hoje, fmtData, fmtHora, fmtNum } from '../utils/formatters';
 import { validarDataRegistro } from '../utils/datas';
 import { casaBusca } from '../utils/busca';
+import { mesmaUnidade, converterQuantidade } from '../utils/itens';
+import { quantidadeDaCompra } from '../utils/lancamento';
+import { turnoDaLista, TURNOS_DO_DIA } from '../utils/turno';
 import RodapeLancamento from '../components/lancamento/RodapeLancamento';
 import { CampoNumerico } from '../components/ui/TecladoNumerico';
-
-const TURNOS = ['Manhã', 'Tarde', 'Noite'];
 
 const COR_MOTIVO = {
   V: 'bg-purple-100 text-purple-700',
@@ -44,11 +46,13 @@ export default function AparasPerdas() {
   const [tipo, setTipo] = useState(perdaSugerida ? 'perda' : temApara ? 'apara' : 'perda'); // 'apara' | 'perda'
   const [tab, setTab] = useState('novo');
 
+  const [dataApara, setDataApara] = useDataDoLancamento();
+  const [dataPerda, setDataPerda] = useDataDoLancamento();
   const [formApara, setFormApara] = useState({
-    data: hoje(), turno: prefs.turno || 'Manhã', compraId: '', produtoId: '', item: '', quantidade: '', unidade: 'kg', destino: 'STG', destinoOutro: '', responsavel: prefs.responsavel || '',
+    turno: turnoDaLista(prefs.turno, TURNOS_DO_DIA), compraId: '', produtoId: '', item: '', quantidade: '', unidade: 'kg', destino: 'STG', destinoOutro: '', responsavel: prefs.responsavel || '',
   });
   const [formPerda, setFormPerda] = useState({
-    data: hoje(), turno: prefs.turno || 'Manhã', origem: 'estoque', produtoId: '', compraId: '', item: '', quantidade: '', unidade: 'kg', motivo: 'S', motivoOutro: '', responsavel: prefs.responsavel || '',
+    turno: turnoDaLista(prefs.turno, TURNOS_DO_DIA), origem: 'estoque', produtoId: '', compraId: '', item: '', quantidade: '', unidade: 'kg', motivo: 'S', motivoOutro: '', responsavel: prefs.responsavel || '',
     ...(perdaSugerida ? (() => {
       const p = produtos.find(x => x.id === perdaSugerida.produtoId);
       return p ? { produtoId: p.id, item: p.nome, unidade: p.unidade, quantidade: perdaSugerida.quantidade || '', motivo: perdaSugerida.motivo || 'V' } : {};
@@ -66,6 +70,14 @@ export default function AparasPerdas() {
   const quemApara = useQuemRegistra(formApara.responsavel);
   const quemPerda = useQuemRegistra(formPerda.responsavel);
 
+  // unidades aceitas na perda: a do item do estoque (e g quando ele é em kg);
+  // fora do catálogo, as de sempre
+  const prodPerda = formPerda.origem === 'estoque' ? produtos.find(p => p.id === formPerda.produtoId) : null;
+  const unidadesDaPerda = !prodPerda?.unidade ? ['kg', 'unid', 'g']
+    : mesmaUnidade(prodPerda.unidade, 'kg') ? [prodPerda.unidade, 'g'] : [prodPerda.unidade];
+  // o que a lista mostra é o que grava: trocar o item não deixa a do anterior
+  const unidadePerda = unidadesDaPerda.includes(formPerda.unidade) ? formPerda.unidade : unidadesDaPerda[0];
+
   const salvarApara = async () => {
     if (salvando) return;
     if (quemApara.falta) { toast(AVISO_FALTA_QUEM, 'aviso'); return; }
@@ -77,13 +89,13 @@ export default function AparasPerdas() {
       toast('A quantidade deve ser maior que zero.', 'aviso');
       return;
     }
-    const v = validarDataRegistro(formApara.data);
+    const v = validarDataRegistro(dataApara);
     if (!v.ok) { toast('Não é possível registrar em data futura.', 'erro'); return; }
     // A trava sobe ANTES do await da confirmação: senão um segundo toque
     // passa pela guarda enquanto o diálogo está aberto.
     setSalvando(true);
     if (v.confirmar) {
-      const okData = await confirm({ titulo: 'Registro antigo', mensagem: `Este registro é de ${v.dias} dias atrás (${fmtData(formApara.data)}). Confirma a data?`, confirmar: 'Sim, registrar' });
+      const okData = await confirm({ titulo: 'Registro antigo', mensagem: `Este registro é de ${v.dias} dias atrás (${fmtData(dataApara)}). Confirma a data?`, confirmar: 'Sim, registrar' });
       if (!okData) { setSalvando(false); return; }
     }
     if (formApara.destino === 'OUT' && !formApara.destinoOutro.trim()) {
@@ -97,7 +109,7 @@ export default function AparasPerdas() {
     // O fator de correção é calculado ao vivo (aparas + perdas ligadas ao produto/compra),
     // não precisa recalcular/gravar nada aqui — basta vincular a apara ao produto.
     setTimeout(() => setSalvando(false), 800);
-    addApara({ ...formApara, responsavel: quemApara.nome, origem: 'recebimento', hora: fmtHora(), quantidade: qtdApara, unidade: unidApara });
+    addApara({ ...formApara, data: dataApara, responsavel: quemApara.nome, origem: 'recebimento', hora: fmtHora(), quantidade: qtdApara, unidade: unidApara });
 
     if (quemApara.nome) setPref('responsavel', quemApara.nome);
     setPref('turno', formApara.turno);
@@ -116,13 +128,13 @@ export default function AparasPerdas() {
       toast('A quantidade deve ser maior que zero.', 'aviso');
       return;
     }
-    const v = validarDataRegistro(formPerda.data);
+    const v = validarDataRegistro(dataPerda);
     if (!v.ok) { toast('Não é possível registrar em data futura.', 'erro'); return; }
     // A trava sobe ANTES do await da confirmação: senão um segundo toque
     // passa pela guarda enquanto o diálogo está aberto.
     setSalvando(true);
     if (v.confirmar) {
-      const okData = await confirm({ titulo: 'Registro antigo', mensagem: `Este registro é de ${v.dias} dias atrás (${fmtData(formPerda.data)}). Confirma a data?`, confirmar: 'Sim, registrar' });
+      const okData = await confirm({ titulo: 'Registro antigo', mensagem: `Este registro é de ${v.dias} dias atrás (${fmtData(dataPerda)}). Confirma a data?`, confirmar: 'Sim, registrar' });
       if (!okData) { setSalvando(false); return; }
     }
     if (formPerda.origem === 'estoque' && !formPerda.produtoId) {
@@ -133,25 +145,20 @@ export default function AparasPerdas() {
       toast('Escreva o motivo do descarte.', 'aviso');
       setSalvando(false); return;
     }
-    let qtdPerda = parseFloat(formPerda.quantidade);
-    let unidPerda = formPerda.unidade;
-    if (unidPerda === 'g') { qtdPerda = qtdPerda / 1000; unidPerda = 'kg'; }
-    // com item do estoque, a perda é SEMPRE na unidade dele (ver o seletor)
-    const prodDaPerda = formPerda.origem === 'estoque' ? produtos.find(p => p.id === formPerda.produtoId) : null;
-    if (prodDaPerda?.unidade && unidPerda !== prodDaPerda.unidade) {
-      toast(`${prodDaPerda.nome} é controlado em ${prodDaPerda.unidade}: registre a perda nessa unidade.`, 'aviso');
-      setSalvando(false); return;
-    }
+    // com item do estoque, a perda é SEMPRE na unidade dele (ver o seletor).
+    // ⚠️ Virava kg antes de conferir (22/12/2026): o item contado em gramas não
+    // aceitava perda nenhuma.
+    const unidGravada = prodPerda?.unidade || (unidadePerda === 'g' ? 'kg' : unidadePerda);
+    const qtdPerda = converterQuantidade(parseFloat(formPerda.quantidade), unidadePerda, unidGravada);
     // Perda de ESTOQUE abate igual a uma saída, então precisa da mesma trava:
     // digitar 10 no lugar de 1,0 kg levava o estoque a negativo em silêncio,
     // com toast verde de sucesso, e só aparecia no inventário da semana seguinte.
     if (formPerda.origem === 'estoque' && formPerda.produtoId) {
-      const prod = produtos.find(p => p.id === formPerda.produtoId);
       const atual = estoque[formPerda.produtoId] ?? 0;
       if (qtdPerda > atual) {
         const ok = await confirm({
           titulo: 'Estoque insuficiente',
-          mensagem: `${prod?.nome || 'Este item'} tem ${fmtNum(atual)} ${prod?.unidade || ''} e você está baixando ${fmtNum(qtdPerda)}. O estoque ficará negativo. Confirma?`,
+          mensagem: `${prodPerda?.nome || 'Este item'} tem ${fmtNum(atual)} ${prodPerda?.unidade || ''} e você está baixando ${fmtNum(qtdPerda)}. O estoque ficará negativo. Confirma?`,
           perigo: true,
           confirmar: 'Registrar assim mesmo',
         });
@@ -159,7 +166,7 @@ export default function AparasPerdas() {
       }
     }
     setTimeout(() => setSalvando(false), 800);
-    addDesperdicio({ ...formPerda, responsavel: quemPerda.nome, hora: fmtHora(), quantidade: qtdPerda, unidade: unidPerda });
+    addDesperdicio({ ...formPerda, data: dataPerda, responsavel: quemPerda.nome, hora: fmtHora(), quantidade: qtdPerda, unidade: unidGravada });
     if (quemPerda.nome) setPref('responsavel', quemPerda.nome);
     setPref('turno', formPerda.turno);
     setFormPerda(prev => ({ ...prev, produtoId: '', compraId: '', item: '', quantidade: '', motivoOutro: '' }));
@@ -201,13 +208,6 @@ export default function AparasPerdas() {
     : !formPerda.quantidade ? 'Para registrar, digite a quantidade.'
     : (formPerda.motivo === 'O' && !formPerda.motivoOutro.trim()) ? 'Para registrar, escreva o motivo.' : '';
 
-  // unidades aceitas na perda: a do item do estoque (e g quando ele é em kg);
-  // fora do catálogo, as de sempre
-  const prodPerda = formPerda.origem === 'estoque' ? produtos.find(p => p.id === formPerda.produtoId) : null;
-  const unidadesDaPerda = prodPerda?.unidade
-    ? (prodPerda.unidade === 'kg' ? ['kg', 'g'] : [prodPerda.unidade])
-    : ['kg', 'unid', 'g'];
-
   return (
     <Layout title={temApara ? 'Aparas e perdas' : 'Perdas'}>
       <Abas opcoes={[['novo', '+ Novo registro'], ['historico', 'Histórico']]} valor={tab} aoTrocar={setTab} className="mb-4" />
@@ -241,14 +241,14 @@ export default function AparasPerdas() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="rotulo">Data</label>
-                    <input aria-label="Data" type="date" value={formApara.data} max={hoje()} onChange={e => setA('data', e.target.value)}
+                    <input aria-label="Data" type="date" value={dataApara} max={hoje()} onChange={e => setDataApara(e.target.value)}
                       className="campo" />
                   </div>
                   <div>
                     <label className="rotulo">Turno</label>
                     <select aria-label="Turno" value={formApara.turno} onChange={e => setA('turno', e.target.value)}
                       className="campo">
-                      {TURNOS.map(t => <option key={t}>{t}</option>)}
+                      {TURNOS_DO_DIA.map(t => <option key={t}>{t}</option>)}
                     </select>
                   </div>
                 </div>
@@ -266,7 +266,7 @@ export default function AparasPerdas() {
                     className="campo">
                     <option value="">Não sei / nenhuma</option>
                     {comprasRecentes.map(c => (
-                      <option key={c.id} value={c.id}>{fmtData(c.data)} • {c.item} ({c.quantidade}{c.unidade})</option>
+                      <option key={c.id} value={c.id}>{fmtData(c.data)} • {c.item} • {quantidadeDaCompra(c)}</option>
                     ))}
                   </select>
                   <p className="text-xs text-gray-600 mt-1">Ajuda a calcular quanto rende o que foi comprado.</p>
@@ -350,14 +350,14 @@ export default function AparasPerdas() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="rotulo">Data</label>
-                    <input aria-label="Data" type="date" value={formPerda.data} max={hoje()} onChange={e => setP('data', e.target.value)}
+                    <input aria-label="Data" type="date" value={dataPerda} max={hoje()} onChange={e => setDataPerda(e.target.value)}
                       className="campo" />
                   </div>
                   <div>
                     <label className="rotulo">Turno</label>
                     <select aria-label="Turno" value={formPerda.turno} onChange={e => setP('turno', e.target.value)}
                       className="campo">
-                      {TURNOS.map(t => <option key={t}>{t}</option>)}
+                      {TURNOS_DO_DIA.map(t => <option key={t}>{t}</option>)}
                     </select>
                   </div>
                 </div>
@@ -391,7 +391,7 @@ export default function AparasPerdas() {
                         livre deixava "2 kg" num item em unidades, e o estoque
                         abatia 2 unidades. Com item escolhido, só a unidade dele
                         (e g, que vira kg, quando ele é em kg). */}
-                    <select aria-label="Unidade" value={formPerda.unidade} onChange={e => setP('unidade', e.target.value)}
+                    <select aria-label="Unidade" value={unidadePerda} onChange={e => setP('unidade', e.target.value)}
                       className="campo">
                       {unidadesDaPerda.map(u => <option key={u} value={u}>{u}</option>)}
                     </select>
@@ -424,7 +424,7 @@ export default function AparasPerdas() {
 
               <RodapeLancamento
                 resumo={formPerda.item.trim() && parseFloat(formPerda.quantidade) > 0
-                  ? `Perda · ${formPerda.item.trim()} · ${fmtNum(formPerda.quantidade)} ${formPerda.unidade} · ${rotuloMotivo(formPerda.motivo, formPerda.motivoOutro)}${formPerda.origem === 'estoque' ? ' · sai do estoque' : ''}`
+                  ? `Perda · ${formPerda.item.trim()} · ${fmtNum(formPerda.quantidade)} ${unidadePerda} · ${rotuloMotivo(formPerda.motivo, formPerda.motivoOutro)}${formPerda.origem === 'estoque' ? ' · sai do estoque' : ''}`
                   : ''}
                 rotulo="Registrar Perda" aoTocar={salvarPerda} ocupado={salvando}
                 desativado={quemPerda.falta || !formPerda.item.trim() || !formPerda.quantidade || (formPerda.origem === 'estoque' && !formPerda.produtoId) || (formPerda.motivo === 'O' && !formPerda.motivoOutro.trim())}
@@ -469,7 +469,7 @@ export default function AparasPerdas() {
                     </div>
                     <div className="flex items-center gap-2 mt-1 flex-wrap">
                       <span className={`font-bold text-sm ${ehApara ? 'text-amber-700' : 'text-red-600'}`}>
-                        {r.quantidade} {r.unidade}
+                        {fmtNum(r.quantidade, 3)} {r.unidade}
                       </span>
                       {ehApara && (
                         <span className="text-xs text-gray-500">→ {dest?.label || r.destino}</span>

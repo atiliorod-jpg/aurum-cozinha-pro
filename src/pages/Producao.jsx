@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useRascunho } from '../lib/useRascunho';
+import { useDataDoLancamento } from '../lib/useDataDoLancamento';
 import Layout from '../components/Layout';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../store/AppContext';
@@ -26,7 +27,7 @@ export default function Producao() {
   const [searchParams] = useSearchParams();
   const rParam = searchParams.get('r');
 
-  const [data, setData] = useState(hoje());
+  const [data, setData] = useDataDoLancamento();
   const [responsavel, setResponsavel] = useState(prefs.responsavel || '');
   // quem assina: com equipe, quem entrou pelo nome (Lote 2); sem, o seletor
   const quem = useQuemRegistra(responsavel);

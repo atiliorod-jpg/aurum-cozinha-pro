@@ -2,6 +2,7 @@ import { useApp } from '../store/AppContext';
 import { fmtData } from '../utils/formatters';
 import { temRecurso } from '../utils/modulos';
 import { ativoNoEstoque } from '../utils/itens';
+import { quantidadeDaCompra } from '../utils/lancamento';
 
 /**
  * O que está sendo perdido — e, por consequência, se o estoque abate.
@@ -138,7 +139,7 @@ function CompraDeOrigem({ form, onChange, compras, id }) {
         className="w-full border border-gray-200 rounded-lg px-3 min-h-11 py-2 text-sm bg-white">
         <option value="">Não sei / nenhuma</option>
         {compras.map(c => (
-          <option key={c.id} value={c.id}>{fmtData(c.data)} • {c.item} ({c.quantidade}{c.unidade})</option>
+          <option key={c.id} value={c.id}>{fmtData(c.data)} • {c.item} • {quantidadeDaCompra(c)}</option>
         ))}
       </select>
       <p className="text-xs text-gray-600 mt-1">Ajuda a calcular quanto rende o que foi comprado.</p>

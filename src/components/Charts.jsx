@@ -88,11 +88,12 @@ export function Donut({ dados, unidade = '' }) {
   );
 }
 
-// Linha/área diária: [{ data: 'YYYY-MM-DD', total }]
-export function LinhaDias({ dados }) {
+// Linha/área diária: [{ data: 'YYYY-MM-DD', total }], numa unidade só
+export function LinhaDias({ dados, unidade = '' }) {
   if (dados.length < 2) return <Vazio msg={dados.length === 1 ? 'Apenas 1 dia no período — registre mais dias para ver a tendência.' : undefined} />;
   const W = 320, H = 110, PAD = 6;
   const max = Math.max(...dados.map(d => d.total)) || 1;
+  const pico = `${fmt(max)} ${unidade}`.trim();
   const x = (i) => PAD + (i / (dados.length - 1)) * (W - PAD * 2);
   const y = (v) => H - PAD - (v / max) * (H - PAD * 2 - 14);
   const pontos = dados.map((d, i) => `${x(i)},${y(d.total)}`).join(' ');
@@ -100,7 +101,7 @@ export function LinhaDias({ dados }) {
   return (
     <div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img"
-        aria-label={`Gráfico de linha do consumo diário ao longo de ${dados.length} dias. Pico de ${fmt(max)}.`}>
+        aria-label={`Gráfico de linha do consumo diário ao longo de ${dados.length} dias. Pico de ${pico}.`}>
         <polygon points={area} fill="#C9A24B" opacity="0.18" />
         <polyline points={pontos} fill="none" stroke="#1B2A41" strokeWidth="2" strokeLinejoin="round" />
         {dados.map((d, i) => (
@@ -109,7 +110,7 @@ export function LinhaDias({ dados }) {
       </svg>
       <div className="flex justify-between text-xs text-gray-500 px-1">
         <span>{dados[0]?.data?.slice(5).split('-').reverse().join('/') || '—'}</span>
-        <span>pico: {fmt(max)}</span>
+        <span>pico: {pico}</span>
         <span>{dados[dados.length - 1]?.data?.slice(5).split('-').reverse().join('/') || '—'}</span>
       </div>
     </div>

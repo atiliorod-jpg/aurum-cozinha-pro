@@ -10,11 +10,32 @@
 // A sobra contada num fechamento vira a ABERTURA do turno seguinte — é o mesmo
 // espírito da contagem física da produção, só que como rotina de fim de turno.
 
+import { ordemDoLancamento, compararOrdem, vemDepois, fimDoDia } from './estoque.js';
+
 const num = (v) => parseFloat(v) || 0;
 
-/** Último fechamento gravado (o mais recente por ts). */
+// A bancada fecha Almoço e Jantar; apara e perda são de Manhã, Tarde ou Noite.
+export const TURNOS_DO_DIA = ['Manhã', 'Tarde', 'Noite'];
+const TURNO_EQUIVALENTE = { 'Almoço': 'Manhã', 'Jantar': 'Noite', 'Manhã': 'Almoço', 'Noite': 'Jantar' };
+
+/**
+ * O último turno deste aparelho, dito com as palavras da tela que vai usar.
+ * ⚠️ Sem isto (22/12/2026), quem fechava o Jantar e depois lançava uma perda via
+ * "Manhã" na lista, que não tinha "Jantar", e o registro saía "Jantar".
+ */
+export function turnoDaLista(turno, lista) {
+  if (lista.includes(turno)) return turno;
+  const equivale = TURNO_EQUIVALENTE[turno];
+  return lista.includes(equivale) ? equivale : lista[0];
+}
+
+/**
+ * Último fechamento: o que VALE por último, na mesma ordem do saldo. O de
+ * domingo digitado na segunda não passa na frente do que chegou na segunda.
+ */
 export function ultimoFechamento(fechamentos = []) {
-  return [...fechamentos].sort((a, b) => (b.ts || 0) - (a.ts || 0))[0] || null;
+  return [...fechamentos]
+    .sort((a, b) => compararOrdem(ordemDoLancamento(b), ordemDoLancamento(a)))[0] || null;
 }
 
 /** Sobra por produto no último fechamento = saldo de abertura do turno atual. */
@@ -29,21 +50,29 @@ export function saldoAbertura(fechamentos = []) {
  * Situação do turno EM ABERTO, por produto.
  * Considera só o que aconteceu DEPOIS do último fechamento — é isso que separa
  * um turno do outro sem precisar de "início de turno" explícito.
+ *
+ * `ate` (22/12/2026): o dia de um fechamento ATRASADO. O que chegou depois
+ * desse dia é do turno seguinte; sem o corte, a entrega de segunda virava
+ * consumo do domingo.
  */
-export function turnoAberto({ produtos = [], recebimentos = [], perdas = [], fechamentos = [] }) {
-  const ult = ultimoFechamento(fechamentos);
-  const desde = ult?.ts || 0;
-  const abertura = saldoAbertura(fechamentos);
+export function turnoAberto({ produtos = [], recebimentos = [], perdas = [], fechamentos = [], ate = '' }) {
+  const limite = fimDoDia(ate);
+  const ateODia = (r) => ordemDoLancamento(r).t <= limite;
+  const anteriores = fechamentos.filter(ateODia);
+  const ult = ultimoFechamento(anteriores);
+  const desde = ult && ordemDoLancamento(ult);
+  const abertura = saldoAbertura(anteriores);
+  const noTurno = (r) => ateODia(r) && vemDepois(ordemDoLancamento(r), desde);
 
   const recebido = {};
-  recebimentos.filter(r => (r.ts || 0) > desde).forEach(r => {
+  recebimentos.filter(noTurno).forEach(r => {
     (r.itens || []).forEach(i => {
       recebido[i.produtoId] = (recebido[i.produtoId] || 0) + num(i.quantidade);
     });
   });
 
   const perdido = {};
-  perdas.filter(p => (p.ts || 0) > desde).forEach(p => {
+  perdas.filter(noTurno).forEach(p => {
     // a MESMA regra do saldo (calcEstoquePuro): só a perda do que está no
     // estoque abate — senão o turno e o saldo contavam disponíveis diferentes
     if (!p.produtoId || p.origem !== 'estoque') return;
@@ -68,7 +97,7 @@ export function turnoAberto({ produtos = [], recebimentos = [], perdas = [], fec
     };
   });
   return {
-    desde,
+    desde: ult?.ts || 0,
     aberturaEm: ult?.data || null,
     linhas: linhas.sort((a, b) => a.nome.localeCompare(b.nome)),
   };

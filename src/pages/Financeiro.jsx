@@ -4,7 +4,7 @@ import SeletorVisao from '../components/SeletorVisao';
 import { useApp } from '../store/AppContext';
 import { useAuth } from '../store/AuthContext';
 import { pode } from '../utils/permissoes';
-import { valorDoEstoque, curvaABC, custoDosRegistros } from '../utils/financeiro';
+import { valorDoEstoque, curvaABC, custoDosRegistros, custoEmReais } from '../utils/financeiro';
 import { fmtNum } from '../utils/formatters';
 import { addDias } from '../utils/datas';
 import { hoje } from '../utils/formatters';
@@ -45,12 +45,13 @@ export default function Financeiro() {
   const saidas = visao.saidas || SEM_LISTA;
   const desperdicio = visao.desperdicio || SEM_LISTA;
   // As compras entram no cálculo para custear a perda de RECEBIMENTO, que não
-  // tem produtoId e por isso não tem preço de catálogo — o custo dela é o da
-  // compra a que está associada.
+  // tem produtoId: o item, e com ele o custo, vem da compra a que ela está
+  // associada.
   const compras = visao.compras || SEM_LISTA;
   const nomeDoEstoque = estoques.find(e => e.id === vendo)?.nome || '';
 
-  const de = addDias(hoje(), -dias);
+  // hoje conta como um dos dias, igual ao Relatório (22/12/2026: "7 dias" somava 8)
+  const de = addDias(hoje(), -(dias - 1));
   const podeVer = pode(sessao, permissoes, 'verFinanceiro');
 
   const est = useMemo(() => valorDoEstoque(produtos, estoque, precos), [produtos, estoque, precos]);
@@ -152,7 +153,7 @@ export default function Financeiro() {
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold text-gray-800 truncate">{i.nome}</p>
                     <p className="text-xs text-gray-600">
-                      {fmtNum(i.quantidade)} {i.unidade} × {brl(i.custoUnit)}
+                      {fmtNum(i.quantidade)} {i.unidade} × {custoEmReais(i.custoUnit)}
                     </p>
                   </div>
                   <div className="text-right flex-shrink-0">

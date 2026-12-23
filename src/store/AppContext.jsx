@@ -8,7 +8,7 @@ import { marcarUso, completarUso, nomesParados, semUso, podarUso, diaDeUso, DIAS
 import { ehFalhaDeRede, temInternet, aparelhoSemRede } from '../utils/conexao';
 import { calcSugestoesMinMax, DIAS_MIN, DIAS_MAX } from '../utils/sugestoes';
 import { consumoComoSaidas } from '../utils/turno';
-import { conciliarAuditoria, confirmarAuditoria } from '../utils/auditoria';
+import { conciliarAuditoria, confirmarAuditoria, listaNaTrilha } from '../utils/auditoria';
 import { calcEstoquePuro } from '../utils/estoque';
 import { useAuth } from './AuthContext';
 import { supabase } from '../lib/supabase';
@@ -50,8 +50,9 @@ import { comMetas, separarMetas, fatiarPorEstoque, visaoDoEstoque, comprasQueEnt
 import { calcLotes } from '../utils/lotes';
 import { SECO_BASE, SECO_CATEGORIAS } from '../data/seco';
 import { armazenamentosAtivos, comEspelhoDePrazos } from '../utils/armazenamento';
-import { hoje, fmtHora } from '../utils/formatters';
+import { hoje, fmtHora, fmtNum } from '../utils/formatters';
 import { registroDaBaixa, novaBaixaId, etiquetaComBaixa, codigoLegivel, candidatosDoCodigo } from '../utils/baixaEtiqueta';
+import { quantidadeDaCompra } from '../utils/lancamento';
 import { pode } from '../utils/permissoes';
 
 // Valores iniciais (usados ao criar um restaurante novo / sem internet no 1º uso)
@@ -429,14 +430,21 @@ export function AppProvider({ children }) {
   const nomeProduto = useCallback((id) => dadosRef.current.produtos.find(p => p.id === id)?.nome || id, []);
 
   // ── Resumos para a auditoria ───────────────────────────────
-  const resumoItens = useCallback((r) => (r.itens || []).map(i => `${i.quantidade} ${nomeProduto(i.produtoId)}`).join(', '), [nomeProduto]);
+  const resumoItens = useCallback((r, antes = '', depois = '') => {
+    const partes = (r.itens || []).map(i => `${fmtNum(i.quantidade, 3)} ${nomeProduto(i.produtoId)}`);
+    return `${antes}${listaNaTrilha(partes, antes.length + depois.length)}${depois}`;
+  }, [nomeProduto]);
   const RESUMOS = useMemo(() => ({
-    compra: (r) => `${r.quantidade} ${r.unidade} de ${r.item}${r.fornecedor ? ` (${r.fornecedor})` : ''}`,
+    compra: (r) => `${quantidadeDaCompra(r)} de ${r.item}${r.fornecedor ? ` (${r.fornecedor})` : ''}`,
     entrada: (r) => resumoItens(r),
-    'saída': (r) => `${resumoItens(r)} → ${r.destino === 'producao' ? 'Produção' : (dadosRef.current.locais.find(l => l.id === r.destino)?.nome || r.destino)}`,
-    apara: (r) => `${r.quantidade} ${r.unidade} de ${r.item} → ${r.destinoOutro || r.destino}`,
-    perda: (r) => `${r.quantidade} ${r.unidade} de ${r.item} (motivo ${rotuloMotivo(r.motivo, r.motivoOutro)}${r.origem === 'estoque' ? ', abateu estoque' : ''})`,
-    'contagem física': (r) => `${nomeProduto(r.produtoId)} → ${r.quantidade}`,
+    'saída': (r) => resumoItens(r, '', ` → ${r.destino === 'producao' ? 'Produção' : (dadosRef.current.locais.find(l => l.id === r.destino)?.nome || r.destino)}`),
+    apara: (r) => `${fmtNum(r.quantidade, 3)} ${r.unidade} de ${r.item} → ${r.destinoOutro || r.destino}`,
+    perda: (r) => `${fmtNum(r.quantidade, 3)} ${r.unidade} de ${r.item} (motivo ${rotuloMotivo(r.motivo, r.motivoOutro)}${r.origem === 'estoque' ? ', abateu estoque' : ''})`,
+    // ⚠️ o fechamento de turno é UM ajuste com vários itens[] (22/12/2026):
+    // lido como contagem de um item só, a trilha guardava "undefined → undefined"
+    'contagem física': (r) => (Array.isArray(r.itens)
+      ? resumoItens(r, `fechamento de turno${r.turno ? ` (${r.turno})` : ''}, sobra: `)
+      : `${nomeProduto(r.produtoId)} → ${fmtNum(r.quantidade, 3)}`),
   }), [resumoItens, nomeProduto]);
 
   // ── AS LISTAS DA COZINHA ABERTA, E AS DAS OUTRAS ───────────
@@ -1125,10 +1133,11 @@ export function AppProvider({ children }) {
   // entrada: tudo o que chega nela vem da Produção, como recebimento. Sem esta
   // lista o estoque dela ficava sempre ZERADO — a bancada recebia 20 porções e
   // a tela mostrava 0, o que também derrubava alertas e mín/máx.
-  // `comprasQueEntram` só devolve algo onde a compra É a entrada (Seco).
+  // `comprasQueEntram` só devolve algo onde a compra É a entrada (Seco), já na
+  // unidade de cada item.
   const entradasDoEstoque = useMemo(
-    () => [...entradas, ...recebimentos, ...comprasQueEntram(moduloEfetivo, compras)],
-    [entradas, recebimentos, compras, moduloEfetivo],
+    () => [...entradas, ...recebimentos, ...comprasQueEntram(moduloEfetivo, compras, produtos)],
+    [entradas, recebimentos, compras, moduloEfetivo, produtos],
   );
   const estoque = useMemo(
     () => calcEstoquePuro({ produtos, entradas: entradasDoEstoque, saidas, ajustes, desperdicio }),
@@ -2168,7 +2177,7 @@ export function AppProvider({ children }) {
       restaurarRegistro,
       prefs, setPref, setPrefs, prefsConhecidas,
       modulo: moduloEfetivo, setModulo, recebimentos,
-      estoque, lotes,
+      estoque, lotes, entradasDoEstoque,
       limparTudo,
       exportarBackup, importarBackup,
       soLeitura,
@@ -2194,7 +2203,7 @@ export function AppProvider({ children }) {
     setEstoquesDoc, visoesPorEstoque, metas, setMetas, saidasParaConsumo, destinos,
     setDestinos, categorias, setCategorias, auditoria, logAudit, restaurarRegistro,
     prefs, setPref, setPrefs, prefsConhecidas, moduloEfetivo, setModulo, recebimentos,
-    estoque, lotes, limparTudo, exportarBackup, importarBackup, soLeitura,
+    estoque, lotes, entradasDoEstoque, limparTudo, exportarBackup, importarBackup, soLeitura,
     rid, pendencias, online, mortos, retentarMortos, descartarMortos, esvaziarFila,
     registrarImpressoes,
     unidades, unidadeAtual,

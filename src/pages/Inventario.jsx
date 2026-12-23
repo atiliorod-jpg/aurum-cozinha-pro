@@ -14,20 +14,32 @@ import LeitorQR from '../components/LeitorQR';
 import { lerLoteIdDoQR, quantoSomaNaContagem } from '../utils/etiquetas';
 import { embalagensRestantes } from '../utils/baixaEtiqueta';
 import { cacheGet, cacheSet } from '../lib/cache';
+import { useDataDoLancamento } from '../lib/useDataDoLancamento';
 import { casaBusca } from '../utils/busca';
 import { ativoNoEstoque } from '../utils/itens';
 import RodapeLancamento from '../components/lancamento/RodapeLancamento';
 import Passador from '../components/lancamento/Passador';
 import { nomeProduto } from '../utils/calculos';
+import { saldoNoFimDoDia } from '../utils/estoque';
 
 export default function Inventario() {
-  const { produtos, estoque, addAjuste, ajustes, removeAjuste, categorias, prefs, setPref, etiquetasImpressas, permissoes, modulo, rid } = useApp();
+  const { produtos, estoque, entradasDoEstoque, saidas, desperdicio, addAjuste, ajustes, removeAjuste, categorias, prefs, setPref, etiquetasImpressas, permissoes, modulo, rid } = useApp();
   const { toast, confirm } = useUI();
   const { sessao } = useAuth();
   // Mesma trava do Histórico: sem isto o cozinheiro não via 'Remover' lá, mas
   // via aqui — a permissão existia numa porta e faltava nas outras quatro.
   const podeRemover = pode(sessao, permissoes, 'removerRegistros');
-  const [data, setData] = useState(hoje());
+  const [data, setData] = useDataDoLancamento();
+  // ⚠️ CONTAGEM DE OUTRO DIA (22/12/2026) vale como o fim daquele dia, e o que
+  // veio depois continua somando. A diferença é contra o saldo de lá: contra o
+  // de agora, a entrega de segunda aparecia como falta na contagem de domingo.
+  // Sai das MESMAS listas do saldo desta cozinha: as da Administração só vêm da
+  // nuvem, e sem internet todo item aparecia com zero.
+  const outroDia = data && data < hoje() ? data : '';
+  const saldo = useMemo(
+    () => (outroDia ? saldoNoFimDoDia({ produtos, entradas: entradasDoEstoque, saidas, ajustes, desperdicio }, outroDia) : estoque),
+    [outroDia, produtos, entradasDoEstoque, saidas, ajustes, desperdicio, estoque],
+  );
   const [responsavel, setResponsavel] = useState(prefs.responsavel || '');
   // quem assina: com equipe, quem entrou pelo nome (Lote 2); sem, o seletor
   const quem = useQuemRegistra(responsavel);
@@ -122,7 +134,7 @@ export default function Inventario() {
     setSalvando(true);
     const ok = await confirm({
       titulo: 'Confirmar contagem física',
-      mensagem: `Você está ajustando o estoque de ${plural(itensContados.length, 'produto', 'produtos')} para o valor contado fisicamente. Isso passa a ser a nova base de cálculo.`,
+      mensagem: `Você está ajustando o estoque de ${plural(itensContados.length, 'produto', 'produtos')} para o valor contado fisicamente. Isso passa a ser a nova base de cálculo.${outroDia ? ` A contagem vale para o fim de ${fmtData(outroDia)}: o que foi lançado depois continua valendo.` : ''}`,
       confirmar: 'Salvar contagem',
     });
     if (!ok) { setSalvando(false); return; }
@@ -211,7 +223,7 @@ export default function Inventario() {
 
           <div className="bg-white rounded-xl overflow-hidden">
             {produtosAtivos.filter(p => (!catAtiva || p.categoria === catAtiva) && casaBusca(buscaCont, p.nome)).map((p, i, arr) => {
-              const calc = estoque[p.id] ?? 0;
+              const calc = saldo[p.id] ?? 0;
               const cont = contagem[p.id];
               const diff = cont !== '' && cont != null && !isNaN(parseFloat(cont)) ? parseFloat(cont) - calc : null;
               return (
@@ -220,7 +232,7 @@ export default function Inventario() {
                     <div className="flex-1 min-w-0">
                       {/* o nome quebra em duas linhas em vez de cortar (U6) */}
                       <div className="font-medium text-sm text-gray-800 line-clamp-2 break-words">{p.nome}</div>
-                      <div className="text-xs text-gray-600">Sistema: {fmtNum(calc)} {p.unidade}</div>
+                      <div className="text-xs text-gray-600">Sistema{outroDia ? ` em ${fmtData(outroDia)}` : ''}: {fmtNum(calc)} {p.unidade}</div>
                     </div>
                     {/* − / + também aqui (Lote 5): contar de um em um é o gesto */}
                     <Passador valor={contagem[p.id]} aoMudar={v => setCont(p.id, v)}
@@ -237,7 +249,7 @@ export default function Inventario() {
           </div>
 
           <RodapeLancamento
-            resumo={itensContados.length ? `${plural(itensContados.length, 'item contado', 'itens contados')} · o contado vira o novo saldo` : ''}
+            resumo={itensContados.length ? `${plural(itensContados.length, 'item contado', 'itens contados')} · ${outroDia ? `vale para o fim de ${fmtData(outroDia)}` : 'o contado vira o novo saldo'}` : ''}
             rotulo={`Salvar Contagem (${itensContados.length})`} aoTocar={handleSalvar} rotuloOcupado="Salvando…"
             desativado={!itensContados.length || quem.falta} ocupado={salvando}
             falta={quem.falta ? AVISO_FALTA_QUEM : !itensContados.length ? 'Para salvar, conte pelo menos um item.' : ''} />

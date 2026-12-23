@@ -1,20 +1,24 @@
 import { useState, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useDataDoLancamento } from '../lib/useDataDoLancamento';
 import Abas from '../components/ui/Abas';
 import Layout from '../components/Layout';
 import { useApp } from '../store/AppContext';
 import { useAuth } from '../store/AuthContext';
 import { pode } from '../utils/permissoes';
-import { precoDaCompra } from '../utils/financeiro';
+import { precoDaCompra, custoEmReais } from '../utils/financeiro';
 import { temRecurso } from '../utils/modulos';
 import { useUI } from '../store/UIContext';
 import QuemRegistra from '../components/QuemRegistra';
 import { useQuemRegistra, AVISO_FALTA_QUEM } from '../store/OperadorContext';
 import AutocompleteInput from '../components/AutocompleteInput';
-import { hoje, fmtData, fmtHora, fmtNum } from '../utils/formatters';
+import { hoje, fmtData, fmtHora, fmtNum, plural } from '../utils/formatters';
 import { validarDataRegistro } from '../utils/datas';
 import { listaDeCompras, agruparListaPorMateriaPrima, fcEfetivo, preparacoesDoItem } from '../utils/analise';
 import { casaBusca } from '../utils/busca';
+import { mesmaUnidade } from '../utils/itens';
+import { compraNaUnidadeDoItem, embalagemDaCompra, quantidadeDaCompra, nomeDaUnidade } from '../utils/lancamento';
+import { comprasForaDoSaldo } from '../utils/visaoEstoque';
 import Icon from '../components/Icons';
 import RodapeLancamento from '../components/lancamento/RodapeLancamento';
 import { CampoNumerico } from '../components/ui/TecladoNumerico';
@@ -30,13 +34,16 @@ const avisoTemp = (v) => {
   return 'Acima de 7 °C: fora da faixa de resfriado. Confira com o fornecedor antes de aceitar.';
 };
 
+const rotuloDaUnidade = (u) => (u === 'cx' ? 'caixa' : u);
+
 export default function Compras() {
   const { sessao } = useAuth();
-  const { compras, addCompra, fichas, estoque, produtos, aparas, desperdicio, listaManual, setListaManual, producoes, prefs, setPref, precos, setPrecos, permissoes, modulo } = useApp();
+  const { compras, addCompra, fichas, estoque, produtos, aparas, desperdicio, ajustes, listaManual, setListaManual, producoes, prefs, setPref, precos, setPrecos, permissoes, modulo } = useApp();
   const { toast, confirm } = useUI();
   const location = useLocation();
+  const [data, setData] = useDataDoLancamento();
   const [form, setForm] = useState({
-    data: hoje(), fornecedor: '', item: '', quantidade: '', unidade: 'kg', responsavel: prefs.responsavel || '', temperatura: '', valorTotal: '', validade: '',
+    fornecedor: '', item: '', quantidade: '', unidade: 'kg', porCaixa: '', responsavel: prefs.responsavel || '', temperatura: '', valorTotal: '', validade: '',
   });
   const [tab, setTab] = useState(location.state?.tab === 'lista' ? 'lista' : 'novo'); // novo | lista
   const [fornecedorAuto, setFornecedorAuto] = useState(false);
@@ -45,6 +52,12 @@ export default function Compras() {
   const listaCompleta = useMemo(
     () => listaDeCompras(produtos, estoque, compras, aparas, desperdicio),
     [produtos, estoque, compras, aparas, desperdicio]
+  );
+
+  // compra antiga em caixa (ou kg de um item contado em peça) não soma no saldo
+  const foraDoSaldo = useMemo(
+    () => comprasForaDoSaldo(modulo, compras, produtos, ajustes),
+    [modulo, compras, produtos, ajustes],
   );
 
   // Filtro de busca (por nome do produto / categoria / matéria-prima)
@@ -129,7 +142,9 @@ export default function Compras() {
 
   // Ao escolher um item já conhecido, pré-preenche o fornecedor do último recebimento dele
   const onItemChange = (valor) => {
-    setForm(prev => {
+    setForm(atual => {
+      // quantas vêm na caixa é de cada item: a de 24 latas não vale para o óleo
+      const prev = { ...atual, porCaixa: '' };
       const ultima = [...compras]
         .sort((a, b) => (b.ts || 0) - (a.ts || 0))
         .find(c => (c.item || '').toLowerCase() === valor.toLowerCase() && (c.fornecedor || '').trim());
@@ -181,6 +196,24 @@ export default function Compras() {
     return { fc, preparacoes, prodNome: prod?.nome || item };
   }, [form.item, produtos, fichas, compras, aparas, desperdicio]);
 
+  // ⚠️ NO SECO A COMPRA É A ENTRADA (22/12/2026): ligada a um item, ela é
+  // gravada na unidade DELE, como já era na perda. A lista tinha sempre kg, unid
+  // e caixa: "2 caixa" somava 2 latas no saldo, e 60 kg em sacos de 5 somavam 60
+  // sacos. Quem recebe em caixa diz quantas vêm dentro. Nos outros estoques nada
+  // muda: lá a compra é do insumo cru e não mexe no saldo.
+  const itemDoSaldo = (temRecurso(modulo, 'compraEntraNoEstoque') && vinculo.produto) || null;
+  const unidadeDoItem = itemDoSaldo?.unidade || 'unid';
+  const unidades = !itemDoSaldo ? ['kg', 'unid', 'cx']
+    : mesmaUnidade(unidadeDoItem, 'cx') ? [unidadeDoItem] : [unidadeDoItem, 'cx'];
+  // o que a lista mostra é o que grava, mesmo se a última compra foi noutra
+  const unidade = unidades.includes(form.unidade) ? form.unidade : unidades[0];
+  const emCaixa = !!itemDoSaldo && unidade !== unidadeDoItem;
+  const perguntaDaCaixa = mesmaUnidade(unidadeDoItem, 'unid')
+    ? 'Quantas unidades vêm na caixa?' : `Quanto vem na caixa (${unidadeDoItem})?`;
+  const digitada = parseFloat(form.quantidade);
+  const medida = itemDoSaldo ? compraNaUnidadeDoItem({ ...form, unidade }, itemDoSaldo)
+    : digitada > 0 ? { quantidade: digitada, unidade } : null;
+
   // Só quem tem a capacidade vê e grava custo. O campo some para os demais —
   // e mesmo que aparecesse, o banco recusaria a escrita em `precos`.
   const podeCusto = pode(sessao, permissoes, 'verFinanceiro');
@@ -188,8 +221,8 @@ export default function Compras() {
   // Prévia do custo unitário enquanto digita: confere de imediato se o valor
   // foi digitado no campo certo (total da nota, não preço por quilo).
   const custoPrevisto = (() => {
-    const q = parseFloat(form.quantidade), v = parseFloat(form.valorTotal);
-    return Number.isFinite(q) && q > 0 && Number.isFinite(v) && v > 0 ? v / q : null;
+    const v = parseFloat(form.valorTotal);
+    return medida && Number.isFinite(v) && v > 0 ? v / medida.quantidade : null;
   })();
 
   const [salvando, setSalvando] = useState(false); // trava anti-duplo-toque
@@ -199,18 +232,18 @@ export default function Compras() {
   const handleSalvar = async () => {
     if (salvando) return; // toque repetido — já registrando
     if (quem.falta) { toast(AVISO_FALTA_QUEM, 'aviso'); return; }
-    if (!form.item.trim() || !form.quantidade) {
+    if (!form.item.trim() || !medida) {
       toast('Preencha o item e a quantidade.', 'aviso');
       return;
     }
-    const v = validarDataRegistro(form.data);
+    const v = validarDataRegistro(data);
     if (!v.ok) { toast('Não é possível registrar compra em data futura.', 'erro'); return; }
     // A trava sobe ANTES do await, igual às outras telas de registro: com o
     // diálogo aberto, `salvando` já precisa estar ligado — senão o segundo
     // toque abre outro diálogo e grava a compra duas vezes.
     setSalvando(true);
     if (v.confirmar) {
-      const ok = await confirm({ titulo: 'Registro antigo', mensagem: `Esta compra é de ${v.dias} dias atrás (${fmtData(form.data)}). Confirma a data?`, confirmar: 'Sim, registrar' });
+      const ok = await confirm({ titulo: 'Registro antigo', mensagem: `Esta compra é de ${v.dias} dias atrás (${fmtData(data)}). Confirma a data?`, confirmar: 'Sim, registrar' });
       if (!ok) { setSalvando(false); return; }
     }
     setTimeout(() => setSalvando(false), 800);
@@ -223,8 +256,14 @@ export default function Compras() {
     // entregaria o custo dos insumos para a cozinha inteira e anularia a trava
     // da migração 20. O valor vai só para o documento `precos`, que o servidor
     // não entrega a quem não tem `verFinanceiro`.
-    const { valorTotal, ...compraSemValor } = form;
-    const compra = { ...compraSemValor, responsavel: quem.nome, ...(prodExato ? { produtoId: prodExato.id } : {}), hora: fmtHora(), quantidade: parseFloat(form.quantidade) };
+    const { valorTotal, porCaixa, ...compraSemValor } = form;
+    const emCaixas = embalagemDaCompra(medida);
+    const compra = {
+      ...compraSemValor, ...medida, data, responsavel: quem.nome,
+      ...(prodExato ? { produtoId: prodExato.id } : {}), hora: fmtHora(),
+      // o Histórico mostra a observação embaixo da quantidade
+      ...(emCaixas ? { obs: emCaixas } : {}),
+    };
     addCompra(compra);
 
     // Custo unitário = valor pago ÷ quantidade, na unidade em que foi comprado.
@@ -240,13 +279,32 @@ export default function Compras() {
     }
 
     if (quem.nome) setPref('responsavel', quem.nome);
-    setForm(prev => ({ ...prev, item: '', quantidade: '', fornecedor: '', valorTotal: '' })); // validade fica: a entrega costuma ter o mesmo lote
+    // validade fica: a entrega costuma ter o mesmo lote
+    setForm(prev => ({
+      ...prev, item: '', quantidade: '', fornecedor: '', valorTotal: '', porCaixa: '',
+      ...(itemDoSaldo ? { unidade: unidadeDoItem } : {}), // caixa se escolhe de novo a cada item
+    }));
     if (!(podeCusto && String(form.valorTotal || '').trim() && !prodExato)) toast('Compra registrada!', 'sucesso');
   };
 
   return (
     <Layout title="Compras">
       <Abas opcoes={[ ['novo', '+ Nova compra'], ['lista', `Lista de compras${listaCompleta.length + listaManual.length ? ` (${listaCompleta.length + listaManual.length})` : ''}`], ]} valor={tab} aoTrocar={setTab} className="mb-4" />
+
+      {foraDoSaldo.length > 0 && (
+        <div role="note" className="mb-4 bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-900 space-y-1">
+          <p className="font-semibold">
+            {plural(foraDoSaldo.length, 'compra ficou fora', 'compras ficaram fora')} do estoque, porque a unidade não é a do item:
+          </p>
+          {foraDoSaldo.slice(0, 3).map(({ compra, produto }) => (
+            <p key={compra.id}>
+              {fmtData(compra.data)} · {quantidadeDaCompra(compra)} de {produto.nome}, contado em {nomeDaUnidade(produto.unidade)}
+            </p>
+          ))}
+          {foraDoSaldo.length > 3 && <p>E mais {foraDoSaldo.length - 3}.</p>}
+          <p>Conte estes itens em Contagem física, ou remova a compra no Histórico e registre de novo.</p>
+        </div>
+      )}
 
       {tab === 'lista' && (
         <div className="space-y-3">
@@ -520,7 +578,7 @@ export default function Compras() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="rotulo">Data</label>
-                <input aria-label="Data" type="date" value={form.data} max={hoje()} onChange={e => set('data', e.target.value)}
+                <input aria-label="Data" type="date" value={data} max={hoje()} onChange={e => setData(e.target.value)}
                   className="campo" />
               </div>
               <div>
@@ -639,14 +697,21 @@ export default function Compras() {
               </div>
               <div>
                 <label className="rotulo">Unidade</label>
-                <select aria-label="Unidade" value={form.unidade} onChange={e => set('unidade', e.target.value)}
+                <select aria-label="Unidade" value={unidade} onChange={e => set('unidade', e.target.value)}
                   className="campo">
-                  <option value="kg">kg</option>
-                  <option value="unid">unid</option>
-                  <option value="cx">caixa</option>
+                  {unidades.map(u => <option key={u} value={u}>{rotuloDaUnidade(u)}</option>)}
                 </select>
               </div>
             </div>
+            {emCaixa && (
+              <div>
+                <label className="rotulo">{perguntaDaCaixa}</label>
+                <CampoNumerico rotulo={perguntaDaCaixa} valor={form.porCaixa} aoMudar={v => set('porCaixa', v)} />
+              </div>
+            )}
+            {itemDoSaldo && (
+              <p className="text-xs text-gray-600">Este item é contado em {nomeDaUnidade(unidadeDoItem)}.</p>
+            )}
 
             {/* VALIDADE DO PRODUTOR — a data impressa na embalagem.
                 Antes o sistema CALCULAVA a validade do mantimento somando um
@@ -684,7 +749,7 @@ export default function Compras() {
                 </div>
                 <p className="text-xs text-gray-600 mt-1 leading-relaxed">
                   {custoPrevisto != null
-                    ? `Fica ${custoPrevisto.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} por ${form.unidade}. Atualiza o custo do item.`
+                    ? `Fica ${custoEmReais(custoPrevisto)} por ${rotuloDaUnidade(medida.unidade)}. Atualiza o custo do item.`
                     : 'Vira o custo do item, usado no Financeiro. Não aparece para quem não tem acesso a custos.'}
                 </p>
               </div>
@@ -692,12 +757,13 @@ export default function Compras() {
           </div>
 
           <RodapeLancamento
-            resumo={form.item.trim() && parseFloat(form.quantidade) > 0
-              ? `${form.item.trim()} · ${fmtNum(form.quantidade)} ${form.unidade === 'cx' ? 'caixa' : form.unidade}${form.fornecedor.trim() ? ` · ${form.fornecedor.trim()}` : ''}`
+            resumo={form.item.trim() && medida
+              ? `${form.item.trim()} · ${quantidadeDaCompra(medida)}${form.fornecedor.trim() ? ` · ${form.fornecedor.trim()}` : ''}`
               : ''}
             rotulo="Registrar Compra" aoTocar={handleSalvar}
-            desativado={!form.item.trim() || !form.quantidade || quem.falta} ocupado={salvando}
-            falta={quem.falta ? AVISO_FALTA_QUEM : !form.item.trim() ? 'Para registrar, escreva o item comprado.' : !form.quantidade ? 'Para registrar, digite a quantidade.' : ''} />
+            desativado={!form.item.trim() || !medida || quem.falta} ocupado={salvando}
+            falta={quem.falta ? AVISO_FALTA_QUEM : !form.item.trim() ? 'Para registrar, escreva o item comprado.'
+              : !(digitada > 0) ? 'Para registrar, digite a quantidade.' : !medida ? 'Para registrar, diga quanto vem na caixa.' : ''} />
         </div>
       ) : null}
     </Layout>

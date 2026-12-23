@@ -264,12 +264,16 @@ describe('Pix BR Code', () => {
 describe('custoDosRegistros — perda de recebimento nao some mais', () => {
   const prods = [{ id: 'file', nome: 'File', unidade: 'kg' }];
 
+  // ⚠️ A COMPRA NÃO GUARDA VALOR (22/12/2026). Estes testes davam `valorTotal` à
+  // compra, um formato que a tela tira de propósito antes de gravar: passavam, e
+  // no app toda perda no recebimento saía "sem custo". O custo mora em `precos`,
+  // no item da compra.
   it('custeia a perda de recebimento pela compra associada', () => {
     const r = custoDosRegistros(
       [{ data: '2026-08-02', quantidade: 2, unidade: 'kg', compraId: 'c1', origem: 'recebimento' }],
-      prods, {},
-      { compras: [{ id: 'c1', quantidade: 10, unidade: 'kg', valorTotal: 500 }] });
-    expect(r.total).toBe(100);      // 2 kg x (500/10)
+      prods, { file: { custo: 50, unidade: 'kg' } },
+      { compras: [{ id: 'c1', produtoId: 'file', quantidade: 10, unidade: 'kg' }] });
+    expect(r.total).toBe(100);      // 2 kg x R$ 50
     expect(r.semCusto).toBe(0);
   });
 
@@ -283,8 +287,8 @@ describe('custoDosRegistros — perda de recebimento nao some mais', () => {
   it('nao inventa custo quando a unidade da perda difere da compra', () => {
     const r = custoDosRegistros(
       [{ data: '2026-08-02', quantidade: 3, unidade: 'kg', compraId: 'c2' }],
-      prods, {},
-      { compras: [{ id: 'c2', quantidade: 2, unidade: 'cx', valorTotal: 200 }] });
+      prods, { file: { custo: 100, unidade: 'cx' } },
+      { compras: [{ id: 'c2', produtoId: 'file', quantidade: 2, unidade: 'cx' }] });
     expect(r.total).toBe(0);
     expect(r.semCusto).toBe(1);
   });

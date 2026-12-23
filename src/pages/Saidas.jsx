@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useDataDoLancamento } from '../lib/useDataDoLancamento';
 import SemItens from '../components/SemItens';
 import Abas from '../components/ui/Abas';
 import Filtros from '../components/ui/Filtros';
@@ -31,7 +32,7 @@ export default function Saidas() {
   const podeRemover = pode(sessao, permissoes, 'removerRegistros');
   // rótulo do destino (inclui a saída interna de produção)
   const rotuloDestino = (v) => v === 'producao' ? 'Uso Interno' : (locais.find(l => l.id === v)?.nome || v);
-  const [data, setData] = useState(hoje());
+  const [data, setData] = useDataDoLancamento();
   const [responsavel, setResponsavel] = useState(prefs.responsavel || '');
   // quem assina: com equipe, quem entrou pelo nome (Lote 2); sem, o seletor
   const quem = useQuemRegistra(responsavel);

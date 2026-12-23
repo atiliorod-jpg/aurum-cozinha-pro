@@ -14,6 +14,29 @@
 // e o cache de quem já usava o app está cheio de duplicatas antigas. Casar por
 // conteúdo conserta os três casos com um caminho só.
 
+import { plural } from './formatters';
+
+/**
+ * Quanto o banco guarda do detalhe (migração 18); o resto ele corta sem avisar.
+ * ⚠️ QUEM ESCREVE NA TRILHA TEM DE CABER AQUI (22/12/2026): o casamento abaixo é
+ * pelo texto inteiro, e a ação de detalhe comprido aparecia duas vezes na tela.
+ */
+export const CABE_NO_DETALHE = 400;
+
+/**
+ * Os itens de um lançamento numa frase da trilha. `resto` é quanto a frase já
+ * ocupa. A lista inteira, se couber; senão, "2 Frango, 3 Arroz e mais 28 itens".
+ */
+export function listaNaTrilha(partes, resto = 0) {
+  const cabe = CABE_NO_DETALHE - resto;
+  for (let n = partes.length; n > 0; n--) {
+    const fora = partes.length - n;
+    const texto = partes.slice(0, n).join(', ') + (fora ? ` e mais ${plural(fora, 'item', 'itens')}` : '');
+    if (texto.length <= cabe) return texto;
+  }
+  return partes.length ? plural(partes.length, 'item', 'itens') : '';
+}
+
 const JANELA_MS = 120000; // 2 min: cobre relógio do tablet fora de hora sem colapsar ações repetidas legítimas
 
 const mesmoTexto = (a, b) => String(a || '') === String(b || '');

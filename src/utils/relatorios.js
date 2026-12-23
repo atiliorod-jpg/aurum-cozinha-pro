@@ -252,8 +252,12 @@ export function chegadasPorDia(compras) {
     const dia = c.data || '—';
     if (!porDia.has(dia)) porDia.set(dia, { itens: [], pesoKg: 0 });
     const reg = porDia.get(dia);
-    reg.itens.push({ item: c.item, quantidade: Number(c.quantidade) || 0, unidade: c.unidade, fornecedor: c.fornecedor || '' });
-    if (c.unidade === 'kg') reg.pesoKg += Number(c.quantidade) || 0;
+    reg.itens.push({
+      item: c.item, quantidade: Number(c.quantidade) || 0, unidade: c.unidade, fornecedor: c.fornecedor || '',
+      ...(c.embalagem ? { embalagem: c.embalagem } : {}), // "2 caixas de 24"
+    });
+    // no Seco a compra sai na unidade do item, que pode ser g (22/12/2026)
+    if (unidadeBase(c.unidade) === 'kg') reg.pesoKg += quantidadeBase(c.quantidade, c.unidade);
   }
   return [...porDia.entries()]
     .sort((a, b) => (a[0] < b[0] ? 1 : -1)) // dia mais recente primeiro

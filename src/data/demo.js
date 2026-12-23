@@ -179,8 +179,9 @@ function seedSeco() {
         { id: 'demoSeco_c1', ts: ts(7, 8), data: d(7), hora: '08:10', item: 'Arroz tipo 1 (5kg)', quantidade: 12, unidade: 'unid', fornecedor: 'Atacado São José', responsavel: 'Maria', produtoId: 'seco_arroz' },
         { id: 'demoSeco_c2', ts: ts(7, 8), data: d(7), hora: '08:15', item: 'Óleo de soja (900ml)', quantidade: 24, unidade: 'unid', fornecedor: 'Atacado São José', responsavel: 'Maria', produtoId: 'seco_oleo' },
       ],
+      // ⚠️ No Seco a compra JÁ entra no saldo: arroz e óleo repetidos aqui
+      // apareciam com o dobro, acima do máximo deles (22/12/2026)
       entradas: [
-        entrada(7, [{ produtoId: 'seco_arroz', quantidade: 12 }, { produtoId: 'seco_oleo', quantidade: 24 }]),
         entrada(5, [{ produtoId: 'seco_feijao', quantidade: 20 }, { produtoId: 'seco_extrato', quantidade: 30 }]),
         entrada(3, [{ produtoId: 'seco_marmita', quantidade: 400 }, { produtoId: 'seco_sal', quantidade: 6 }]),
       ],

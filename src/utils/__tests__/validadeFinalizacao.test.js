@@ -168,7 +168,8 @@ describe('erros antigos que apareceram no caminho', () => {
 describe('os lotes saem de um lugar só', () => {
   it('o contexto calcula com recebimentos, compras do Seco e contagens; as telas só leem', () => {
     const app = ler('../../store/AppContext.jsx');
-    expect(app).toMatch(/\[\.\.\.entradas, \.\.\.recebimentos, \.\.\.comprasQueEntram\(moduloEfetivo, compras\)\]/);
+    // com `produtos`: a compra entra na unidade do item (22/12/2026)
+    expect(app).toMatch(/\[\.\.\.entradas, \.\.\.recebimentos, \.\.\.comprasQueEntram\(moduloEfetivo, compras, produtos\)\]/);
     expect(app).toMatch(/calcLotes\(entradasDoEstoque, saidas, desperdicio, produtos, ajustes\)/);
     for (const tela of ['../../pages/Validades.jsx', '../../pages/Dashboard.jsx', '../../pages/Saidas.jsx']) {
       expect(ler(tela)).not.toMatch(/calcLotes\(/);

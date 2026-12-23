@@ -8,6 +8,7 @@ import { temRecurso } from '../utils/modulos';
 import { plural } from '../utils/formatters';
 import { baixarParte } from '../utils/parteDoApp';
 import { colunasDoModelo, linhaDoItem, lerPlanilhaDeItens, mesclarItens } from '../utils/planilhaItens';
+import { anotarMudancasDeEstoque } from '../utils/trilhaItens';
 
 // =====================================================================
 //  PLANILHA DENTRO DE MEUS ITENS (Lote 4 da auditoria, 14/10/2026)
@@ -93,8 +94,9 @@ export default function PlanilhaDeItens({ soEtiq, aoFechar }) {
         const grupos = [...new Set(itens.flatMap(i => i.grupos || [i.categoria]).filter(Boolean))];
         setCategorias(agora => [...agora, ...grupos.filter(c => !agora.includes(c))]);
         // ⚠️ mescla na lista de AGORA: a leitura e a pergunta levam tempo
-        let r;
+        let antes, r;
         setProdutos(agora => {
+          antes = agora;
           r = mesclarItens(agora, itens, {
             // ⚠️ no Seco o aberto fica em temperatura ambiente, como na ficha:
             // ia o primeiro da lista, e o sal saía "CONGELADO"
@@ -107,6 +109,7 @@ export default function PlanilhaDeItens({ soEtiq, aoFechar }) {
           return r.produtos;
         });
         logAudit('importou planilha de itens', `${r.criados} novos, ${r.atualizados} atualizados`);
+        anotarMudancasDeEstoque(logAudit, antes, r.produtos);
         toast(`Planilha importada: ${plural(r.criados, 'novo', 'novos')}, ${plural(r.atualizados, 'atualizado', 'atualizados')}.`, 'sucesso');
         aoFechar();
       } catch (err) {

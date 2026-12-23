@@ -28,6 +28,7 @@ import { fatorCorrecaoProduto } from '../../utils/analise';
 import { fmtNum, plural } from '../../utils/formatters';
 import { controlaEstoque, controlaPorPadrao, normalizarUnidade, UNIDADES_COMUNS } from '../../utils/itens';
 import { idDoNome } from '../../utils/planilhaItens';
+import { anotarMudancasDeEstoque } from '../../utils/trilhaItens';
 import Icon from '../../components/Icons';
 import PrazosDoItem from '../../components/PrazosDoItem';
 import { PILULA } from '../../components/QuemImprime';
@@ -62,7 +63,7 @@ const numVazio = (v) => (v === 0 || v == null ? '' : String(v));
  */
 export default function Itens() {
   const { produtos, setProdutos, categorias, setCategorias, prefs, modulo,
-          saidasParaConsumo, compras, aparas, desperdicio } = useApp();
+          saidasParaConsumo, compras, aparas, desperdicio, logAudit } = useApp();
   // as etiquetas coloridas de prazo da lista (redesign, 25/11/2026)
   const armazenamentosDaCasa = armazenamentosAtivos(prefs);
   const estadosDaCasa = listarEstados(prefs);
@@ -162,6 +163,11 @@ export default function Itens() {
     pesoUnidade: numVazio(p.pesoUnidade), coccao: numVazio(p.coccao),
   });
 
+  const gravarItens = (lista) => {
+    setProdutos(lista);
+    anotarMudancasDeEstoque(logAudit, produtos, lista);
+  };
+
   const salvar = (form) => {
     const nome = (form.nome || '').trim();
     // ⚠️ Onde ESTE item fica guardado. Sem isto a impressão pegava sempre o
@@ -235,7 +241,7 @@ export default function Itens() {
     }
 
     if (form.id) {
-      setProdutos(produtos.map(p => p.id === form.id ? { ...p, ...dados } : p));
+      gravarItens(produtos.map(p => p.id === form.id ? { ...p, ...dados } : p));
       toast('Item atualizado.', 'sucesso');
     } else {
       // Id estável quando vem da biblioteca: assim "remover e adicionar de
@@ -244,7 +250,7 @@ export default function Itens() {
       const id = form.origemBiblioteca && `bib_${form.origemBiblioteca}`;
       const existente = id && produtos.find(p => p.id === id);
       if (existente?.ativo === false) {
-        setProdutos(produtos.map(p => p.id === id ? { ...p, ...dados, ativo: true } : p));
+        gravarItens(produtos.map(p => p.id === id ? { ...p, ...dados, ativo: true } : p));
       } else if (id && !existente) {
         setProdutos([...produtos, { ...dados, id }]);
       } else {

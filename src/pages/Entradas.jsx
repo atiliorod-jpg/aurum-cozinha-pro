@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useRascunho } from '../lib/useRascunho';
+import { useDataDoLancamento } from '../lib/useDataDoLancamento';
 import SemItens from '../components/SemItens';
 import Abas from '../components/ui/Abas';
 import Filtros from '../components/ui/Filtros';
@@ -30,7 +31,7 @@ export default function Entradas() {
   // Mesma trava do Histórico: sem isto o cozinheiro não via 'Remover' lá, mas
   // via aqui — a permissão existia numa porta e faltava nas outras quatro.
   const podeRemover = pode(sessao, permissoes, 'removerRegistros');
-  const [data, setData] = useState(hoje());
+  const [data, setData] = useDataDoLancamento();
   const [responsavel, setResponsavel] = useState(prefs.responsavel || '');
   // quem assina: com equipe, quem entrou pelo nome (Lote 2); sem, o seletor
   const quem = useQuemRegistra(responsavel);

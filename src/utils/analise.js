@@ -2,7 +2,7 @@ import { hoje } from './formatters';
 // relatorios.js não importa daqui — sem ciclo.
 import { rendimentoPorItem, unidadeBase, quantidadeBase } from './relatorios';
 import { ITEM_APAGADO } from './calculos';
-import { ativoNoEstoque } from './itens';
+import { ativoNoEstoque, converterQuantidade, normalizarUnidade } from './itens';
 
 const num = (v) => parseFloat(v) || 0;
 const DIA_MS = 86400000;
@@ -163,15 +163,6 @@ export function nomesCasam(a, b) {
   return maior.startsWith(menor + ' ') || maior.endsWith(' ' + menor);
 }
 
-// Soma de aparas + perdas associadas a cada compra (via compraId)
-export function correcoesPorCompra(aparas, desperdicio) {
-  const m = {};
-  [...aparas, ...desperdicio].forEach(r => {
-    if (r.compraId) m[r.compraId] = (m[r.compraId] || 0) + num(r.quantidade);
-  });
-  return m;
-}
-
 /**
  * Rendimento por fornecedor: % de rendimento, o que foi comprado e a correção.
  * Quanto maior o rendimento, melhor a matéria-prima entregue.
@@ -229,21 +220,47 @@ export function rendimentoPorFornecedor(compras, aparas, desperdicio) {
 }
 
 /**
+ * Aparas e perdas sobre o comprado, de 0 a 0,9; null sem base de cálculo.
+ *
+ * ⚠️ SÓ O QUE SE COMPARA (22/12/2026): 3 kg de apara sobre "2 caixa" davam 90%
+ * de perda, e a lista pedia 30 kg para repor 6. A conta roda numa unidade só: a
+ * do item ou, quando ele é contado noutra (comprado em kg, contado em porção
+ * sem peso), a da própria compra. A compra que não vira essa unidade fica de
+ * fora, e as aparas dela saem junto.
+ */
+function fatorDeCorrecao(compras, correcoes, unidade, pesoUnidade) {
+  const porId = new Map(compras.map(c => [c.id, c]));
+  // sem unidade anotada (registro antigo): a da compra; sem ela, a do item
+  const daCompra = (c) => c?.unidade || unidade;
+  for (const base of new Set([unidade, ...compras.map(daCompra)])) {
+    const naBase = (r, u) => converterQuantidade(num(r.quantidade), u, base, pesoUnidade);
+    const deFora = new Set();
+    let comprado = 0, correcao = 0;
+    compras.forEach(c => {
+      const q = naBase(c, daCompra(c));
+      if (q == null) deFora.add(c.id); else comprado += q;
+    });
+    correcoes.forEach(r => {
+      if (r.compraId && deFora.has(r.compraId)) return;
+      correcao += naBase(r, r.unidade || daCompra(porId.get(r.compraId))) || 0;
+    });
+    if (comprado > 0 && correcao > 0) return Math.min(correcao / comprado, 0.9);
+    // Na unidade do item cabe a metade das compras, ou mais, e nelas nada se
+    // perdeu: a peça estragada numa entrega avulsa não vale pelo item inteiro.
+    if (unidade && base === unidade && deFora.size * 2 <= compras.length) return null;
+  }
+  return null;
+}
+
+/**
  * Fator de correção histórico de uma matéria-prima (proporção 0..1 de
  * aparas/perdas sobre o total comprado). null quando não há dados.
  */
 export function fatorCorrecaoItem(materiaPrima, compras, aparas, desperdicio) {
-  const corr = correcoesPorCompra(aparas, desperdicio);
   if (!(materiaPrima || '').trim()) return null;
-  let comprado = 0, correcao = 0;
-  compras.forEach(c => {
-    if (nomesCasam(c.item, materiaPrima)) {
-      comprado += num(c.quantidade);
-      correcao += corr[c.id] || 0;
-    }
-  });
-  if (comprado <= 0 || correcao <= 0) return null;
-  return Math.min(correcao / comprado, 0.9);
+  const dele = compras.filter(c => nomesCasam(c.item, materiaPrima));
+  const ids = new Set(dele.map(c => c.id));
+  return fatorDeCorrecao(dele, [...aparas, ...desperdicio].filter(r => r.compraId && ids.has(r.compraId)));
 }
 
 // Compras que correspondem a um produto: produtoId gravado na compra tem
@@ -262,16 +279,10 @@ function comprasDoProduto(produto, compras) {
 export function fatorCorrecaoProduto(produto, compras = [], aparas = [], desperdicio = []) {
   if (!produto) return null;
   const comprasP = comprasDoProduto(produto, compras);
-  const comprado = comprasP.reduce((s, c) => s + num(c.quantidade), 0);
-  if (comprado <= 0) return null;
   const idsCompras = new Set(comprasP.map(c => c.id));
   // ligado = aponta para este produto (produtoId) ou para uma compra dele (compraId)
   const ligado = (r) => r.produtoId === produto.id || (r.compraId && idsCompras.has(r.compraId));
-  let correcao = 0;
-  aparas.forEach(a => { if (ligado(a)) correcao += num(a.quantidade); });
-  desperdicio.forEach(d => { if (ligado(d)) correcao += num(d.quantidade); });
-  if (correcao <= 0) return null;
-  return Math.min(correcao / comprado, 0.9);
+  return fatorDeCorrecao(comprasP, [...aparas, ...desperdicio].filter(ligado), produto.unidade, produto.pesoUnidade);
 }
 
 // FC efetivo de um produto: manual (travado) vence; senão o automático (aparas+perdas).
@@ -304,21 +315,35 @@ export function preparacoesDoItem(item, fichas = []) {
     .map(f => ({ preparacao: f.preparacao, gramatura: f.gramatura, materiaPrima: f.materiaPrima }));
 }
 
-// Série diária de saídas no período. Cada ponto tem `total` + um entry por destino id.
-// Saídas internas (destino='producao') não entram no total.
-export function saidasPorDia(saidas, inicio, fim) {
-  const porDia = {};
+/**
+ * Saídas dia a dia, UMA SÉRIE POR UNIDADE, da mais volumosa para a menos:
+ * [{ unidade, dados: [{ data, total }] }]. `unidade` vazia = item já apagado do
+ * cadastro. Saída interna (destino='producao') não entra.
+ *
+ * ⚠️ 40 porções e 2 kg de queijo davam "42" no gráfico (22/12/2026). Todas as
+ * séries têm os MESMOS dias, com zero onde nada saiu naquela unidade; senão
+ * cada linha esticaria só os dias dela na largura inteira.
+ */
+export function saidasPorDia(saidas, produtos, inicio, fim) {
+  const unidadeDe = new Map((produtos || []).map(p => [p.id, normalizarUnidade(p.unidade)]));
+  const dias = new Set();
+  const series = {}; // unidade -> { data: total }
   saidas.forEach(s => {
     if (s.data < inicio || s.data > fim) return;
     if (s.destino === 'producao') return;
-    if (!porDia[s.data]) porDia[s.data] = { total: 0 };
-    const qty = (s.itens || []).reduce((t, i) => t + num(i.quantidade), 0);
-    porDia[s.data].total += qty;
-    if (s.destino) porDia[s.data][s.destino] = (porDia[s.data][s.destino] || 0) + qty;
+    dias.add(s.data);
+    (s.itens || []).forEach(i => {
+      const un = unidadeDe.get(i.produtoId);
+      const u = un ? normalizarUnidade(unidadeBase(un)) : ''; // g entra em kg; mL, em L
+      if (!series[u]) series[u] = {};
+      series[u][s.data] = (series[u][s.data] || 0) + quantidadeBase(i.quantidade, un);
+    });
   });
-  return Object.entries(porDia)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([data, v]) => ({ data, ...v }));
+  const emOrdem = [...dias].sort();
+  const soma = (porDia) => Object.values(porDia).reduce((t, v) => t + v, 0);
+  return Object.entries(series)
+    .sort((a, b) => soma(b[1]) - soma(a[1]))
+    .map(([unidade, porDia]) => ({ unidade, dados: emOrdem.map(data => ({ data, total: porDia[data] || 0 })) }));
 }
 
 // Top produtos por saída no período, com qtd por destino

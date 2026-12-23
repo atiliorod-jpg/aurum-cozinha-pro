@@ -20,6 +20,7 @@
 import { temRecurso } from './modulos';
 import { quantoSomaNaContagem, venceuAgora } from './etiquetas';
 import { diasAte } from './datas';
+import { turnoDaLista, TURNOS_DO_DIA } from './turno';
 
 export const DESFAZER_HORAS = 24;
 
@@ -114,7 +115,8 @@ export function registroDaBaixa({ acao, etq, produto, quantidade, destino, respo
     const cod = motivo || (venceuAgora(etq, dia, hora) ? 'V' : 'O');
     return {
       ...comum,
-      turno: turno || '',
+      // o aparelho guarda o turno da última tela, que pode ser o da bancada ("Jantar")
+      turno: turno ? turnoDaLista(turno, TURNOS_DO_DIA) : '',
       origem: 'estoque',
       produtoId: etq.produtoId,
       item: etq.nome || produto?.nome || '',

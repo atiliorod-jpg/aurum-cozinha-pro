@@ -24,7 +24,7 @@
 // com uma saída de 19 deixa 1 no lote de 20/06 e 20 no de 26/06 — e uma
 // saída de 20 zera o primeiro lote sozinha.
 
-import { ordemTs } from './estoque.js';
+import { ordemDoLancamento, compararOrdem, contagensEmOrdem } from './estoque.js';
 import { ativoNoEstoque } from './itens.js';
 
 const num = (v) => parseFloat(v) || 0;
@@ -74,21 +74,6 @@ export function partesDoItem(it) {
   return { partes: [], semValidade: q };
 }
 
-/** As contagens nas duas formas (Inventário na raiz, Fechar Turno em itens[]). */
-function contagensDe(ajustes) {
-  const out = [];
-  (ajustes || []).forEach(aj => {
-    if (!aj) return;
-    const ts = ordemTs(aj);
-    if (Array.isArray(aj.itens) && aj.itens.length) {
-      aj.itens.forEach(i => { if (i?.produtoId) out.push({ ts, produtoId: i.produtoId, qtd: num(i.quantidade) }); });
-    } else if (aj.produtoId) {
-      out.push({ ts, produtoId: aj.produtoId, qtd: num(aj.quantidade) });
-    }
-  });
-  return out;
-}
-
 // tira `qtd` dos lotes: primeiro os da validade pedida, depois FEFO
 function tirar(arr, qtd, validade) {
   let q = qtd;
@@ -113,37 +98,39 @@ function tirar(arr, qtd, validade) {
  * Lotes vivos por produto.
  * `ajustes` (opcional): as contagens — acertam os lotes ao que foi contado.
  * No mesmo instante, entradas e saídas vêm ANTES da contagem (a contagem é
- * a fotografia do que já tinha acontecido — o mesmo `t > baseTs` do estoque).
+ * a fotografia do que já tinha acontecido — o mesmo `vemDepois` do estoque).
  */
 export function calcLotes(entradas, saidas, desperdicio, produtos = [], ajustes = []) {
   const eventos = [];
   let seq = 0;
 
   (entradas || []).forEach(e => {
-    const ts = ordemTs(e);
+    const quando = ordemDoLancamento(e);
     (e.itens || []).forEach(it => {
       partesDoItem(it).partes.forEach(p => eventos.push({
-        ts, ordem: 0, seq: seq++, tipo: 'in', produtoId: it.produtoId, qtd: p.qtd, validade: p.validade,
+        quando, ordem: 0, seq: seq++, tipo: 'in', produtoId: it.produtoId, qtd: p.qtd, validade: p.validade,
         dataEntrada: e.data, armazenamento: p.armazenamento || it.armazenamento || e.armazenamento,
       }));
     });
   });
   (saidas || []).forEach(s => {
-    const ts = ordemTs(s);
+    const quando = ordemDoLancamento(s);
     (s.itens || []).forEach(it => {
       const { partes, semValidade } = partesDoItem(it);
-      partes.forEach(p => eventos.push({ ts, ordem: 0, seq: seq++, tipo: 'out', produtoId: it.produtoId, qtd: p.qtd, validade: p.validade }));
-      if (semValidade > 0) eventos.push({ ts, ordem: 0, seq: seq++, tipo: 'out', produtoId: it.produtoId, qtd: semValidade, validade: null });
+      partes.forEach(p => eventos.push({ quando, ordem: 0, seq: seq++, tipo: 'out', produtoId: it.produtoId, qtd: p.qtd, validade: p.validade }));
+      if (semValidade > 0) eventos.push({ quando, ordem: 0, seq: seq++, tipo: 'out', produtoId: it.produtoId, qtd: semValidade, validade: null });
     });
   });
   (desperdicio || []).forEach(d => {
     if (d.origem === 'estoque' && d.produtoId) {
-      eventos.push({ ts: ordemTs(d), ordem: 0, seq: seq++, tipo: 'out', produtoId: d.produtoId, qtd: num(d.quantidade), validade: d.validade || null });
+      eventos.push({ quando: ordemDoLancamento(d), ordem: 0, seq: seq++, tipo: 'out', produtoId: d.produtoId, qtd: num(d.quantidade), validade: d.validade || null });
     }
   });
-  contagensDe(ajustes).forEach(c => eventos.push({ ...c, ordem: 1, seq: seq++, tipo: 'conta' }));
+  contagensEmOrdem(ajustes).forEach(c => eventos.push({
+    quando: c.quando, ordem: 1, seq: seq++, tipo: 'conta', produtoId: c.produtoId, qtd: num(c.quantidade),
+  }));
 
-  eventos.sort((a, b) => a.ts - b.ts || a.ordem - b.ordem || a.seq - b.seq);
+  eventos.sort((a, b) => compararOrdem(a.quando, b.quando) || a.ordem - b.ordem || a.seq - b.seq);
 
   const lotes = {}; // produtoId -> [{ validade, restante, original, dataEntrada, armazenamento }]
   eventos.forEach(ev => {

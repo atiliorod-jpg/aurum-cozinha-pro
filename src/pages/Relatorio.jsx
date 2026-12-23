@@ -11,6 +11,7 @@ import { fmtData, fmtNum, hoje, plural } from '../utils/formatters';
 import { addDias } from '../utils/datas';
 import { temRecurso } from '../utils/modulos';
 import { ativoNoEstoque } from '../utils/itens';
+import { quantidadeDaCompra } from '../utils/lancamento';
 import { BarrasEmpilhadas, Donut, LinhaDias, BarraRendimento } from '../components/Charts';
 
 
@@ -46,17 +47,11 @@ export default function Relatorio() {
   const categorias = visao.categorias || SEM_LISTA;
   const locais = visao.locais || SEM_LISTA;
   const destinos = visao.destinos || SEM_LISTA;
-  // A Finalização não tem tela de entrada: o que ela recebe chega como
-  // `recebimentos`, derivado das saídas da Produção. O saldo já usava; o
-  // relatório não, então "Entradas no estoque" marcava ZERO num estoque onde
-  // receber é quase tudo o que acontece.
-  const soEntradas = visao.entradas || SEM_LISTA;
-  const recebimentos = visao.recebimentos || SEM_LISTA;
-  const entradas = useMemo(
-    // memoizado de propósito: um [...a, ...b] solto no corpo cria array novo a
-    // cada render e derruba todos os useMemo abaixo.
-    () => (recebimentos.length ? [...soEntradas, ...recebimentos] : soEntradas),
-    [soEntradas, recebimentos]);
+  // ⚠️ AS MESMAS ENTRADAS DO SALDO. A Finalização não tem tela de entrada: o
+  // que ela recebe chega das saídas da Produção. No Seco, a compra é a entrada
+  // (22/12/2026). Lendo só as entradas lançadas, o relatório marcava ZERO nos
+  // dois, com o saldo subindo.
+  const entradas = visao.entradasDoSaldo || SEM_LISTA;
   const nomeDoEstoque = estoques.find(e => e.id === vendo)?.nome || '';
   // O estoque seco não tem apara de limpeza nem receita — esconder os blocos
   // evita seções eternamente vazias no relatório dele.
@@ -100,7 +95,7 @@ export default function Relatorio() {
   }, [saidasF, locais]);
 
   // Análises
-  const serieDias = useMemo(() => saidasPorDia(saidas, rIni, rFim), [saidas, rIni, rFim]);
+  const seriesDeSaida = useMemo(() => saidasPorDia(saidas, produtos, rIni, rFim), [saidas, produtos, rIni, rFim]);
   const topProdutos = useMemo(() => topProdutosSaida(produtos, saidasF), [produtos, saidasF]);
   // Um conjunto POR UNIDADE. Antes era um donut só, somando 10 kg de filé com
   // 3 unid de pão — e num gráfico de proporção a fatia errada distorce todas as
@@ -377,7 +372,16 @@ export default function Relatorio() {
       )}
 
       <Card titulo="Saídas por dia">
-        <LinhaDias dados={serieDias} />
+        {(seriesDeSaida[0]?.dados.length || 0) < 2
+          ? <LinhaDias dados={seriesDeSaida[0]?.dados || SEM_LISTA} />
+          : seriesDeSaida.map(g => (
+            <div key={g.unidade} className="mb-2 last:mb-0">
+              {seriesDeSaida.length > 1 && (
+                <p className="text-xs font-semibold text-gray-600 mb-1">{g.unidade ? `Em ${g.unidade}` : 'Itens apagados do cadastro'}</p>
+              )}
+              <LinhaDias dados={g.dados} unidade={g.unidade} />
+            </div>
+          ))}
       </Card>
 
       <Card titulo="Produtos mais consumidos">
@@ -592,7 +596,7 @@ export default function Relatorio() {
                   {c.pesoKg > 0 && <span className="text-polo-navy">{fmtNum(c.pesoKg)} kg no dia</span>}
                 </p>
                 <ul className="text-xs text-gray-700">
-                  {c.itens.map((it, i) => <li key={i}>{fmtNum(it.quantidade)} {it.unidade} — {it.item}{it.fornecedor ? ` · ${it.fornecedor}` : ''}</li>)}
+                  {c.itens.map((it, i) => <li key={i}>{quantidadeDaCompra(it)} — {it.item}{it.fornecedor ? ` · ${it.fornecedor}` : ''}</li>)}
                 </ul>
               </div>
             ))}

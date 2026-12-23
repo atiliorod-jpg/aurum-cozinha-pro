@@ -53,3 +53,43 @@ export function normalizarUnidade(u) {
   if (!t) return 'unid';
   return GRAFIAS[t.toLowerCase()] || t;
 }
+
+// ── Converter entre unidades (22/12/2026) ────────────────────────────────
+//
+// ⚠️ UMA CONTA SÓ. A compra do Seco, a perda, o custo e o fator de correção
+// olhavam a unidade cada um do seu jeito, ou não olhavam: 2 caixas viravam 2
+// latas no saldo, e 3 kg de apara sobre "2 caixa" davam 90% de perda.
+//
+// Só converte o que o cadastro sabe: kg e g, L e mL, e peça pelo peso dela
+// (`pesoUnidade`, em gramas). Caixa não tem tamanho fixo, e litro com quilo
+// pediria densidade: aí a resposta é null, e quem chama diz o que ficou de fora.
+const MEDIDAS = { kg: ['peso', 1000], g: ['peso', 1], l: ['volume', 1000], ml: ['volume', 1] };
+
+const chaveDaUnidade = (u) => {
+  const t = normalizarUnidade(u).toLowerCase();
+  return t === 'caixa' || t === 'caixas' ? 'cx' : t;
+};
+
+/** A mesma unidade, ainda que escrita de outro jeito ("Kg" e "kg"). */
+export const mesmaUnidade = (a, b) => chaveDaUnidade(a) === chaveDaUnidade(b);
+
+/** Quantas `para` cabem em uma `de`; null quando não se comparam. */
+export function fatorDeConversao(de, para, pesoUnidade = 0) {
+  if (mesmaUnidade(de, para)) return 1;
+  const peso = Number(pesoUnidade);
+  const medida = (u) => {
+    const k = chaveDaUnidade(u);
+    return k === 'unid' && peso > 0 ? ['peso', peso] : MEDIDAS[k];
+  };
+  const a = medida(de), b = medida(para);
+  return a && b && a[0] === b[0] ? a[1] / b[1] : null;
+}
+
+/** A quantidade na unidade `para`; null quando não converte. */
+export function converterQuantidade(quantidade, de, para, pesoUnidade = 0) {
+  const f = fatorDeConversao(de, para, pesoUnidade);
+  const q = Number(quantidade);
+  if (f == null || !Number.isFinite(q)) return null;
+  // seis casas: tira o ruído da conta (0,1 + 0,2) sem comer nem um grama
+  return f === 1 ? q : Math.round(q * f * 1e6) / 1e6;
+}
