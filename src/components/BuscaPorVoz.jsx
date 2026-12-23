@@ -1,6 +1,7 @@
 import Icon from './Icons';
 import { useMicrofone } from './useMicrofone';
-import { vozDisponivel, acharPorVoz, itemCerto } from '../utils/voz';
+import { vozDisponivel, acharPorVoz, itemCerto, NOTA_DE_PEDACO } from '../utils/voz';
+import { plural } from '../utils/formatters';
 
 /**
  * O MICROFONE DA BUSCA (pedido do dono, 04/11/2026) — ver utils/voz.js.
@@ -53,10 +54,12 @@ export default function BuscaPorVoz({
     // o que a pessoa falou, com acento ("filé"); a busca ignora acento
     const falado = dito || termo || alternativas[0] || '';
     const extras = descreverPedido(r);
-    if (achados.some(a => a.nota >= 80)) {
-      const n = achados.filter(a => a.nota >= 80).length;
+    // os que a busca digitada também mostra; sem um deles na frente, pergunta
+    const naLista = achados.filter(a => a.nota >= 80 || a.nota === NOTA_DE_PEDACO);
+    if (naLista.length && naLista[0] === achados[0]) {
+      const n = naLista.length;
       aoBuscar(falado, pedido);
-      aoAvisar({ texto: `${ouvi} ${n} itens com "${falado}". Toque no certo${extras ? ` (${extras})` : ''}.` });
+      aoAvisar({ texto: `${ouvi} ${plural(n, 'item', 'itens')} com "${falado}". Toque no certo${extras ? ` (${extras})` : ''}.` });
       return;
     }
     const fora = opcaoForaDaLista && dito ? [opcaoForaDaLista(dito, pedido)] : [];

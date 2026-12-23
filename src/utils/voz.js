@@ -120,10 +120,37 @@ export function parecida(falada, doNome) {
   return tolerancia > 0 && distancia(falada, doNome) <= tolerancia;
 }
 
+// O que muda no fim da palavra sem mudar o item: plural e gênero.
+// Cada par em ordem alfabética. "pão/pães" sobra "o" e "es", depois do "pa".
+const FINAIS = new Set(['|s', '|es', '|a', 'a|o', 'as|os', 'a|os', 'as|o', 'ao|oes', 'es|o', 'is|l', 'm|ns']);
+const FINAIS_DE_PALAVRA_CURTA = new Set(['es|o', 'is|l']); // pães, sais; não "ovo" e "ova"
+// "muçarela", "mussarela", "muzarela": a mesma fala, escrita de três jeitos
+const som = (p) => p.replace(/ss|sc|[cxz]/g, 's');
+
+/**
+ * A MESMA palavra, só no plural, no outro gênero ou escrita de outro jeito.
+ * ⚠️ NÃO BASTA SER PARECIDA (23/12/2026, auditoria): "maminha" abria a etiqueta
+ * de Farinha, "limão" a de Camarão limpo e "rabada" a de Ralada.
+ */
+export function mesmaPalavra(falada, doNome) {
+  if (falada === doNome) return true;
+  let igual = 0;
+  while (igual < falada.length && falada[igual] === doNome[igual]) igual++;
+  const fins = [falada.slice(igual), doNome.slice(igual)].sort();
+  const finais = igual >= 3 ? FINAIS : igual === 2 ? FINAIS_DE_PALAVRA_CURTA : null;
+  if (finais?.has(fins.join('|'))) return true;
+  return falada.length >= 6 && som(falada) === som(doNome);
+}
+
+/** A nota de quando o falado é só um PEDAÇO de palavra: "sal" em "Salmão". */
+export const NOTA_DE_PEDACO = 65;
+
 /**
  * Quanto o termo falado combina com o nome do item:
- * 100 igual · 90 começa igual · 80 todas as palavras aparecem (a busca de
- * sempre) · 70 parecidas (o reconhecimento errou pouco) · 0 nada.
+ * 100 igual · 90 começa igual · 80 todas as palavras aparecem · 70 as mesmas
+ * palavras, no plural ou no outro gênero · 65 o termo é pedaço de uma palavra
+ * (a busca digitada acha) · 60 só parecidas · 0 nada.
+ * ⚠️ Abaixo de 70 a voz nunca abre sozinha: a pessoa escolhe (ver itemCerto).
  */
 export function pontuarItem(termo, nome) {
   const ts = palavras(termo);
@@ -132,11 +159,12 @@ export function pontuarItem(termo, nome) {
   if (!t || !n) return 0;
   if (n === t) return 100;
   if (n.startsWith(`${t} `)) return 90;
-  // todas as palavras faladas aparecem no nome (a busca de sempre)
-  if (ts.every(p => n.includes(p))) return 80;
   const faladas = ts.filter(p => !VAZIAS.has(p));
-  if (faladas.length && faladas.every(f => doNome.some(d => parecida(f, d)))) return 70;
-  return 0;
+  const todas = (combina) => faladas.length > 0 && faladas.every(f => doNome.some(d => combina(f, d)));
+  if (todas((f, d) => f === d)) return 80;
+  if (todas(mesmaPalavra)) return 70;
+  if (ts.every(p => n.includes(p))) return NOTA_DE_PEDACO;
+  return todas(parecida) ? 60 : 0;
 }
 
 /**
@@ -375,12 +403,12 @@ export function escolherMetodoFalado({ armazenamento, estado } = {}, { metodos =
 
 /**
  * Dá para abrir a impressão direto? Só quando não há dúvida: um item só
- * combinou, ou o nome falado é exatamente o de um item. Com dois ou mais
- * parecidos, a lista filtra e a pessoa escolhe.
+ * combinou, com as palavras dele, ou o nome falado é exatamente o de um item.
+ * Só parecido, ou com dois ou mais, a pessoa escolhe.
  */
 export function itemCerto(achados) {
   if (!achados?.length) return null;
-  if (achados.length === 1) return achados[0].produto;
+  if (achados.length === 1) return achados[0].nota >= 70 ? achados[0].produto : null;
   if (achados[0].nota === 100 && achados[1].nota < 100) return achados[0].produto;
   return null;
 }
