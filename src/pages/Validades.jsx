@@ -4,10 +4,11 @@ import Layout from '../components/Layout';
 import { useApp } from '../store/AppContext';
 import { useUI } from '../store/UIContext';
 import { fmtData, fmtNum, hoje } from '../utils/formatters';
+import { useAgora } from '../lib/useAgora';
 import { addDias, diasAte } from '../utils/datas';
 import { semValidadeConhecida } from '../utils/lotes';
 import { STATUS_ETIQUETA, statusEtiqueta } from '../utils/etiquetas';
-import { embalagensRestantes, codigoLegivel } from '../utils/baixaEtiqueta';
+import { embalagensRestantes, codigoLegivel, validadeDaEmbalagem } from '../utils/baixaEtiqueta';
 import BaixaEtiqueta from '../components/BaixaEtiqueta';
 import Dialogo from '../components/Dialogo';
 import Icon from '../components/Icons';
@@ -46,7 +47,8 @@ export default function Validades() {
   const [aba, setAba] = useState('lotes');
   const [verSemData, setVerSemData] = useState(false);
 
-  const hj = hoje();
+  // a tela fica aberta na bancada: o dia e a hora andam sozinhos
+  const { dia: hj, hora } = useAgora();
   const limite = filtro === 'custom' ? ate : (() => {
     const f = FILTROS.find(x => x[0] === filtro);
     return f && f[2] >= 0 ? addDias(hj, f[2]) : hj;
@@ -80,16 +82,19 @@ export default function Validades() {
     .sort((a, b) => a.produto.nome.localeCompare(b.produto.nome)),
   [produtos, estoque, lotes]);
 
+  // ⚠️ QUEM DIZ SE VENCEU É O STATUS, e não a data (22/12/2026): o pote de prazo
+  // em horas (Lote 11) vence no meio do dia, e daí em diante é de "Já vencidos".
   const linhasEtiquetas = useMemo(() => {
+    const quando = (e) => `${e.validade} ${e.validadeHora || '99:99'}`; // só o dia = vence no fim dele
     return (etiquetasImpressas || [])
-      .map(e => ({ ...e, st: statusEtiqueta(e, hj) }))
+      .map(e => ({ ...e, st: statusEtiqueta(e, hj, hora) }))
       .filter(e => {
         if (e.st === 'consumida' || e.st === 'descartada') return false;
         if (!e.validade) return false;
-        return soVencidos ? e.validade < hj : (e.validade >= hj && e.validade <= limite);
+        return soVencidos ? e.st === 'vencida' : (e.st !== 'vencida' && e.validade <= limite);
       })
-      .sort((a, b) => a.validade.localeCompare(b.validade));
-  }, [etiquetasImpressas, limite, soVencidos, hj]);
+      .sort((a, b) => quando(a).localeCompare(quando(b)));
+  }, [etiquetasImpressas, limite, soVencidos, hj, hora]);
 
   // Quais abas existem aqui.
   //  • Estoque Seco não tem etiqueta (mantimento chega lacrado e já etiquetado
@@ -222,7 +227,7 @@ export default function Validades() {
           ) : (
             <div className="bg-white rounded-2xl border-2 border-polo-navy/10 divide-y divide-gray-100 overflow-hidden">
               {linhasEtiquetas.map(e => {
-                const d = diasAte(e.validade, hj);
+                const val = validadeDaEmbalagem(e, hj, hora);
                 const st = STATUS_ETIQUETA[e.st];
                 return (
                   <div key={e.id} className="px-4 py-3">
@@ -245,7 +250,7 @@ export default function Validades() {
                       </div>
                       <div className="text-right flex-shrink-0">
                         <p className="text-sm font-bold text-polo-navy">{fmtData(e.validade)}</p>
-                        <p className={`text-xs font-semibold ${corDias(d)}`}>{textoDias(d)}</p>
+                        <p className={`text-xs font-semibold ${corDias(val.dias)}`}>{e.validadeHora ? val.texto : textoDias(val.dias)}</p>
                       </div>
                     </div>
                     {/* ⚠️ Eram dois links de texto puro, ~17 px de altura, a 8 px um

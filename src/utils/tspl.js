@@ -29,12 +29,16 @@ const mm = (v) => Math.round(v * PONTOS_POR_MM);
 export const LARGURA_FONTE = { 1: 8, 2: 12, 3: 16, 4: 24, 5: 32 };
 export const ALTURA_FONTE  = { 1: 12, 2: 20, 3: 24, 4: 32, 5: 48 };
 
+// ⚠️ MEDE-SE E CORTA-SE O TEXTO JÁ LIMPO, o que vai mesmo para o papel
+// (22/12/2026). O "°" é apagado antes de imprimir, mas contava como letra:
+// "REFRIGERADO - DESCONGELANDO 0C a 6C" cabe em 35, e saía "0C a 6.". O
+// `limpar` mora aqui dentro para nenhum chamador ter de lembrar dele.
 const larguraTexto = (txt, fonte, mul = 1) =>
-  String(txt || '').length * (LARGURA_FONTE[fonte] || 12) * mul;
+  limpar(txt).length * (LARGURA_FONTE[fonte] || 12) * mul;
 
 /** Corta o texto para caber na largura disponível, sem estourar a etiqueta. */
 export function cortarParaLargura(txt, fonte, mul, pontosDisponiveis) {
-  const t = String(txt || '');
+  const t = limpar(txt);
   const porChar = (LARGURA_FONTE[fonte] || 12) * mul;
   const cabe = Math.floor(pontosDisponiveis / porChar);
   if (t.length <= cabe) return t;
@@ -55,7 +59,7 @@ export function cortarParaLargura(txt, fonte, mul, pontosDisponiveis) {
  * é feio, e ainda assim melhor que sumir com metade do nome.
  */
 export function quebrarEmLinhas(txt, fonte, mul, pontosDisponiveis, maxLinhas = 2) {
-  const t = String(txt ?? '').trim();
+  const t = limpar(txt);
   if (!t) return [];
   const porChar = (LARGURA_FONTE[fonte] || 12) * mul;
   const cabe = Math.max(1, Math.floor(pontosDisponiveis / porChar));
@@ -181,6 +185,40 @@ function bitmapDoNivel(opcoes) {
 }
 
 /**
+ * O texto livre que não cabe nem na letra menor ("porção individual congelada
+ * 200 g") perde o MEIO, e não a quantidade do fim: "porcao individu. 200 g".
+ */
+function encurtarMedida(medida, fonte, pontos) {
+  if (larguraTexto(medida, fonte) <= pontos) return medida;
+  const [, antes, quanto = ''] = medida.match(/^(.*\S)\s+(\d[\d.,]*\s?[a-z]*\.?)$/i) || [];
+  const sobra = pontos - larguraTexto(`-${quanto}`, fonte);
+  if (!quanto || sobra < 3 * LARGURA_FONTE[fonte]) return cortarParaLargura(medida, fonte, 1, pontos);
+  return `${cortarParaLargura(antes, fonte, 1, sobra)} ${quanto}`;
+}
+
+/**
+ * A primeira linha: a MEDIDA à direita e quanto sobra para o NOME.
+ *
+ * ⚠️ A UNIDADE NUNCA SOME (22/12/2026). A medida tinha 26% da linha, fosse qual
+ * fosse o tamanho: "0,350 kg" saía "0,350 .". A curta ("1,5 kg", "500 g") segue
+ * na divisão de sempre, com 72% para o nome — a etiqueta comum não muda. A
+ * comprida leva o que precisa, e o nome fica com o resto; quando ela passa de
+ * 40% da linha, diminui de letra antes de tomar mais espaço dele.
+ *
+ * ⚠️ UMA CONTA SÓ para o papel (montarEtiqueta) e para a caixa do nome em pixel
+ * (medidasDoNome). Eram duas cópias: mexer numa faria a prévia mentir.
+ */
+function dividirPrimeiraLinha(campos, util) {
+  const inteira = limpar(campos?.medida);
+  if (!inteira) return { medida: '', fonteMedida: 3, espacoNome: util };
+  const naFonte3 = larguraTexto(inteira, 3);
+  if (naFonte3 <= util * 0.26) return { medida: inteira, fonteMedida: 3, espacoNome: util * 0.72 };
+  const fonteMedida = naFonte3 <= util * 0.4 ? 3 : 2;
+  const medida = encurtarMedida(inteira, fonteMedida, util * 0.6);
+  return { medida, fonteMedida, espacoNome: util - larguraTexto(medida, fonteMedida) - mm(1.5) };
+}
+
+/**
  * Comandos TSPL de UMA etiqueta.
  *
  * `campos` é o mesmo objeto que `montarCamposEtiqueta` devolve — a fonte da
@@ -215,7 +253,7 @@ function montarEtiqueta(campos, config, opcoes = {}) {
   // Fonte grande, mas cai um degrau em nome comprido: é melhor um pouco menor
   // e legível do que cortado no meio.
   const nome = (campos.nome || '').toUpperCase();
-  const espacoNome = campos.medida ? util * 0.72 : util;
+  const { medida, fonteMedida, espacoNome } = dividirPrimeiraLinha(campos, util);
   // ⚠️ A FONTE SAI DA LARGURA QUE SOBROU, nunca de um limite de letras. Antes
   // era "mais de 18 caracteres, diminui" — e "CORACAO A MODA", com 14, saía
   // cortado em "CORACAO A MO." porque ao lado tinha uma medida comendo espaço.
@@ -244,9 +282,8 @@ function montarEtiqueta(campos, config, opcoes = {}) {
     });
   }
   // A medida acompanha a PRIMEIRA linha do nome — é onde o olho procura.
-  if (campos.medida) {
-    const m = cortarParaLargura(campos.medida, 3, 1, util * 0.26);
-    linhas.push(...texto(margem + util - larguraTexto(m, 3, 1), y, 3, 1, m));
+  if (medida) {
+    linhas.push(...texto(margem + util - larguraTexto(medida, fonteMedida), y, fonteMedida, 1, medida));
   }
   // ⚠️ Com bitmap a altura é a DELE, não a da fonte interna: a letra da tela
   // precisa de mais espaço vertical no mesmo corpo (acento sobe, cedilha
@@ -452,7 +489,7 @@ export function medidasDoNome(campos, config, linhasDeNome = 1, paraBitmap = fal
   const margem = mm(2.5);
   const util = mm(larguraMm) - margem * 2;
   const nome = (campos?.nome || '').toUpperCase();
-  const espacoNome = campos?.medida ? util * 0.72 : util;
+  const { espacoNome } = dividirPrimeiraLinha(campos, util);
   const fonte = [4, 3, 2].find(f => larguraTexto(nome, f, 1) <= espacoNome) || 2;
   const usadas = quebrarEmLinhas(nome, fonte, 1, espacoNome, linhasDeNome);
   // ⚠️ QUANTAS LINHAS É `usadas.length` NOS DOIS CASOS, nunca o teto pedido.
@@ -461,7 +498,9 @@ export function medidasDoNome(campos, config, linhasDeNome = 1, paraBitmap = fal
   // caixa de 80 pontos para usar 39. E a conta da fonte interna serve de teto
   // seguro para a de pixel: a proporcional cabe MAIS por linha, então nunca
   // vai precisar de mais linhas que a de largura fixa.
-  const linhas = usadas.length;
+  // (Nome só de letra que a impressora não tem, "寿司", some na fonte dela, mas
+  // sai em pixel: a caixa dele é de uma linha, e não de nenhuma.)
+  const linhas = Math.max(usadas.length, nome.trim() ? 1 : 0);
   const alturaLinha = paraBitmap ? alturaLinhaBitmap(nome) : ALTURA_FONTE[fonte];
   return {
     x: margem,

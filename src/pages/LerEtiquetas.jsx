@@ -10,7 +10,7 @@ import Botao from '../components/Botao';
 import Icon from '../components/Icons';
 import { useApp } from '../store/AppContext';
 import { useUI } from '../store/UIContext';
-import { hoje } from '../utils/formatters';
+import { hoje, fmtHora } from '../utils/formatters';
 import { lerLoteIdDoQR } from '../utils/etiquetas';
 import {
   acoesDaCozinha, ROTULO_ACAO, proximaEmbalagem, codigoLegivel, podeDesfazer,
@@ -90,7 +90,7 @@ export default function LerEtiquetas() {
       return;
     }
     const produto = etq.produtoId ? produtos.find(p => p.id === etq.produtoId) : null;
-    const motivo = motivoParaPerguntar(etq, modo, { modulo, produto, hojeISO: hoje() });
+    const motivo = motivoParaPerguntar(etq, modo, { modulo, produto, hojeISO: hoje(), agora: fmtHora() });
     if (motivo) {
       toast(AVISO_PARA_PERGUNTAR[motivo], 'aviso', { duracao: 4000 });
       setAberta(etq);

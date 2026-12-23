@@ -5,8 +5,7 @@ import { useAuth } from '../../store/AuthContext';
 import { useUI } from '../../store/UIContext';
 import { supabase } from '../../lib/supabase';
 import { hoje, fmtData } from '../../utils/formatters';
-import { medidaDoProduto } from '../../utils/etiquetas';
-import { prazosDoProduto } from '../../utils/armazenamento';
+import { itemDaReimpressao } from '../../utils/etiquetas';
 import { casaBusca } from '../../utils/busca';
 import Esqueleto from '../../components/Esqueleto';
 
@@ -59,49 +58,11 @@ export function ListaDeImpressas() {
   // o total do dia fica fora da busca: é o quanto a casa imprimiu hoje
   const total = deHoje.reduce((s, e) => s + (e.copias || 1), 0);
 
-  const reimprimir = (e) => {
-    const p = e.produtoId ? produtos.find(x => x.id === e.produtoId) : null;
-    abrirEtiquetas([{
-      produtoId: e.produtoId || null,
-      nome: e.nome,
-      // ⚠️ AS DATAS VÊM DO REGISTRO, não do cadastro. `validade` pronta tem
-      // prioridade dentro de `montarCamposEtiqueta`, então o prazo do produto
-      // não é consultado e a etiqueta nova sai com a data da antiga.
-      dataFabricacao: e.fabricacao || null,
-      validade: e.validade || null,
-      // ⚠️ TUDO QUE DECIDE O TEXTO VEM DO REGISTRO, não do cadastro. O item
-      // pode ter sido apagado ou ter mudado de prazo desde a impressão; a
-      // etiqueta de reposição tem de sair igual à que estragou. O produto só
-      // é consultado para o que o registro NÃO guarda.
-      tipoData: e.tipoData || p?.tipoData || 'fabricacao',
-      armazenamento: e.armazenamento || null,
-      // Hora do papel original, não a de agora — ver o porquê em EtiquetaPrint.
-      horaOriginal: e.hora || '',
-      // Lote 11: o estado (Pista fria...), a hora da validade quando o prazo
-      // era em horas e se o papel saiu sem hora — para sair igual de novo
-      estado: e.estado || '',
-      estadoNome: e.estadoNome || '',
-      validadeHora: e.validadeHora || '',
-      semHora: !!e.semHora,
-      prazos: p ? prazosDoProduto(p) : {},
-      medida: e.medida || (p ? medidaDoProduto(p) : ''),
-      // o lote do fabricante e a validade original do papel que estragou
-      // (guardados desde 04/11/2026); marca e SIF, se o registro tem
-      lote: e.lote || '',
-      valOriginal: e.valOriginal || '',
-      ...(e.marca && { marca: e.marca }),
-      ...(e.sif && { sif: e.sif }),
-      responsavel: e.responsavel || '',
-      quantidade: 1,
-      // ⚠️ Marca para o relatório (M43) contar à parte. Reimpressão demais é
-      // sinal de etiqueta estragando no pote, e o dono só enxerga isso se ela
-      // não se misturar com a produção do dia.
-      reimpressao: true,
-      // ⚠️ O MESMO CÓDIGO da etiqueta estragada (baixa pela etiqueta, M59):
-      // a nova a substitui, e a embalagem continua sendo UMA
-      codigo: e.id,
-    }]);
-  };
+  // o que vai para a janela mora em utils/etiquetas.js (itemDaReimpressao): o
+  // Histórico repete a etiqueta do mesmo jeito
+  const reimprimir = (e) => abrirEtiquetas([
+    itemDaReimpressao(e, e.produtoId ? produtos.find(x => x.id === e.produtoId) : null),
+  ]);
 
   // ⚠️ APAGA DOS DOIS LUGARES, NESTA ORDEM: primeiro o relatório (banco),
   // depois esta lista. Ao contrário, uma falha de rede deixaria a etiqueta

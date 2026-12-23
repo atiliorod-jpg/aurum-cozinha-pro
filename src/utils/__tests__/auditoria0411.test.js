@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fmtDataDoBanco } from '../formatters';
-import { montarCamposEtiqueta } from '../etiquetas';
+import { montarCamposEtiqueta, itemDaReimpressao } from '../etiquetas';
 
 const ler = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
@@ -51,10 +51,12 @@ describe('a reimpressão sai igual ao papel original', () => {
       expect(janela).toContain(`...(c.${campo} && { ${campo}: c.${campo} }),`);
     }
   });
-  it('e a aba Impressas devolve isso na reimpressão', () => {
-    const impressas = ler('../../pages/etiquetas/Impressas.jsx');
-    expect(impressas).toMatch(/lote: e\.lote \|\| '',/);
-    expect(impressas).toMatch(/valOriginal: e\.valOriginal \|\| '',/);
+  it('e a reimpressão devolve isso para a janela', () => {
+    // 22/12/2026: a lista de campos saiu de Impressas.jsx para itemDaReimpressao
+    // (o Histórico usa a mesma) — agora se confere o resultado, não o texto
+    const e = { id: 'k3f9x2ab', nome: 'Frango', lote: 'L-123', valOriginal: '2026-12-01', marca: 'Sadia', sif: '1234' };
+    expect(itemDaReimpressao(e)).toMatchObject({ lote: 'L-123', valOriginal: '2026-12-01', marca: 'Sadia', sif: '1234' });
+    expect(itemDaReimpressao({ id: 'k3f9x2ab', nome: 'Frango' })).toMatchObject({ lote: '', valOriginal: '' });
   });
   it('os campos existem no que a etiqueta monta', () => {
     const c = montarCamposEtiqueta({

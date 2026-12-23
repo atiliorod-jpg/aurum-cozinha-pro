@@ -7,7 +7,8 @@ import { useApp } from '../store/AppContext';
 import { prazosDoProduto } from '../utils/armazenamento';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
-import { fmtData, fmtNum } from '../utils/formatters';
+import { fmtData, fmtNum, hoje } from '../utils/formatters';
+import { etiquetaDoRegistro, itemDaReimpressao } from '../utils/etiquetas';
 import { nomeProduto } from '../utils/calculos';
 import { rotuloMotivo } from '../data/produtos';
 import { pode } from '../utils/permissoes';
@@ -15,7 +16,7 @@ import { casaBusca } from '../utils/busca';
 
 export default function Historico() {
   const {
-    produtos, compras, entradas, saidas, aparas, desperdicio, ajustes, recebimentos, locais,
+    produtos, compras, entradas, saidas, aparas, desperdicio, ajustes, recebimentos, locais, etiquetasImpressas,
     removeCompra, removeEntrada, removeSaida, removeApara, removeDesperdicio, removeAjuste,
     restaurarRegistro, permissoes } = useApp();
   const { sessao } = useAuth();
@@ -100,27 +101,43 @@ export default function Historico() {
   ];
   const CHIPS = TODOS_CHIPS.filter(([v]) => v === 'todas' || eventos.some(e => e.grupo === v));
 
-  // Reimprimir etiquetas de uma entrada/produção antiga (dados reais do registro)
+  // ⚠️ ETIQUETA SÓ DOS LANÇAMENTOS DE HOJE (22/12/2026): a regra do dono para a
+  // tela Reimprimir (24/11/2026) vale aqui também. A de outro dia não se repete.
+  const hj = hoje();
+  const daEtiqueta = (ev) => (ev.grupo === 'entradas' || ev.grupo === 'producao')
+    && ev.r.data === hj && (ev.r.itens || []).length > 0;
+
+  // As etiquetas de uma entrada/produção, com os dados reais do registro
   const reimprimirEtiquetas = (ev) => {
     const r = ev.r;
     abrirEtiquetas((r.itens || []).map(item => {
       const p = produtos.find(x => x.id === item.produtoId);
+      // ⚠️ SE A ETIQUETA DESTE LANÇAMENTO JÁ SAIU, É ELA DE NOVO (22/12/2026):
+      // mesmo código, marcada como reimpressão. Com código novo, repor a que
+      // borrou criava um segundo pote em Validades, e o primeiro nunca recebia
+      // baixa. Sem etiqueta ainda, o papel é o primeiro: não é `reimpressao`.
+      const jaSaiu = etiquetaDoRegistro(r, item, etiquetasImpressas);
       return {
-        produtoId: item.produtoId,
-        nome: p?.nome || item.produtoId,
-        tipoData: 'fabricacao',
-        dataFabricacao: r.data,
-        armazenamento: r.armazenamento || null,
-        prazos: prazosDoProduto(p),
-        validade: item.validade || null,
+        ...(jaSaiu ? itemDaReimpressao(jaSaiu, p) : {
+          produtoId: item.produtoId,
+          nome: p?.nome || item.produtoId,
+          tipoData: 'fabricacao',
+          dataFabricacao: r.data,
+          // ⚠️ A HORA DO LANÇAMENTO, não a de agora: sem ela, a etiqueta tirada
+          // às 15:00 de um molho das 10:00 dava 5 horas a mais de vida ao pote
+          horaOriginal: r.hora || '',
+          armazenamento: r.armazenamento || null,
+          prazos: prazosDoProduto(p),
+          validade: item.validade || null,
+          validadeHora: item.validadeHora || '',
+          quantidade: 1,
+        }),
         // a data veio do estoque: a janela avisa se a etiqueta sair diferente
         origemRegistro: true,
-        responsavel: r.responsavel || '',
-        // ⚠️ assina quem lançou o registro original, sem pedir senha. NÃO é
-        // `reimpressao`: essa marca separa a etiqueta no relatório do dono,
-        // e aqui o papel pode ser o primeiro daquele lote.
+        // ⚠️ assina quem lançou o registro original, sem pedir senha (escolha
+        // do dono), também na que se repete
+        responsavel: r.responsavel || jaSaiu?.responsavel || '',
         assinaturaOriginal: true,
-        quantidade: 1,
       };
     }));
   };
@@ -168,7 +185,7 @@ export default function Historico() {
                 errar aqui remove um lançamento no lugar de reimprimir a etiqueta
                 dele — o toque errado mais caro do app. */}
             <div className="flex items-center gap-2 flex-shrink-0">
-              {(ev.grupo === 'entradas' || ev.grupo === 'producao') && (ev.r.itens || []).length > 0 && (
+              {daEtiqueta(ev) && (
                 <button onClick={() => reimprimirEtiquetas(ev)} aria-label="Reimprimir etiquetas deste registro"
                   className="w-12 h-12 flex items-center justify-center rounded-xl bg-polo-beige text-polo-navy flex-shrink-0"><Icon name="etiqueta" size={20} /></button>
               )}

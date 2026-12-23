@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useApp } from '../store/AppContext';
 import { useUI } from '../store/UIContext';
-import { hoje, fmtData, fmtNum } from '../utils/formatters';
+import { hoje, fmtHora, fmtData, fmtNum } from '../utils/formatters';
+import { useAgora } from '../lib/useAgora';
 import { temRecurso } from '../utils/modulos';
 import {
   acoesDaCozinha, ROTULO_ACAO, embalagensRestantes, proximaEmbalagem, quantidadeDaEmbalagem,
@@ -26,11 +27,12 @@ const MOTIVOS_RAPIDOS = ['V', 'A', 'S', 'O'];
 export default function BaixaEtiqueta({ etq, onFeito, acaoInicial = null }) {
   const { produtos, modulo, destinosDeSaida: locais, prefs, setPref, baixarEtiqueta, estoques, setModulo } = useApp();
   const { confirm, toast } = useUI();
-  const hj = hoje();
   const produto = etq.produtoId ? produtos.find(p => p.id === etq.produtoId) : null;
   const restantes = embalagensRestantes(etq);
   const prox = proximaEmbalagem(etq);
-  const val = validadeDaEmbalagem(etq, hj);
+  // a hora anda com a folha aberta: o pote de 2 h pode vencer enquanto se confere
+  const { dia, hora } = useAgora();
+  const val = validadeDaEmbalagem(etq, dia, hora);
   const outra = deOutraCozinha(etq, modulo);
   const nomeCozinha = (estoques || []).find(e => e.id === etq.cozinha)?.nome || 'outra cozinha';
   // etiqueta avulsa (sem item do estoque) só pode ser marcada como usada
@@ -39,7 +41,10 @@ export default function BaixaEtiqueta({ etq, onFeito, acaoInicial = null }) {
     : val.vencida && acoes.includes('perda') ? 'perda' : acoes[0];
   const [acao, setAcao] = useState(inicial);
   const [destino, setDestino] = useState(prefs.destino && locais.some(l => l.id === prefs.destino) ? prefs.destino : (locais[0]?.id || ''));
-  const [motivo, setMotivo] = useState(val.vencida ? 'V' : 'O');
+  // null = ninguém escolheu: acompanha a validade (venceu → Vencimento), e é o
+  // lançamento que decide, na hora da baixa (registroDaBaixa)
+  const [motivoEscolhido, setMotivo] = useState(null);
+  const motivo = motivoEscolhido || (val.vencida ? 'V' : 'O');
   const [potes, setPotes] = useState(1);
   const [qtdDigitada, setQtdDigitada] = useState('');
   const [responsavel, setResponsavel] = useState(prefs.responsavel || '');
@@ -80,11 +85,12 @@ export default function BaixaEtiqueta({ etq, onFeito, acaoInicial = null }) {
     if (acao !== 'usada' && !(quantidade > 0)) { toast(`Digite quanto tem ${potes > 1 ? 'nas embalagens' : 'na embalagem'}${unidade ? ` (em ${unidade})` : ''}.`, 'aviso'); return; }
     setEnviando(true);
     // ⚠️ EMBALAGEM VENCIDA NA SAÍDA (decisão do dono): pede confirmação e
-    // sugere a perda — a pessoa ainda pode confirmar.
-    if (acao === 'saida' && val.vencida) {
+    // sugere a perda — a pessoa ainda pode confirmar. Vale a hora do TOQUE.
+    const noToque = validadeDaEmbalagem(etq, hoje(), fmtHora());
+    if (acao === 'saida' && noToque.vencida) {
       const ok = await confirm({
         titulo: 'Embalagem vencida',
-        mensagem: `${etq.nome} ${val.texto} (${fmtData(etq.validade)}). Dar saída mesmo assim? O certo costuma ser registrar como perda.`,
+        mensagem: `${etq.nome} ${noToque.texto} (${fmtData(etq.validade)}). Dar saída mesmo assim? O certo costuma ser registrar como perda.`,
         confirmar: 'Dar saída mesmo assim', perigo: true,
       });
       if (!ok) { setAcao('perda'); setMotivo('V'); setEnviando(false); return; }
@@ -93,7 +99,7 @@ export default function BaixaEtiqueta({ etq, onFeito, acaoInicial = null }) {
     if (quem.nome) setPref('responsavel', quem.nome);
     const b = baixarEtiqueta({
       etq, acao, potes, quantidade, destino, responsavel: quem.nome,
-      turno: prefs.turno || '', motivo, produto,
+      turno: prefs.turno || '', motivo: motivoEscolhido, produto,
     });
     setEnviando(false);
     if (b) onFeito?.(b);

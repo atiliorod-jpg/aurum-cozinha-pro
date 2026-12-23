@@ -7,7 +7,7 @@ import {
 } from '../metodos';
 import {
   montarCamposEtiqueta, prazoInicialDaEtiqueta, usandoSugestaoDeAbertura, lembrarArmazenamentos,
-  statusEtiqueta, limitarAte,
+  statusEtiqueta, limitarAte, itemDaReimpressao,
 } from '../etiquetas';
 import { temAlgumPrazo, ARMAZENAMENTOS_PADRAO } from '../armazenamento';
 import { mesclarItens } from '../planilhaItens';
@@ -279,9 +279,10 @@ describe('as telas usam os métodos', () => {
     expect(ep).toMatch(/estadoNome: c\.estadoNome/);
     expect(ep).toMatch(/c\.validadeHora !== c\.hora && \{ validadeHora: c\.validadeHora \}/);
     expect(ep).toMatch(/!c\.mostrarHora && \{ semHora: true \}/);
-    const imp = ler('../../pages/etiquetas/Impressas.jsx');
-    expect(imp).toMatch(/validadeHora: e\.validadeHora \|\| ''/);
-    expect(imp).toMatch(/semHora: !!e\.semHora/);
+    // 22/12/2026: a lista de campos saiu de Impressas.jsx para itemDaReimpressao
+    const e = { id: 'k3f9x2ab', nome: 'Arroz', estado: 'pista_quente', estadoNome: 'Pista quente', validadeHora: '16:30', semHora: true };
+    expect(itemDaReimpressao(e)).toMatchObject({ estado: 'pista_quente', estadoNome: 'Pista quente', validadeHora: '16:30', semHora: true });
+    expect(itemDaReimpressao({ id: 'k3f9x2ab', nome: 'Arroz' })).toMatchObject({ validadeHora: '', semHora: false });
   });
 
   it('os estados ficam em Administração → Etiqueta', () => {

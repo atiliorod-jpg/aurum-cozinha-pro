@@ -18,7 +18,7 @@
 // =====================================================================
 
 import { temRecurso } from './modulos';
-import { quantoSomaNaContagem } from './etiquetas';
+import { quantoSomaNaContagem, venceuAgora } from './etiquetas';
 import { diasAte } from './datas';
 
 export const DESFAZER_HORAS = 24;
@@ -73,14 +73,21 @@ export function quantidadeDaEmbalagem(etq, produto) {
   return q && q > 0 ? q : null;
 }
 
-/** A validade da embalagem hoje: vencida? quantos dias? */
-export function validadeDaEmbalagem(etq, hojeISO) {
+/**
+ * A validade da embalagem AGORA: vencida? quantos dias? `agora` é HH:MM.
+ * ⚠️ Prazo em horas (Lote 11) vence na HORA dele, e o texto diz qual: às 22:30,
+ * "vence em 1 dia" num pote que acaba às 02:00 enganaria (ver venceuAgora).
+ */
+export function validadeDaEmbalagem(etq, hojeISO, agora) {
   if (!etq?.validade) return { vencida: false, dias: null, texto: 'sem validade' };
   const dias = diasAte(etq.validade, hojeISO);
+  const vencida = venceuAgora(etq, hojeISO, agora);
+  const naHora = etq.validadeHora ? ` às ${etq.validadeHora}` : '';
   const texto = dias < 0 ? `venceu há ${Math.abs(dias)} ${Math.abs(dias) === 1 ? 'dia' : 'dias'}`
-    : dias === 0 ? 'vence hoje'
+    : dias === 0 ? `${vencida ? 'venceu' : 'vence hoje'}${naHora}`
+    : dias === 1 && naHora ? `vence amanhã${naHora}`
     : `vence em ${dias} ${dias === 1 ? 'dia' : 'dias'}`;
-  return { vencida: dias < 0, dias, texto };
+  return { vencida, dias, texto };
 }
 
 /** A etiqueta é de outra cozinha que não a aberta? (a baixa vai para a dela) */
@@ -103,8 +110,8 @@ export function registroDaBaixa({ acao, etq, produto, quantidade, destino, respo
     };
   }
   if (acao === 'perda') {
-    const vencida = !!etq.validade && etq.validade < dia;
-    const cod = motivo || (vencida ? 'V' : 'O');
+    // sem motivo escolhido, o da HORA da baixa: o pote de 2 h já venceu às 15:00
+    const cod = motivo || (venceuAgora(etq, dia, hora) ? 'V' : 'O');
     return {
       ...comum,
       turno: turno || '',
@@ -140,13 +147,13 @@ export const podeDesfazer = (quandoMs, agora = Date.now()) => agora - quandoMs <
  * coisa peça um olhar. Devolve o motivo para abrir a folha (e perguntar), ou
  * null quando dá para lançar direto.
  */
-export function motivoParaPerguntar(etq, acao, { modulo, produto, hojeISO }) {
+export function motivoParaPerguntar(etq, acao, { modulo, produto, hojeISO, agora }) {
   if (embalagensRestantes(etq) <= 0) return 'acabou';
   if (deOutraCozinha(etq, modulo)) return 'outra_cozinha';
   if (!acoesDaCozinha(modulo).includes(acao)) return 'acao_indisponivel';
   if (acao !== 'usada' && !etq.produtoId) return 'avulsa';
   if (acao !== 'usada' && !quantidadeDaEmbalagem(etq, produto)) return 'sem_quantidade';
-  if (acao === 'saida' && validadeDaEmbalagem(etq, hojeISO).vencida) return 'vencida';
+  if (acao === 'saida' && venceuAgora(etq, hojeISO, agora)) return 'vencida';
   return null;
 }
 

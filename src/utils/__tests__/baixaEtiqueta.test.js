@@ -16,7 +16,7 @@ import { calcLotes } from '../lotes';
 import { bitmapDoQR } from '../tsplBitmap';
 import { etiquetaTSPL, medirEtiqueta } from '../tspl';
 import { interpretarTSPL } from '../tsplPreview';
-import { montarCamposEtiqueta, montarPayloadQR } from '../etiquetas';
+import { montarCamposEtiqueta, montarPayloadQR, itemDaReimpressao } from '../etiquetas';
 
 const ler = (caminho) => readFileSync(new URL(caminho, import.meta.url), 'utf8');
 const HOJE = '2026-09-30';
@@ -221,7 +221,8 @@ describe('as travas no código', () => {
     expect(ep).toMatch(/const temEstoque = produtoTem\(produto, 'estoque'\);/);
     expect(ep).toMatch(/_lotes: Array\.from\(\{ length: n \}, \(\) => i\.codigo \|\| gerarLoteId\(\)\)/);
     expect(ep).toMatch(/if \(item\.codigo\) return;/);
-    expect(ler('../../pages/etiquetas/Impressas.jsx')).toMatch(/codigo: e\.id,/);
+    // 22/12/2026: a lista de campos saiu de Impressas.jsx para itemDaReimpressao
+    expect(itemDaReimpressao(etq())).toMatchObject({ codigo: 'k3f9x2ab', reimpressao: true, quantidade: 1 });
   });
 
   it('as portas: /ler e /q/CÓDIGO no Pro, Validades com "Dar baixa", câmera nativa ou jsQR', () => {

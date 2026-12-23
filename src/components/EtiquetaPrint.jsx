@@ -394,6 +394,10 @@ export default function EtiquetaPrint() {
   const temEstoque = produtoTem(produto, 'estoque');
   const qrLigado = temEstoque && guardaHistorico && configEtiqueta(prefs).incluirQR !== false;
   const config = useMemo(() => ({ ...configEtiqueta(prefs), incluirQR: qrLigado }), [prefs, qrLigado]);
+  // ⚠️ A CHAVE "VENCIMENTO" (Administração → Etiqueta) TIRA A LINHA DO PAPEL
+  // (22/12/2026). A janela mostrava a faixa verde com a data do mesmo jeito, e
+  // quem confere ali achava que o pote sairia com validade.
+  const validadeSai = config.campos.validade !== false;
   // Estados de armazenamento configuráveis (Configurações → Sistema).
   const armazenamentos = armazenamentosAtivos(prefs);
   // Pista fria, Pista quente... — os estados da casa (Lote 11)
@@ -593,32 +597,7 @@ export default function EtiquetaPrint() {
   }, [etiquetaState, fecharEtiquetas]);
 
   // Campos calculados de cada item (validade reage à data/armazenamento editados).
-  // Prazo em dias: avulsas trazem `diasValidade` fixo; itens do catálogo trazem
-  // `diasCongelado`/`diasResfriado` e o prazo acompanha o armazenamento escolhido.
-  // Prazo que VEM DO CADASTRO para o armazenamento escolhido. Fica separado do
-  // `dias` efetivo porque o campo de dias do modal precisa mostrar este valor
-  // como ponto de partida e deixar a pessoa mudar.
-  const diasDoCadastro = (item) => {
-    if (item.diasValidade != null) return item.diasValidade;
-    const m = metodoDoItem(item);
-    if (m) return m.dias;
-    if (!comArmazenamento) return item.prazos?.congelado ?? item.diasCongelado ?? 0;
-    // ⚠️ Item com métodos, fora deles: SEM prazo. O `prazos` de um item novo
-    // é o espelho dos métodos, e o "resfriado" dele pode ser o da pista fria.
-    // (Item antigo dá no mesmo: cada prazo preenchido já virou um método.)
-    if (item.metodos?.length) return 0;
-    return item.prazos?.[item.armazenamento]
-      ?? (item.armazenamento === 'congelado' ? item.diasCongelado
-        : item.armazenamento === 'resfriado' ? item.diasResfriado
-        : 0)
-      ?? 0;
-  };
-
   const camposDe = (item, loteId = null) => {
-    // `prazos` é o formato novo (um prazo por estado configurável). Os campos
-    // diasCongelado/diasResfriado continuam sendo lidos porque chegam de item
-    // montado por tela antiga, rascunho em cache ou reimpressão do histórico.
-    //
     // ⚠️ `diasOverride` GANHA de tudo: é o que a pessoa digitou agora, no modal.
     // Sem ele, item sem prazo cadastrado saía sem data de vencimento e a única
     // saída era largar a impressão e ir até Meus itens — com o pote na mão, no
@@ -632,21 +611,17 @@ export default function EtiquetaPrint() {
     const m = metodoDoItem(item);
     const vale = (v) => v != null && v !== '';
     const digitou = vale(item.diasOverride) || vale(item.horasOverride) || vale(item.minutosOverride);
-    const horas = digitou ? (parseInt(item.horasOverride) || 0) : (item.diasValidade == null && m ? m.horas : 0);
-    const minutos = digitou ? (parseInt(item.minutosOverride) || 0) : (item.diasValidade == null && m ? m.minutos : 0);
-    const dias = digitou
-      ? (parseInt(item.diasOverride) || 0)
-      : item.diasValidade != null ? item.diasValidade
-      : m ? m.dias
-      // sem câmara fria (despensa): o prazo de prateleira é único e fica em
-      // diasCongelado. Sem esta linha a etiqueta do seco saía SEM validade.
-      : !comArmazenamento ? (item.prazos?.congelado ?? item.diasCongelado ?? 0)
-      : item.metodos?.length ? 0
-      : (item.prazos?.[item.armazenamento]
-         ?? (item.armazenamento === 'congelado' ? item.diasCongelado
-           : item.armazenamento === 'resfriado' ? item.diasResfriado
-           : 0)
-         ?? 0);
+    // ⚠️ SEM NADA NO CAMPO, A MESMA CONTA QUE ABRIU A JANELA (22/12/2026). O
+    // prazo do cadastro era calculado em três lugares, e eles discordavam: a
+    // opção dizia "730 dias", a faixa "Sem validade". Um lugar só, agora:
+    // prazoInicialDaEtiqueta (utils/etiquetas.js).
+    const { dias, horas, minutos } = digitou
+      ? {
+        dias: parseInt(item.diasOverride) || 0,
+        horas: parseInt(item.horasOverride) || 0,
+        minutos: parseInt(item.minutosOverride) || 0,
+      }
+      : prazoInicialDaEtiqueta(item);
     const naoEditado = item._dataOriginal === item.dataFabricacao && item._armazOriginal === item.armazenamento
       && (item._metodoOriginal ?? null) === (item.metodoId ?? null);
     const armaz = acharArmazenamento(prefs, item.armazenamento);
@@ -891,10 +866,11 @@ export default function EtiquetaPrint() {
       return;
     }
     const armazenamento = valor.slice(2);
+    // a mesma conta do texto da opção (textoDaOpcao) e da abertura da janela
+    const ini = prazoInicialDaEtiqueta({ ...item, metodoId: null, armazenamento });
     setItem(idx, {
       metodoId: null, armazenamento, mostrarHora: true,
-      diasOverride: textoOuVazio(diasDoCadastro({ ...item, metodoId: null, armazenamento })),
-      horasOverride: '', minutosOverride: '',
+      diasOverride: textoOuVazio(ini.dias), horasOverride: '', minutosOverride: '',
     });
   };
   // Stepper com update funcional: toques rápidos seguidos não podem ler closure velha
@@ -1160,6 +1136,7 @@ export default function EtiquetaPrint() {
   let resumoDoRodape = null;
   if (aSair.length === 1) {
     const c = camposDe(aSair[0]);
+    if (!validadeSai) c.validadeFmt = ''; // o resumo é do que vai para o papel
     resumoDoRodape = {
       partes: [c.armazenamentoLabel, c.validadeFmt ? `vence ${c.validadeFmt}` : null, nEtiquetas].filter(Boolean),
       // item sem vencimento sai só com identificação — vale um olhar a mais
@@ -1285,12 +1262,22 @@ export default function EtiquetaPrint() {
       }
       // ⚠️ GRAVA O QUE JÁ SAIU antes de mostrar o erro. É o que permite mandar
       // só o resto em vez do lote inteiro.
-      if (saiu.length) aoImprimir(saiu, false);
-      const feitas = contarEtiquetas(saiu);
-      const total = contarEtiquetas(aEnviar);
-      const parcial = feitas > 0 && feitas < total
-        ? ` Saíram ${feitas} de ${total} etiquetas — o que já saiu ficou registrado, mande só o resto.`
-        : '';
+      // ⚠️ E ZERA A QUANTIDADE DO QUE SAIU (22/12/2026). O aviso dizia "mande só
+      // o resto", mas o botão mandava tudo de novo: etiqueta repetida em pote
+      // que já tinha uma, contada duas vezes no relatório. Quem diz qual é o
+      // item é o código da 1ª cópia — ele pode ter sido mexido durante o envio.
+      let parcial = '';
+      if (saiu.length) {
+        aoImprimir(saiu, false);
+        const jaSairam = new Set(saiu.map(it => loteDaCopia(it, 0)));
+        setItens(prev => prev.map(it => (jaSairam.has(loteDaCopia(it, 0)) ? comLotes({ ...it, quantidade: 0 }) : it)));
+        const feitas = contarEtiquetas(saiu);
+        const faltam = aEnviar.slice(saiu.length).map(it => it.nome);
+        if (faltam.length) {
+          parcial = ` ${feitas === 1 ? 'Saiu 1' : `Saíram ${feitas}`} de ${contarEtiquetas(aEnviar)} etiquetas.`
+            + ` O próximo envio leva só o que falta: ${faltam.slice(0, 5).join(', ')}${faltam.length > 5 ? ` e mais ${faltam.length - 5}` : ''}.`;
+        }
+      }
       avisarBLE(erroEmPortugues(e) + parcial);
     }
   };
@@ -1492,7 +1479,7 @@ export default function EtiquetaPrint() {
                   {/* ⚠️ A SUGESTÃO SE EXPLICA. Sair com 3 dias em silêncio faria a
                       pessoa achar que o prazo veio do cadastro dela. Aqui ela
                       lê de onde veio e onde se cadastra o prazo certo. */}
-                  {usandoSugestaoDeAbertura(item, item.diasOverride) && (
+                  {validadeSai && usandoSugestaoDeAbertura(item, item.diasOverride) && (
                     <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-2">
                       Sem prazo cadastrado: sai com <strong>3 dias</strong>, o usual para produto aberto.
                     </p>
@@ -1501,7 +1488,7 @@ export default function EtiquetaPrint() {
                       que ultrapassa a validade do fabricante é erro grave e
                       ninguém confere de cabeça. Desde 03/11/2026 a etiqueta já
                       sai com a data do fabricante (montarCamposEtiqueta). */}
-                  {campos.passaDoFornecedor && (
+                  {validadeSai && campos.passaDoFornecedor && (
                     <Aviso tom="atencao">
                       A validade do fabricante ({campos.valOriginalFmt}) vem antes do prazo da casa: a etiqueta sai
                       com a data do fabricante.
@@ -1514,8 +1501,8 @@ export default function EtiquetaPrint() {
                       cai no que vence primeiro. Então avisa, e oferece voltar. */}
                   {item.origemRegistro && item.validade && campos.validade && campos.validade !== item.validade && (
                     <Aviso tom="atencao">
-                      O estoque registrou vencimento em <strong>{fmtData(item.validade)}</strong>; esta etiqueta vai
-                      sair com <strong>{campos.validadeFmt}</strong>. Para guardar parte em outro armazenamento,
+                      O estoque registrou vencimento em <strong>{fmtData(item.validade)}</strong>; esta etiqueta{' '}
+                      {validadeSai ? 'vai sair' : 'fica registrada'} com <strong>{campos.validadeFmt}</strong>. Para guardar parte em outro armazenamento,
                       registre em duas partes.{' '}
                       <button type="button" className="underline font-semibold min-h-11"
                         onClick={() => setItem(idx, {
@@ -1533,8 +1520,17 @@ export default function EtiquetaPrint() {
                       clara, letra grande. É o que a pessoa confere antes de
                       imprimir. A palavra continua "Validade", a mesma do papel. */}
                   {/* ⚠️ numa linha no celular e no notebook ("VALIDADE 24/12/2026 - 21:03"),
-                      empilhada e maior em tela alta — a janela não pode rolar */}
-                  {campos.validadeFmt ? (
+                      empilhada e maior em tela alta — a janela não pode rolar.
+                      Com a chave desligada, o aviso ocupa a MESMA altura (28 px,
+                      48 em tela alta): duas linhas de 14 px no celular estreito. */}
+                  {campos.validadeFmt && !validadeSai ? (
+                    <div className="flex items-center gap-2.5 rounded-xl alto:rounded-2xl bg-amber-100 text-amber-900 px-3 py-1 alto:py-2">
+                      <span className="hidden alto:block"><Icon name="alerta" size={24} /></span>
+                      <p className="flex items-center min-w-0 min-h-7 alto:min-h-12 text-xs alto:text-sm font-semibold leading-[14px] alto:leading-tight">
+                        A validade não sai no papel: desligada na Administração.
+                      </p>
+                    </div>
+                  ) : campos.validadeFmt ? (
                     <div className="flex items-center gap-2.5 rounded-xl alto:rounded-2xl bg-ok-suave text-ok-tinta px-3 py-1 alto:py-2">
                       <span className="hidden alto:block"><Icon name="relogio" size={24} /></span>
                       <p className="min-w-0 leading-tight">

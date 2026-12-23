@@ -3,8 +3,8 @@
 // impressão sob demanda do catálogo e etiquetas avulsas (itens fora do estoque).
 
 import { addDias } from './datas';
-import { fmtData } from './formatters';
-import { prazoDe } from './armazenamento';
+import { fmtData, fmtHora, hoje } from './formatters';
+import { prazoDe, prazosDoProduto } from './armazenamento';
 import { validadeDoPrazo, temPrazo } from './metodos';
 
 // Configuração padrão da etiqueta (sobrescrita por prefs.etiquetaConfig, em Config → Sistema)
@@ -198,17 +198,27 @@ export const STATUS_ETIQUETA = {
 };
 
 /**
- * Status efetivo: o vencimento é derivado da data, não precisa ser gravado.
+ * A etiqueta venceu AGORA? O jeito único de responder: Validades, a folha de
+ * baixa, a leitura do QR e o motivo da perda perguntam aqui.
  * ⚠️ `agora` (HH:MM) só conta para etiqueta com `validadeHora` — a de prazo
- * em horas (Lote 11): a pista quente de 2 h vence às 16:30, não à meia-noite.
- * A de prazo em dias continua vencendo na virada do dia, como sempre.
+ * em horas (Lote 11): a pista quente de 2 h vence às 16:30, não à meia-noite,
+ * e a de 22:00 + 4 h vence às 02:00 do outro dia. A de prazo em dias continua
+ * vencendo na virada do dia, como sempre.
+ * ⚠️ QUEM ESQUECE O `agora` USA O RELÓGIO (22/12/2026). Ele era opcional e
+ * NENHUMA tela passava: o pote vencido ao meio-dia ficava "vence hoje" até a
+ * meia-noite e saía pelo QR sem aviso.
  */
-export function statusEtiqueta(etq, hojeISO, agora = '') {
+export function venceuAgora(etq, hojeISO = hoje(), agora = fmtHora()) {
+  if (!etq?.validade) return false;
+  if (etq.validade !== hojeISO) return etq.validade < hojeISO;
+  return !!agora && !!etq.validadeHora && etq.validadeHora <= agora;
+}
+
+/** Status efetivo: o vencimento é derivado da data, não precisa ser gravado. */
+export function statusEtiqueta(etq, hojeISO, agora) {
   if (!etq) return 'valida';
   if (etq.status === 'consumida' || etq.status === 'descartada') return etq.status;
-  if (etq.validade && etq.validade < hojeISO) return 'vencida';
-  if (agora && etq.validadeHora && etq.validade === hojeISO && etq.validadeHora <= agora) return 'vencida';
-  return 'valida';
+  return venceuAgora(etq, hojeISO, agora) ? 'vencida' : 'valida';
 }
 
 /**
@@ -511,17 +521,29 @@ export function avisoDePrazo(digitado, doCadastro) {
 // processo daquela cozinha — ali chutar três dias seria inventar prazo.
 export const DIAS_SUGERIDOS_ABERTURA = 3;
 
+/**
+ * O prazo, em dias, que o CADASTRO dá para esta etiqueta. 0 = nenhum.
+ *
+ * ⚠️ COM ARMAZENAMENTO, SÓ O PRAZO DELE (22/12/2026). Sem prazo próprio, isto
+ * caía no prazo do CONGELADO — que no Estoque Seco é a validade da embalagem
+ * FECHADA: a lata de milho aberta saía "TEMPERATURA AMBIENTE" valendo 730 dias,
+ * sem aviso e sem como mudar na janela. O congelado só vale quando a etiqueta
+ * não tem armazenamento nenhum (cozinha que não pergunta isso).
+ */
+export function diasDoCadastro(item) {
+  if (item?.diasValidade != null) return Number(item.diasValidade) || 0;
+  const a = item?.armazenamento;
+  if (!a) return Number(item?.prazos?.congelado ?? item?.diasCongelado) || 0;
+  // os dois campos do formato antigo (tela antiga, rascunho em cache)
+  const antigo = a === 'congelado' ? item.diasCongelado : a === 'resfriado' ? item.diasResfriado : 0;
+  return Number(item.prazos?.[a] ?? antigo) || 0;
+}
+
 /** Prazo de partida do item na hora de imprimir. 0 = não temos o que sugerir. */
 export function diasIniciaisDaEtiqueta(item) {
-  const doCadastro = item?.diasValidade != null
-    ? item.diasValidade
-    : (item?.prazos?.[item?.armazenamento]
-       ?? item?.prazos?.congelado
-       ?? item?.diasCongelado
-       ?? 0);
-  if (Number(doCadastro) > 0) return Number(doCadastro);
-  if (item?.tipoData === 'abertura') return DIAS_SUGERIDOS_ABERTURA;
-  return 0;
+  const doCadastro = diasDoCadastro(item);
+  if (doCadastro > 0) return doCadastro;
+  return item?.tipoData === 'abertura' ? DIAS_SUGERIDOS_ABERTURA : 0;
 }
 
 /** O método escolhido na janela de impressão (Lote 11), ou null. */
@@ -547,7 +569,7 @@ export const usandoSugestaoDeAbertura = (item, diasNoCampo) => {
   return item?.tipoData === 'abertura'
     && Number(diasNoCampo) === DIAS_SUGERIDOS_ABERTURA
     && !(Number(item?.diasValidade) > 0)
-    && (m ? !temPrazo(m) : !(Number(item?.prazos?.[item?.armazenamento]) > 0));
+    && (m ? !temPrazo(m) : !(diasDoCadastro(item) > 0));
 };
 
 
@@ -595,4 +617,85 @@ export function armazenamentoInicial(produto, memoria, estadosAtivos, prazos = n
   const temPrazo = (id) => !prazos || Number(prazos[id]) > 0;
   if (lembrado && ids.includes(lembrado) && temPrazo(lembrado)) return lembrado;
   return produto?.armazenamentoPadrao || ids[0] || 'congelado';
+}
+
+// ── Reimpressão ───────────────────────────────────────────────
+
+/**
+ * O que a janela de imprimir recebe para REPETIR uma etiqueta que já saiu
+ * (telas Reimprimir e Histórico). `e` é a linha da etiqueta impressa; `p`, o
+ * item do cadastro, se ainda existir.
+ */
+export const itemDaReimpressao = (e, p = null) => ({
+  produtoId: e.produtoId || null,
+  nome: e.nome,
+  // ⚠️ AS DATAS VÊM DO REGISTRO, não do cadastro. `validade` pronta tem
+  // prioridade dentro de `montarCamposEtiqueta`, então o prazo do produto
+  // não é consultado e a etiqueta nova sai com a data da antiga.
+  dataFabricacao: e.fabricacao || null,
+  validade: e.validade || null,
+  // ⚠️ TUDO QUE DECIDE O TEXTO VEM DO REGISTRO, não do cadastro. O item
+  // pode ter sido apagado ou ter mudado de prazo desde a impressão; a
+  // etiqueta de reposição tem de sair igual à que estragou. O produto só
+  // é consultado para o que o registro NÃO guarda.
+  tipoData: e.tipoData || p?.tipoData || 'fabricacao',
+  armazenamento: e.armazenamento || null,
+  // Hora do papel original, não a de agora — ver o porquê em EtiquetaPrint.
+  horaOriginal: e.hora || '',
+  // Lote 11: o estado (Pista fria...), a hora da validade quando o prazo
+  // era em horas e se o papel saiu sem hora — para sair igual de novo
+  estado: e.estado || '',
+  estadoNome: e.estadoNome || '',
+  validadeHora: e.validadeHora || '',
+  semHora: !!e.semHora,
+  prazos: p ? prazosDoProduto(p) : {},
+  medida: e.medida || (p ? medidaDoProduto(p) : ''),
+  // o lote do fabricante e a validade original do papel que estragou
+  // (guardados desde 04/11/2026); marca e SIF, se o registro tem
+  lote: e.lote || '',
+  valOriginal: e.valOriginal || '',
+  ...(e.marca && { marca: e.marca }),
+  ...(e.sif && { sif: e.sif }),
+  responsavel: e.responsavel || '',
+  quantidade: 1,
+  // ⚠️ Marca para o relatório (M43) contar à parte. Reimpressão demais é
+  // sinal de etiqueta estragando no pote, e o dono só enxerga isso se ela
+  // não se misturar com a produção do dia.
+  reimpressao: true,
+  // ⚠️ O MESMO CÓDIGO da etiqueta estragada (baixa pela etiqueta, M59):
+  // a nova a substitui, e a embalagem continua sendo UMA
+  codigo: e.id,
+});
+
+/**
+ * A etiqueta JÁ IMPRESSA de um item do lançamento (entrada ou produção), ou
+ * null — para o Histórico repetir o código em vez de criar outro pote.
+ *
+ * ⚠️ A etiqueta não guarda o id do lançamento: quem liga os dois é o item, o
+ * dia, o armazenamento e a HORA. Entradas e Produção gravam e abrem a janela no
+ * mesmo minuto (a hora impressa); o "Dar entrada" da janela lança quando o rolo
+ * anda (a hora da impressão). Um minuto de folga cobre a virada do relógio.
+ * ⚠️ O ARMAZENAMENTO TEM DE BATER: metade congelada e metade resfriada são dois
+ * lançamentos do mesmo item no mesmo minuto, cada um com a sua validade.
+ */
+export function etiquetaDoRegistro(registro, item, impressas) {
+  const minuto = (h) => {
+    const m = /^(\d{1,2}):(\d{2})/.exec(h || '');
+    return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+  };
+  const quando = minuto(registro?.hora);
+  const longe = (h) => {
+    const d = Math.abs(minuto(h) - quando);
+    return Number.isFinite(d) ? d : Infinity;
+  };
+  const distancia = (e) => Math.min(longe(e.hora), longe(e.impressoEmHora));
+  const encerrada = (e) => Number(e.status === 'consumida' || e.status === 'descartada');
+  const [dele] = (impressas || [])
+    .filter(e => e?.id && !!e.produtoId && e.produtoId === item?.produtoId
+      && e.fabricacao === registro?.data
+      && (e.armazenamento || null) === (registro?.armazenamento || null)
+      && distancia(e) <= 1)
+    // a de hora mais perto; entre as cópias, a que ainda está na prateleira
+    .sort((a, b) => distancia(a) - distancia(b) || longe(a.hora) - longe(b.hora) || encerrada(a) - encerrada(b));
+  return dele || null;
 }
