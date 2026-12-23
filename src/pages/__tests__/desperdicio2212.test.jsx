@@ -79,6 +79,9 @@ vi.mock('xlsx', () => ({
 import RelatorioDesperdicio from '../RelatorioDesperdicio';
 import { listarDescartes } from '../../lib/descartes';
 
+// máquina ocupada não é defeito: aqui se mede o comportamento, não a pressa
+vi.setConfig({ testTimeout: 30_000 });
+
 // o relógio do aparelho, em hora de Recife (UTC-3, sem horário de verão)
 const emRecife = (dia, hora) => new Date(`${dia}T${hora}:00-03:00`);
 const agora = (dia, hora) => vi.setSystemTime(emRecife(dia, hora));

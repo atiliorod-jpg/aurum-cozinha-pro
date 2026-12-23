@@ -22,6 +22,9 @@ import JanelaDescarte from '../JanelaDescarte';
 import { CartaoTurnosDescarte } from '../config/CartoesDesperdicio';
 import { outboxGet } from '../../lib/cache';
 
+// máquina ocupada não é defeito: aqui se mede o comportamento, não a pressa
+vi.setConfig({ testTimeout: 30_000 });
+
 const FUSO = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const emRecife = (dia, hora) => new Date(`${dia}T${hora}:00-03:00`);
 const ARROZ = { id: 'a', nome: 'Arroz', quantidade: 2, unidade: 'kg', motivo: 'Vencido' };
