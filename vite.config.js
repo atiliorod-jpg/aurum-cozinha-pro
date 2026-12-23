@@ -85,4 +85,7 @@ export default defineConfig({
       },
     }),
   ],
+  // máquina ocupada não é defeito: o padrão de 5 s reprovava teste de tela no
+  // servidor da publicação (23/12/2026)
+  test: { testTimeout: 20_000 },
 })
