@@ -77,7 +77,11 @@ const abrir = (tela) => render(<MemoryRouter>{tela}</MemoryRouter>);
 const campo = (rotulo) => screen.getByLabelText(rotulo);
 const escrever = async (rotulo, texto) => { await u.clear(campo(rotulo)); await u.type(campo(rotulo), String(texto)); };
 const tocar = (nome) => u.click(screen.getByRole('button', { name: nome }));
-const gravou = (funcao) => palco.app[funcao].mock.calls[0]?.[0];
+// o preço vai como função da lista de agora, igual ao app
+const gravou = (funcao) => {
+  const v = palco.app[funcao].mock.calls[0]?.[0];
+  return typeof v === 'function' ? v(palco.app.precos) : v;
+};
 const opcoes = (rotulo) => within(campo(rotulo)).getAllByRole('option').map(o => o.textContent);
 
 beforeEach(() => {
@@ -141,6 +145,31 @@ describe('pro-1: a compra do Estoque Seco sai na unidade do item', () => {
     await tocar('Registrar Compra');
     expect(gravou('addCompra')).toMatchObject({ quantidade: 12, unidade: 'unid' });
     expect(gravou('addCompra')).not.toHaveProperty('embalagem');
+  });
+
+  it('compra com atraso: guarda o preço que outro aparelho mudou, e não passa por cima de uma mais nova', async () => {
+    const outro = produto('oleo', 'Óleo de soja', 'unid');
+    casa('seco', { produtos: [milho, outro], precos: { oleo: { custo: 7, em: '2026-01-01' } } });
+    // enquanto a pergunta "Registro antigo" está aberta, o óleo muda noutro aparelho
+    palco.ui.confirm = vi.fn(async () => { palco.app.precos = { oleo: { custo: 9, em: hoje() } }; return true; });
+    palco.app.setPrecos.mockImplementation((v) => { palco.app.precos = typeof v === 'function' ? v(palco.app.precos) : v; });
+    const comprar = async (item) => {
+      await escrever(ITEM, item);
+      await escrever('Quantidade', 2);
+      await escrever('Valor pago (opcional)', 10);
+      fireEvent.change(campo('Data'), { target: { value: addDias(hoje(), -9) } });
+      await tocar('Registrar Compra');
+      await waitFor(() => expect(palco.app.addCompra).toHaveBeenCalled());
+    };
+    const tela = abrir(<Compras />);
+    await comprar('Milho em lata');
+    expect(palco.ui.confirm).toHaveBeenCalled();
+    expect(palco.app.precos).toMatchObject({ milho: { custo: 5 }, oleo: { custo: 9 } });
+    tela.unmount();
+    palco.app.addCompra.mockClear();
+    abrir(<Compras />);
+    await comprar('Óleo de soja');
+    expect(palco.app.precos.oleo).toEqual({ custo: 9, em: hoje() });
   });
 
   it('trocar de item limpa quantas vêm na caixa: as 24 do milho não valem para o óleo', async () => {

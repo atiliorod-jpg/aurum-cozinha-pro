@@ -38,7 +38,7 @@ const rotuloDaUnidade = (u) => (u === 'cx' ? 'caixa' : u);
 
 export default function Compras() {
   const { sessao } = useAuth();
-  const { compras, addCompra, fichas, estoque, produtos, aparas, desperdicio, ajustes, listaManual, setListaManual, producoes, prefs, setPref, precos, setPrecos, permissoes, modulo } = useApp();
+  const { compras, addCompra, fichas, estoque, produtos, aparas, desperdicio, ajustes, listaManual, setListaManual, producoes, prefs, setPref, setPrecos, permissoes, modulo } = useApp();
   const { toast, confirm } = useUI();
   const location = useLocation();
   const [data, setData] = useDataDoLancamento();
@@ -270,7 +270,13 @@ export default function Compras() {
     // "Última compra manda" (decisão do dono): sobrescreve o anterior.
     if (podeCusto) {
       const novoPreco = precoDaCompra({ ...compra, valorTotal });
-      if (novoPreco) setPrecos({ ...(precos || {}), [compra.produtoId]: novoPreco });
+      // ⚠️ SOBRE A LISTA DE AGORA (23/12/2026): com "Registro antigo" aberto, outro
+      // aparelho podia mudar um preço, e ele voltava ao de antes. E a compra
+      // lançada com atraso não é a última: não passa por cima de uma mais nova.
+      if (novoPreco) {
+        setPrecos(agora => ((agora?.[compra.produtoId]?.em || '') > novoPreco.em
+          ? agora : { ...(agora || {}), [compra.produtoId]: novoPreco }));
+      }
       else if (String(valorTotal || '').trim() && !prodExato) {
         // Avisa em vez de descartar em silêncio: sem produto vinculado não há
         // a quem atribuir o custo, e a pessoa digitou o valor achando que valia.
