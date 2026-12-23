@@ -21,6 +21,8 @@ const banco = vi.hoisted(() => ({
 }));
 vi.mock('../../lib/supabase', () => {
   const MAX_POR_RESPOSTA = 1000;
+  // comparação direta: são milhares de linhas a cada página, e o localeCompare levava 4 s
+  const maisNovo = (x, y) => (x.quando < y.quando ? 1 : x.quando > y.quando ? -1 : 0);
   const executar = (fn, a, [de, ate]) => {
     if (fn === 'descartes_do_periodo' || fn === 'apagar_descartes_periodo') {
       const dias = (Date.parse(a.p_ate) - Date.parse(a.p_de)) / 86_400_000;
@@ -31,7 +33,7 @@ vi.mock('../../lib/supabase', () => {
         banco.linhas = banco.linhas.filter(l => !noPeriodo(l));
         return { data: antes - banco.linhas.length, error: null };
       }
-      const todas = banco.linhas.filter(noPeriodo).sort((x, y) => y.quando.localeCompare(x.quando)).slice(0, 20000);
+      const todas = banco.linhas.filter(noPeriodo).sort(maisNovo).slice(0, 20000);
       return { data: todas.slice(de, Math.min(ate + 1, de + MAX_POR_RESPOSTA)).map(l => ({ ...l })), error: null };
     }
     const l = banco.linhas.find(x => x.id === a.p_id);
@@ -444,7 +446,7 @@ describe('a leitura do período', () => {
     const todos = await listarDescartes({ demo: false }, '2026-12-01', '2026-12-22');
     expect(todos).toHaveLength(DIAS * 1000);
     expect(new Set(todos.map(l => l.id)).size).toBe(DIAS * 1000);
-    expect([...todos].sort((a, b) => b.quando.localeCompare(a.quando)).map(l => l.quando)).toEqual(todos.map(l => l.quando));
+    expect(todos.every((l, i) => !i || l.quando <= todos[i - 1].quando)).toBe(true);
   });
 
   it('modo suporte: pede sempre os registros da conta atendida, e não mexe em nada', async () => {
