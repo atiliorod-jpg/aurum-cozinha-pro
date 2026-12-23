@@ -266,3 +266,38 @@ test('servidor fora do ar: "Tentar de novo" também diz que é o servidor', asyn
   await expect(page.getByText(/servidor do Aurum não respondeu/)).toBeVisible({ timeout: 20_000 });
   expect(erros, erros.join('\n')).toEqual([]);
 });
+
+// ⚠️ VERSÃO NOVA PUBLICADA COM O APP ABERTO (23/12/2026, auditoria): o arquivo
+// da tela que ninguém abriu ainda saiu do servidor, e aparecia "Esta tela
+// travou". No navegador de verdade, porque o app só reconhece o caso pela frase
+// do erro, que é dele (utils/parteDoApp.js).
+async function telaSemArquivo(page, vezes) {
+  let pedidos = 0;
+  await page.route(/\/assets\/Novidades-[^/]+\.js$/, (r) => {
+    pedidos += 1;
+    return pedidos <= vezes ? r.fulfill({ status: 404, contentType: 'text/html', body: '<!doctype html><p>404' }) : r.continue();
+  });
+  await abrirSemInternet(page, { horasDaCopia: 1, servidorFora: true });
+  await expect(page.locator('main')).toBeVisible({ timeout: 20_000 });
+  // (não é o trocarDeTela: a página recarrega no meio, e o contador dele zera)
+  await page.evaluate(() => {
+    window.antesDeRecarregar = true;
+    window.history.pushState({}, '', '/novidades');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  return () => pedidos;
+}
+
+test('o arquivo da tela saiu do servidor: o app recarrega sozinho e a tela abre', async ({ page }) => {
+  const pedidos = await telaSemArquivo(page, 1);
+  await expect(page.getByRole('heading', { name: 'Novidades' })).toBeVisible({ timeout: 20_000 });
+  expect(await page.evaluate(() => !!window.antesDeRecarregar)).toBe(false);
+  expect(pedidos()).toBe(2);
+});
+
+test('continua faltando depois de recarregar: explica e para, sem ficar piscando', async ({ page }) => {
+  const pedidos = await telaSemArquivo(page, 99);
+  await expect(page.getByText('Esta tela não foi baixada')).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(1500);
+  expect(pedidos()).toBe(2);
+});
