@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { novoFiltroDeLeitura } from '../utils/baixaEtiqueta';
+import { baixarParte } from '../utils/parteDoApp';
 
 /**
  * Leitor de QR pela câmera do aparelho.
@@ -49,7 +50,7 @@ export default function LeitorQR({ onLer, onFechar }) {
           const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
           lerQuadro = async () => (await detector.detect(v)).map(c => c.rawValue);
         } else {
-          const { default: jsQR } = await import('jsqr');
+          const { default: jsQR } = await baixarParte(() => import('jsqr'), 'O leitor de QR');
           const canvas = document.createElement('canvas');
           const ctx = canvas.getContext('2d', { willReadFrequently: true });
           lerQuadro = async () => {
@@ -74,7 +75,7 @@ export default function LeitorQR({ onLer, onFechar }) {
       } catch (e) {
         setErro(e?.name === 'NotAllowedError'
           ? 'Permissão de câmera negada. Libere a câmera para este site nas configurações do navegador.'
-          : 'Não consegui abrir a câmera neste aparelho.');
+          : e?.parte ? e.message : 'Não consegui abrir a câmera neste aparelho.');
       }
     })();
 

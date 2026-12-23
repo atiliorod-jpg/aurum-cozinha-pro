@@ -8,6 +8,7 @@ import { useUI } from '../store/UIContext';
 import { supabase } from '../lib/supabase';
 import { buscarTodas } from '../lib/paginar';
 import { hoje, fmtData } from '../utils/formatters';
+import { baixarParte } from '../utils/parteDoApp';
 import { produtoAtivo, soEtiquetas as ehSoEtiquetas } from '../utils/produto';
 import { temUnidadesExtras, opcoesDeUnidade, nomeDaUnidade } from '../utils/unidades';
 import {
@@ -144,14 +145,14 @@ export default function RelatorioEtiquetas() {
 
   const baixarPlanilha = async () => {
     try {
-      const XLSX = await import('xlsx');
+      const XLSX = await baixarParte(() => import('xlsx'), 'A planilha');
       const wb = XLSX.utils.book_new();
       for (const [nome, linhasAba] of planilhaDoRelatorio(resumo, periodo, filtroUnidade === 'todas' ? porUnidade : [])) {
         XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(linhasAba), nome);
       }
       XLSX.writeFile(wb, `etiquetas_${periodo.de}_a_${periodo.ate}.xlsx`);
     } catch (e) {
-      toast(`Não consegui gerar a planilha: ${e?.message || 'erro'}`, 'erro');
+      toast(e?.parte ? e.message : 'Não consegui gerar a planilha. Tente de novo.', 'erro');
     }
   };
 

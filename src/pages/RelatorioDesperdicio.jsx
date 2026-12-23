@@ -10,6 +10,7 @@ import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
 import { produtoAtivo, soEtiquetas as ehSoEtiquetas } from '../utils/produto';
 import { fmtData, hoje } from '../utils/formatters';
+import { baixarParte } from '../utils/parteDoApp';
 import {
   somarPorItem, somarPorGrupo, somarPorMotivo, somarPorTurno, somarPorPessoa, totais, itensForaDaLista, fmtQtd, fmtSoma,
   fmtPeso, fmtPesoEUnid, resumoRegistro, mudancaDoRegistro, planilhaDoDesperdicio, motivosDaCasa, turnosDaCasa,
@@ -104,13 +105,13 @@ export default function RelatorioDesperdicio() {
 
   const baixarPlanilha = async () => {
     try {
-      const XLSX = await import('xlsx');
+      const XLSX = await baixarParte(() => import('xlsx'), 'A planilha');
       const wb = XLSX.utils.book_new();
       for (const [nome, aba] of planilhaDoDesperdicio(regs, produtos, { de, ate }, turnos)) {
         XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aba), nome);
       }
       XLSX.writeFile(wb, `desperdicio_${de}_a_${ate}.xlsx`);
-    } catch (e) { toast(`Não consegui gerar a planilha: ${e?.message || 'erro'}`, 'erro'); }
+    } catch (e) { toast(e?.parte ? e.message : 'Não consegui gerar a planilha. Tente de novo.', 'erro'); }
   };
   const apagar = async (l) => {
     const ok = await confirm({ titulo: 'Apagar o registro?', mensagem: `${l.item_nome} · ${fmtQtd(l.quantidade, l.unidade)} · ${fmtData(l.dia)} ${l.hora}`, perigo: true, confirmar: 'Apagar' });

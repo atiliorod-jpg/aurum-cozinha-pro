@@ -6,6 +6,7 @@ import { useUI } from '../store/UIContext';
 import { armazenamentosAtivos } from '../utils/armazenamento';
 import { temRecurso } from '../utils/modulos';
 import { plural } from '../utils/formatters';
+import { baixarParte } from '../utils/parteDoApp';
 import { colunasDoModelo, linhaDoItem, lerPlanilhaDeItens, mesclarItens } from '../utils/planilhaItens';
 
 // =====================================================================
@@ -16,16 +17,22 @@ import { colunasDoModelo, linhaDoItem, lerPlanilhaDeItens, mesclarItens } from '
 //  de volta é o jeito de cadastrar 200 itens sem tocar 200 vezes na tela.
 //  As regras de leitura e mescla estão em utils/planilhaItens.js.
 // =====================================================================
+const NAO_ABRIU = 'Não consegui ler este arquivo. Use a planilha baixada aqui, salva em Excel (.xlsx).';
+
 export default function PlanilhaDeItens({ soEtiq, aoFechar }) {
   const { produtos, setProdutos, categorias, setCategorias, prefs, logAudit, modulo } = useApp();
   const { toast, confirm } = useUI();
   const arquivoRef = useRef(null);
   const armazenamentos = armazenamentosAtivos(prefs);
   const comEstoque = !soEtiq;
+  const abertoPorPadrao = temRecurso(modulo, 'etiquetaDeAbertura');
   const meus = produtos.filter(p => p.ativo !== false);
 
+  const abrirLeitor = () => baixarParte(() => import('xlsx'), 'A planilha');
+
   const baixar = async () => {
-    const XLSX = await import('xlsx');
+    let XLSX;
+    try { XLSX = await abrirLeitor(); } catch (e) { toast(e.message, 'erro'); return; }
     const colunas = colunasDoModelo({ armazenamentos, comEstoque });
     const titulo = ['MEUS ITENS — Aurum | Colunas com * são obrigatórias. Uma linha por item. Nome igual ao de um item seu atualiza o item; nome novo cria um item.'];
     const grupos = colunas.map((c, i) => (i === 0 || colunas[i - 1].g !== c.g ? c.g : ''));
@@ -67,10 +74,13 @@ export default function PlanilhaDeItens({ soEtiq, aoFechar }) {
     const reader = new FileReader();
     reader.onload = async (ev) => {
       try {
-        const XLSX = await import('xlsx');
-        const wb = XLSX.read(ev.target.result, { type: 'array' });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false });
+        const XLSX = await abrirLeitor();
+        let rows;
+        // ⚠️ documento do Word, arquivo cortado: o leitor estoura em inglês
+        try {
+          const wb = XLSX.read(ev.target.result, { type: 'array' });
+          rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, blankrows: false });
+        } catch { toast(NAO_ABRIU, 'erro'); return; }
         const { itens, erro } = lerPlanilhaDeItens(rows, { armazenamentos });
         if (erro) { toast(erro, 'erro'); return; }
         const ok = await confirm({
@@ -86,10 +96,13 @@ export default function PlanilhaDeItens({ soEtiq, aoFechar }) {
         let r;
         setProdutos(agora => {
           r = mesclarItens(agora, itens, {
-            armazenamentoPadrao: armazenamentos[0]?.id || 'congelado',
+            // ⚠️ no Seco o aberto fica em temperatura ambiente, como na ficha:
+            // ia o primeiro da lista, e o sal saía "CONGELADO"
+            armazenamentoPadrao: (abertoPorPadrao && armazenamentos.find(a => a.id === 'ambiente')?.id)
+              || armazenamentos[0]?.id || 'congelado',
             grupoPadrao: categorias[0] || 'OUTROS',
             comEstoque,
-            abertoPorPadrao: temRecurso(modulo, 'etiquetaDeAbertura'),
+            abertoPorPadrao,
           });
           return r.produtos;
         });
@@ -97,7 +110,7 @@ export default function PlanilhaDeItens({ soEtiq, aoFechar }) {
         toast(`Planilha importada: ${plural(r.criados, 'novo', 'novos')}, ${plural(r.atualizados, 'atualizado', 'atualizados')}.`, 'sucesso');
         aoFechar();
       } catch (err) {
-        toast(err?.message || 'Não foi possível ler a planilha. Use a planilha baixada aqui.', 'erro');
+        toast(err?.parte ? err.message : NAO_ABRIU, 'erro');
       }
     };
     reader.readAsArrayBuffer(file);

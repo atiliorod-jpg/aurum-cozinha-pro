@@ -24,8 +24,8 @@
 //     armazenamento ligado na casa (refrigerado, ambiente...).
 // =====================================================================
 
-import { comEspelhoDePrazos } from './armazenamento';
-import { metodosDoProduto, aplicarPrazosDaPlanilha, espelhoDosMetodos } from './metodos';
+import { comEspelhoDePrazos, temAlgumPrazo } from './armazenamento';
+import { metodosDoProduto, aplicarPrazosDaPlanilha, espelhoDosMetodos, temPrazo } from './metodos';
 import { gruposDoProduto, gruposDoTexto, SEPARADOR_DE_GRUPOS } from './grupos';
 import { gramasDeMedida } from './etiquetas';
 import { normalizarUnidade, controlaEstoque, controlaPorPadrao } from './itens';
@@ -98,6 +98,11 @@ export function linhaDoItem(p, colunas) {
 function campoDoCabecalho(h, armazenamentos) {
   const c = chave(h).replace(/\*/g, '').trim();
   if (!c) return null;
+  // ⚠️ O TÍTULO INTEIRO PRIMEIRO (23/12/2026). O nome do armazenamento é livre, e
+  // "Prazo Câmara da unidade 2 (dias)" caía em "unidade": o prazo não entrava e
+  // o 30 virava a unidade do item. "Estoque seco" virava estoque inicial.
+  const daCasa = armazenamentos.find(x => chave(tituloPrazo(x)) === c);
+  if (daCasa) return `prazo:${daCasa.id}`;
   if (/^nome\b/.test(c)) return 'nome';
   if (c.includes('categoria') || /^grupo\b/.test(c)) return 'categoria';
   if (c.includes('controla')) return 'controlaEstoque';
@@ -225,6 +230,13 @@ export function mesclarItens(produtos = [], itens = [], {
   const lista = [...produtos];
   let criados = 0, atualizados = 0;
   const casado = new Set();
+  // ⚠️ O ITEM ABRE NUM ARMAZENAMENTO COM PRAZO (23/12/2026). Com Refrigerado 3 e
+  // Ambiente 1 na planilha, o item abria no Congelado, vazio, e a etiqueta saía
+  // sem validade.
+  const ondeAbre = (prazos, padrao) => {
+    const comPrazo = Object.keys(prazos).filter(id => prazos[id] > 0);
+    return comPrazo.includes(padrao) ? padrao : comPrazo[0] || padrao;
+  };
   const acha = (k, soAtivo) => lista.findIndex((p, i) =>
     !casado.has(i) && (!soAtivo || p.ativo !== false) && chave(p.nome) === k);
 
@@ -235,10 +247,15 @@ export function mesclarItens(produtos = [], itens = [], {
     if (idx >= 0) {
       const ex = lista[idx];
       const junto = { ...ex, ...n, ativo: true };
+      // o item que não tinha prazo nenhum e ganhou agora escolhe como o novo
+      if (prazosLidos && !temAlgumPrazo(ex)) junto.armazenamentoPadrao = ondeAbre(prazosLidos, ex.armazenamentoPadrao);
       // ⚠️ Item com métodos (Lote 11): o prazo da planilha entra NOS MÉTODOS,
       // que é o que a etiqueta lê — ver aplicarPrazosDaPlanilha.
       if (prazosLidos && Array.isArray(ex.metodos) && ex.metodos.length) {
-        const metodos = aplicarPrazosDaPlanilha(metodosDoProduto(ex), prazosLidos);
+        const lidos = aplicarPrazosDaPlanilha(metodosDoProduto(ex), prazosLidos);
+        // o primeiro método é o principal na ficha: o vazio não fica na frente
+        const metodos = temAlgumPrazo(ex) ? lidos : [...lidos].sort((a, b) =>
+          (temPrazo(b) - temPrazo(a)) || ((b.armazenamento === junto.armazenamentoPadrao) - (a.armazenamento === junto.armazenamentoPadrao)));
         lista[idx] = comEspelhoDePrazos({ ...junto, metodos }, espelhoDosMetodos(metodos));
       } else {
         lista[idx] = prazosLidos
@@ -250,12 +267,11 @@ export function mesclarItens(produtos = [], itens = [], {
       return;
     }
     const prazos = prazosLidos || {};
-    const comPrazo = Object.entries(prazos).filter(([, v]) => v > 0).map(([id]) => id);
     const tipoData = n.tipoData || (abertoPorPadrao ? 'abertura' : 'fabricacao');
     lista.push(comEspelhoDePrazos({
       unidade: 'unid', estoqueInicial: 0, min: 0, max: 0, pesoUnidade: 0,
       marca: '', sif: '', medidaPadrao: '', gramatura: 0,
-      armazenamentoPadrao: comPrazo.length === 1 ? comPrazo[0] : armazenamentoPadrao,
+      armazenamentoPadrao: ondeAbre(prazos, armazenamentoPadrao),
       ...n,
       categoria: n.categoria || grupoPadrao,
       tipoData,

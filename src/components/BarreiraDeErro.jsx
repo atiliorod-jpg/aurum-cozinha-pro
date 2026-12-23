@@ -1,6 +1,7 @@
 import { Component } from 'react';
 import { CHAVE_ULTIMO_ERRO } from '../utils/erros';
 import { relatarErro } from '../lib/relatarErro';
+import { parteNaoBaixou, podeRecarregarSozinho } from '../utils/parteDoApp';
 import Icon from './Icons';
 
 // =====================================================================
@@ -28,7 +29,7 @@ import Icon from './Icons';
 export default class BarreiraDeErro extends Component {
   constructor(props) {
     super(props);
-    this.state = { erro: null };
+    this.state = { erro: null, recarregando: false };
   }
 
   static getDerivedStateFromError(erro) {
@@ -36,6 +37,13 @@ export default class BarreiraDeErro extends Component {
   }
 
   componentDidCatch(erro, info) {
+    // ⚠️ A TELA NÃO TRAVOU, O ARQUIVO DELA É QUE NÃO VEIO (utils/parteDoApp.js):
+    // saiu versão nova com o app aberto. Recarregar resolve.
+    if (parteNaoBaixou(erro) && podeRecarregarSozinho()) {
+      this.setState({ recarregando: true });
+      window.location.reload();
+      return;
+    }
     // console.error de propósito: é o que o suporte pede para a pessoa abrir.
     console.error('[Aurum] tela quebrou:', erro, info?.componentStack);
     try {
@@ -57,6 +65,15 @@ export default class BarreiraDeErro extends Component {
   render() {
     if (!this.state.erro) return this.props.children;
 
+    if (this.state.recarregando) {
+      return (
+        <div className="min-h-screen bg-polo-navy flex items-center justify-center p-6 text-center">
+          <p role="status" className="text-polo-gold font-bold text-lg">Abrindo a versão nova do app…</p>
+        </div>
+      );
+    }
+    const faltaParte = parteNaoBaixou(this.state.erro);
+
     // ⚠️ Recarrega DE VERDADE (location.reload) em vez de só limpar o estado:
     // o que quebrou pode estar no meio de um contexto, e voltar a desenhar por
     // cima do mesmo estado quebrado dá a mesma tela branca de novo — agora sem
@@ -64,18 +81,20 @@ export default class BarreiraDeErro extends Component {
     return (
       <div className="min-h-screen bg-polo-navy flex flex-col items-center justify-center gap-4 p-6 text-center">
         <span className="w-14 h-14 rounded-2xl bg-polo-gold/15 text-polo-gold flex items-center justify-center" aria-hidden="true"><Icon name="alerta" size={28} /></span>
-        <p className="text-polo-gold font-bold text-lg">Esta tela travou</p>
+        <p className="text-polo-gold font-bold text-lg">{faltaParte ? 'Esta tela não foi baixada' : 'Esta tela travou'}</p>
         <p className="text-white/85 text-sm max-w-xs">
-          Seus dados estão salvos. Toque abaixo para abrir o app de novo.
+          {faltaParte
+            ? 'Seus dados estão salvos. Confira a internet e toque abaixo.'
+            : 'Seus dados estão salvos. Toque abaixo para abrir o app de novo.'}
         </p>
         <button onClick={() => window.location.reload()}
           className="bg-polo-gold text-polo-navy font-bold px-6 py-3 rounded-xl min-h-11">
           Abrir de novo
         </button>
-        <p className="text-white/60 text-xs max-w-xs">
+        {!faltaParte && <p className="text-white/60 text-xs max-w-xs">
           Se travar outra vez, mande um recado pelo botão Ajuda, no rodapé, contando
           o que você estava fazendo — o app guardou o detalhe do erro.
-        </p>
+        </p>}
       </div>
     );
   }

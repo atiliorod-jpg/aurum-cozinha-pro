@@ -52,6 +52,9 @@ export function ligarAtualizacao() {
 const assinar = (f) => { ouvintes.add(f); return () => { ouvintes.delete(f); }; };
 const ler = () => pronta;
 
+/** O mesmo, fora de um componente. */
+export const versaoNovaPronta = () => pronta;
+
 /** true quando há versão nova esperando a tela recarregar. */
 export const useVersaoNovaPronta = () => useSyncExternalStore(assinar, ler, () => false);
 
