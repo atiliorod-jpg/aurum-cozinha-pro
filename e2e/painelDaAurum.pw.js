@@ -9,6 +9,7 @@
 import { test, expect } from '@playwright/test';
 import { abrirComConta, SEM_ENDERECO, dias } from './servidorFalso.js';
 import { PAINEL, RESTAURANTES, PAGOU, CONTRATO } from './clientesDeMentira.js';
+import { medirAcessibilidade } from './apoio.js';
 
 test.skip(SEM_ENDERECO, 'precisa de VITE_SUPABASE_URL');
 // ⚠️ O fuso é o de quem usa: o robô do GitHub roda em UTC, e lá o erro de um dia
@@ -198,4 +199,32 @@ test('o vencimento e o fim da cortesia abrem no dia certo', async ({ page }) => 
   const e = cartao(page, RESTAURANTES[5].id);
   await e.getByRole('button', { name: 'Mudar regime' }).click();
   await expect(e.locator(`#rg-ate-${RESTAURANTES[5].id}`)).toHaveValue('2027-03-10');
+});
+
+// O painel era a única tela que a medição de acessibilidade não abria
+// (22/12/2026): o formulário de abrir conta tinha botões de 36 px.
+test('o painel aberto inteiro: toque de 44 px, contraste e letra de 12 px', async ({ page }) => {
+  const { erros } = await abrirPainel(page);
+  const juntos = { pequenos: [], contraste: [], letrasPequenas: [] };
+  const medir = async (onde) => {
+    const m = await medirAcessibilidade(page);
+    for (const k of Object.keys(juntos)) juntos[k].push(...m[k].map(x => `${onde}: ${x}`));
+  };
+  await medir('fechado');
+  await page.getByRole('button', { name: /Erros dos aparelhos/ }).click();
+  await page.getByRole('button', { name: '+ Abrir conta de cliente' }).click();
+  await medir('erros e abrir conta');
+  for (const id of [PAGOU, CONTRATO]) {
+    const c = await abrirCliente(page, id);
+    // tudo o que abre dentro do cartão, uma vez cada
+    const nomes = await c.getByRole('button').evaluateAll(bs => bs.map(b => (b.getAttribute('aria-label') || b.textContent).trim()));
+    for (const n of nomes.filter(x => /^(Ver pag|Uso|O que fizemos|Histórico|Pagamentos|Mudar regime|Editar|Lançar|Vender|Dar desconto|Desconto|Registrar)/.test(x))) {
+      await c.getByRole('button', { name: n, exact: true }).first().click({ timeout: 1_500 }).catch(() => { /* um abriu e o outro sumiu */ });
+    }
+    await medir(nome(id));
+    await page.keyboard.press('Escape');
+  }
+  for (const k of Object.keys(juntos)) juntos[k] = [...new Set(juntos[k])];
+  expect(juntos).toEqual({ pequenos: [], contraste: [], letrasPequenas: [] });
+  expect(erros).toEqual([]);
 });

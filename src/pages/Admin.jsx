@@ -1540,9 +1540,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
               <summary className="cursor-pointer px-4 py-3 flex items-center justify-between">
                 <span className="text-sm font-bold text-polo-navy">Feedback dos clientes</span>
                 {erroFeedback
-                  ? <span className="text-xs font-bold text-white bg-red-500 rounded-full px-2 py-0.5">erro</span>
+                  ? <span className="text-xs font-bold text-white bg-red-600 rounded-full px-2 py-0.5">erro</span>
                   : abertos > 0
-                    ? <span className="text-xs font-bold text-white bg-red-500 rounded-full px-2 py-0.5">{plural(abertos, 'novo', 'novos')}</span>
+                    ? <span className="text-xs font-bold text-white bg-red-600 rounded-full px-2 py-0.5">{plural(abertos, 'novo', 'novos')}</span>
                     : <span className="text-xs font-semibold text-gray-600">{feedbacks.length || 'nenhum'}</span>}
               </summary>
 
@@ -1774,11 +1774,11 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                 </p>
                 <div className="flex gap-2">
                   <button onClick={copiarAcesso}
-                    className="flex-1 bg-polo-navy text-polo-gold font-bold text-xs py-2.5 rounded-lg">
+                    className="flex-1 min-h-11 bg-polo-navy text-polo-gold font-bold text-xs py-2.5 rounded-lg">
                     Copiar acesso
                   </button>
                   <button onClick={() => setContaCriada(null)}
-                    className="flex-1 border border-gray-200 text-gray-600 font-semibold text-xs py-2.5 rounded-lg">
+                    className="flex-1 min-h-11 border border-gray-200 text-gray-600 font-semibold text-xs py-2.5 rounded-lg">
                     Já anotei
                   </button>
                 </div>
@@ -1815,7 +1815,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                   {['etiquetas', 'completo'].map(pr => (
                     <button key={pr} onClick={() => setNovaConta(v => ({ ...v, produto: pr }))}
                       aria-pressed={novaConta.produto === pr}
-                      className={`flex-1 text-xs font-bold py-2 rounded-lg border-2
+                      className={`flex-1 min-h-11 text-xs font-bold py-2 rounded-lg border-2
                         ${novaConta.produto === pr ? 'border-polo-gold bg-polo-beige text-polo-navy' : 'border-gray-200 text-gray-600'}`}>
                       {pr === 'etiquetas' ? 'Etiquetas' : 'Cozinha Pro'}
                     </button>
@@ -1846,11 +1846,11 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
 
                 <div className="flex gap-2 pt-1">
                   <button onClick={() => setNovaConta(null)} disabled={criandoConta}
-                    className="flex-1 border border-gray-200 text-gray-600 font-semibold text-xs py-2.5 rounded-lg">
+                    className="flex-1 min-h-11 border border-gray-200 text-gray-600 font-semibold text-xs py-2.5 rounded-lg">
                     Cancelar
                   </button>
                   <button onClick={abrirConta} disabled={criandoConta}
-                    className="flex-1 bg-polo-navy text-polo-gold font-bold text-xs py-2.5 rounded-lg disabled:opacity-60">
+                    className="flex-1 min-h-11 bg-polo-navy text-polo-gold font-bold text-xs py-2.5 rounded-lg disabled:opacity-60">
                     {criandoConta ? 'Abrindo…' : 'Abrir conta'}
                   </button>
                 </div>
@@ -2129,7 +2129,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                               À parte: <strong>{a.descricao}</strong> · R$ {fmtPreco(a.valor)} · desde {dataBR(a.lancado_em)}
                             </span>
                             <span className="flex items-center gap-2 flex-shrink-0">
-                              <button onClick={() => baixarAvulsa(r, a, true)} className="text-xs font-bold text-green-700 underline underline-offset-2 min-h-11">recebi</button>
+                              <button onClick={() => baixarAvulsa(r, a, true)} className="text-xs font-bold text-green-700 underline underline-offset-2 min-h-11 min-w-11">recebi</button>
                               <button onClick={() => baixarAvulsa(r, a, false)} className="text-xs font-semibold text-gray-600 underline underline-offset-2 min-h-11">dispensar</button>
                             </span>
                           </div>
