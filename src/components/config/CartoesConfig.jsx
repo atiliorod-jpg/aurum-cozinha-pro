@@ -568,15 +568,16 @@ export function CartaoMeusDados({ exportarBackup, importarBackup, toast, confirm
           titulo: 'Restaurar cópia',
           // ⚠️ SUBSTITUI, e o aviso dizia o contrário ("o que não está no
           // arquivo continua onde está") — 22/12/2026, auditoria: banco-4
-          mensagem: 'O que está no arquivo entra no lugar dos itens, da equipe e dos registros de agora. '
+          mensagem: 'O que está no arquivo entra no lugar dos itens, da equipe, das configurações e dos registros de agora. '
             + 'O que foi criado depois da cópia sai.\n\nNa dúvida, baixe antes uma cópia de como está hoje.',
           perigo: true,
           confirmar: 'Restaurar',
         });
         if (!ok) return;
         setRestaurando(true);
-        await importarBackup(dados);
-        toast('Cópia restaurada.', 'sucesso');
+        const { enderecoFicou } = await importarBackup(dados);
+        if (enderecoFicou) toast('Cópia restaurada. O endereço do estabelecimento não veio dela: confira se o de agora é o desta casa.', 'aviso', { duracao: 12000 });
+        else toast('Cópia restaurada.', 'sucesso');
       } catch (err) {
         toast(err instanceof SyntaxError || !err?.message ? 'Arquivo inválido. Escolha uma cópia baixada do Aurum.' : err.message, 'erro', { duracao: 10000 });
       } finally { setRestaurando(false); }

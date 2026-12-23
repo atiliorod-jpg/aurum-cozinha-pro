@@ -22,6 +22,7 @@ import { estaMorto, ressuscitar, morreuPorFaltaDeRede } from '../utils/outbox';
 import { diferenca, aplicarDiferenca, igual } from '../utils/diferencaDeDoc';
 import { ehMudancaDeDoc, itensDoDoc, comMudancas, vistasDosDocs, opcoesDaDiferenca, esperaAAdministracao } from '../utils/docsNaFila';
 import { itensDePrefs, patchDoItem, aplicarPatches, subirPatches } from '../utils/prefsDaConta';
+import { prefsDaCopia } from '../utils/copiaDeSeguranca';
 import { juntarRegistros, criarRecentes, linhaDaBaixa } from '../utils/registrosNaTela';
 import { juntarEtiquetas, temEstaEtiqueta, semEstaEtiqueta } from '../utils/etiquetasNaTela';
 import { MODULO_PADRAO, moduloValido, chaveModulo, tipoModulo, lerTipo, ehTipoGlobal, catalogoDe, mesclarFixos, tipoBase, temRecurso, ehIdInstancia } from '../utils/modulos';
@@ -2018,9 +2019,13 @@ export function AppProvider({ children }) {
     const d = dadosRef.current;
     const dados = {
       versao: 3, exportadoEm: new Date().toISOString(),
+      // de que conta é: o endereço só volta na mesma (utils/copiaDeSeguranca.js)
+      conta: { id: ridRef.current, nome: sessaoRef.current?.restauranteNome || '' },
       produtos: d.produtos, compras: d.compras, entradas: d.entradas, saidas: d.saidas,
       aparas: d.aparas, desperdicio: d.desperdicio, ajustes: d.ajustes, pessoas: d.pessoas,
       fichas: d.fichas, producoes: d.producoes, locais: d.locais, listaManual: d.listaManual, etiquetasAvulsas: d.etiquetasAvulsas, destinos: d.destinos, categorias: d.categorias, auditoria: d.auditoria, prefs: d.prefs,
+      // os custos: só no aparelho de quem pode vê-los
+      ...(Object.keys(d.precos || {}).length ? { precos: d.precos } : {}),
       // ⚠️ SÓ PARA LEITURA: as unidades extras (M46) entram na cópia porque os
       // Termos prometem a íntegra dos dados, mas a importação NÃO as recria —
       // unidade e CNPJ passam pela Aurum.
@@ -2056,8 +2061,8 @@ export function AppProvider({ children }) {
         throw new Error('Este arquivo não é uma cópia de segurança válida. Use um arquivo exportado pelo próprio app.');
       }
     }
-    if (dados.prefs != null && (typeof dados.prefs !== 'object' || Array.isArray(dados.prefs))) {
-      throw new Error('Arquivo inválido: "prefs" deveria ser um objeto.');
+    if (['prefs', 'precos'].some(k => dados[k] != null && (typeof dados[k] !== 'object' || Array.isArray(dados[k])))) {
+      throw new Error('Este arquivo não é uma cópia de segurança válida. Use um arquivo exportado pelo próprio app.');
     }
     // Exige pelo menos uma chave reconhecível para não aceitar um JSON qualquer.
     if (![...listas, 'prefs'].some(k => dados[k] != null)) {
@@ -2097,7 +2102,7 @@ export function AppProvider({ children }) {
     // máximo são DESTE estoque, e iam parar na lista compartilhada com os outros.
     if (dados.produtos) setProdutos(dados.produtos);
     const cat = (nome) => { if (dados[nome]) persistCatalogo(nome, SET_DOC[nome], dados[nome]); };
-    ['categorias', 'pessoas', 'destinos', 'fichas', 'producoes', 'locais', 'listaManual', 'etiquetasAvulsas'].forEach(cat);
+    ['categorias', 'pessoas', 'destinos', 'fichas', 'producoes', 'locais', 'listaManual', 'etiquetasAvulsas', 'precos'].forEach(cat);
     // quem saiu da equipe com a cópia importada perde a senha junto
     if (dados.pessoas) {
       const podadas = semOrfas(dadosRef.current.senhasEquipe, dados.pessoas);
@@ -2108,19 +2113,16 @@ export function AppProvider({ children }) {
     // é conteúdo que o usuário traz de fora e pode ter sido editado à mão:
     // aplicar o objeto cru deixaria o arquivo escolher qualquer chave que o app
     // venha a guardar em prefs — e prefs é da CONTA INTEIRA, não de um estoque.
-    // Só as chaves que o app de fato reconhece passam.
-    if (dados.prefs && typeof dados.prefs === 'object' && !Array.isArray(dados.prefs)) {
-      const permitidas = Object.keys(soRestaurante(CAT.prefs));
-      const limpo = {};
-      permitidas.forEach(c => { if (dados.prefs[c] !== undefined) limpo[c] = dados.prefs[c]; });
-      // ⚠️ MESCLA, nunca substitui (01/10/2026). Passava pelo persistCatalogo,
-      // que TROCA o documento inteiro: um backup com `guia` apagava todas as
-      // preferências da conta (etiqueta, QR, mín/máx automático…) e, fora da
-      // Produção, ainda gravava numa chave com o nome da cozinha.
-      if (Object.keys(limpo).length) setPrefs(limpo);
-    }
+    // Só as chaves que o app de fato reconhece passam (utils/copiaDeSeguranca.js).
+    // ⚠️ MESCLA, nunca substitui (01/10/2026). Passava pelo persistCatalogo,
+    // que TROCA o documento inteiro: um backup com `guia` apagava todas as
+    // preferências da conta (etiqueta, QR, mín/máx automático…) e, fora da
+    // Produção, ainda gravava numa chave com o nome da cozinha.
+    const { patch, enderecoFicou } = prefsDaCopia(dados, r);
+    if (Object.keys(patch).length) setPrefs(patch);
     logAudit('restaurou backup', `${(dados.entradas || []).length + (dados.saidas || []).length + (dados.compras || []).length} registros`);
     if (nuvem) setRodadaSync(n => n + 1); // confere com o banco
+    return { enderecoFicou };
   }, [persistCatalogo, salvarMesclando, logAudit, setPrefs, setProdutos, tiposDoModulo, mudarLista, esquecerLancamentosDaFila, SET_DOC]);
 
   // ⚠️ MEMOIZADO, e isto não é micro-otimização — era um desperdício medido.
