@@ -1,4 +1,5 @@
 import { useState, useRef, useMemo, useEffect } from 'react';
+import { normalizarBusca } from '../utils/busca';
 
 export default function AutocompleteInput({
   value,
@@ -13,17 +14,19 @@ export default function AutocompleteInput({
   const ref = useRef(null);
 
   const filtrados = useMemo(() => {
-    const v = value.trim().toLowerCase();
+    const v = normalizarBusca(value).trim();
     if (!v) return sugestoes.slice(0, 14);
-    return sugestoes
-      .filter(s => s.toLowerCase().includes(v))
+    const achadas = sugestoes
+      .filter(s => normalizarBusca(s).includes(v))
       .sort((a, b) => {
-        const ai = a.toLowerCase().startsWith(v) ? 0 : 1;
-        const bi = b.toLowerCase().startsWith(v) ? 0 : 1;
+        const ai = normalizarBusca(a).startsWith(v) ? 0 : 1;
+        const bi = normalizarBusca(b).startsWith(v) ? 0 : 1;
         if (ai !== bi) return ai - bi;
-        return a.localeCompare(b);
+        return a.localeCompare(b, 'pt-BR');
       })
       .slice(0, 14);
+    // já é o que está escrito: nada a sugerir
+    return achadas.length === 1 && achadas[0] === value ? [] : achadas;
   }, [value, sugestoes]);
 
   useEffect(() => {
@@ -57,8 +60,13 @@ export default function AutocompleteInput({
     }
   };
 
+  // ⚠️ SAIU DO CAMPO, FECHA (23/12/2026): com o "Próximo" do teclado do celular
+  // ou o Tab, a lista ficava aberta em cima do campo seguinte. Só o toque fora
+  // fechava.
+  const aoSair = (e) => { if (!ref.current?.contains(e.relatedTarget)) { setAberto(false); setDestaque(-1); } };
+
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative" onBlur={aoSair}>
       <input
         aria-label={rotulo || placeholder || 'Texto'}
         type="text"
@@ -77,8 +85,9 @@ export default function AutocompleteInput({
         >
           {filtrados.map((s, i) => (
             <li key={s} role="option" aria-selected={destaque === i}>
+              {/* fora do Tab: na lista se anda com as setas */}
               <button
-                type="button"
+                type="button" tabIndex={-1}
                 className={`w-full text-left px-3 py-2.5 text-sm border-b border-gray-50 last:border-0 transition-colors
                   ${destaque === i
                     ? 'bg-polo-beige text-polo-navy font-semibold'
