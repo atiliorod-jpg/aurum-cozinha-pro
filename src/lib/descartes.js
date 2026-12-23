@@ -12,13 +12,14 @@
 import { supabase } from './supabase';
 import { outboxAdd } from './cache';
 import { esperarEnvio } from './filaDeEnvio';
-import { isoLocal } from '../utils/formatters';
+import { buscarTodas } from './paginar';
+import { addDias } from '../utils/datas';
 import { ehFalhaDeRede } from '../utils/conexao';
+import { MAX_DIAS_DO_PERIODO, planoDeApagar, relogioDeRecife } from '../utils/desperdicio';
 
 const CHAVE_DEMO = 'pe::demo::descartes';
 const lerDemo = () => { try { return JSON.parse(localStorage.getItem(CHAVE_DEMO) || '[]') || []; } catch { return []; } };
 const gravarDemo = (l) => { try { localStorage.setItem(CHAVE_DEMO, JSON.stringify(l)); } catch { /* sem storage */ } };
-const horaDe = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 export const novoIdDeDescarte = () => (typeof crypto !== 'undefined' && crypto.randomUUID
   ? crypto.randomUUID()
@@ -36,8 +37,8 @@ export const novoIdDeDescarte = () => (typeof crypto !== 'undefined' && crypto.r
  */
 export async function registrarDescarte({ rid, demo }, linha) {
   if (demo) {
-    const d = new Date(linha.quando);
-    gravarDemo([{ ...linha, dia: isoLocal(d), hora: horaDe(d), editado_em: null, original: null }, ...lerDemo()]);
+    // o dia e a hora como o banco os gravaria
+    gravarDemo([{ ...linha, ...relogioDeRecife(linha.quando), editado_em: null, original: null }, ...lerDemo()]);
     return { enviado: true };
   }
   const res = await esperarEnvio(outboxAdd(rid, { kind: 'descarte', op: 'rpc', payload: { itens: [linha] } }));
@@ -70,14 +71,35 @@ export async function alterarMeuDescarte({ rid, demo }, a) {
   return { enviado: res?.fim === 'ok' };
 }
 
-/** Os registros do período (Administração aberta). `restaurante`: só no modo suporte. */
+// o banco devolve no máximo tantos registros por chamada, os mais novos (M65)
+const MAX_POR_CHAMADA = 20000;
+
+/**
+ * Os registros dos dias do CALENDÁRIO de `de` até `ate`, do mais novo para o
+ * mais velho (Administração aberta). `restaurante`: só no modo suporte.
+ * ⚠️ TODOS (22/12/2026): o Supabase entrega no máximo 1.000 linhas por resposta,
+ * sem avisar — acima disso o mês vinha cortado e as somas saíam menores. Agora
+ * vem em páginas; o que passa dos limites da função do banco (400 dias, 20.000
+ * registros) vem noutra chamada, do dia em que ela parou para trás.
+ */
 export async function listarDescartes({ demo, restaurante = null }, de, ate) {
   if (demo) return lerDemo().filter(l => l.dia >= de && l.dia <= ate).sort((a, b) => String(b.quando).localeCompare(String(a.quando)));
-  const { data, error } = await supabase.rpc('descartes_do_periodo', {
-    p_de: de, p_ate: ate, ...(restaurante ? { p_restaurante: restaurante } : {}),
-  });
-  if (error) throw new Error(ehFalhaDeRede(error) ? 'Sem internet para ver os registros.' : error.message);
-  return data || [];
+  // pelo id: um registro novo no meio da leitura repete a última linha da página
+  const porId = new Map();
+  let fim = ate;
+  for (;;) {
+    const longe = addDias(fim, -MAX_DIAS_DO_PERIODO);
+    const inicio = longe > de ? longe : de;
+    const { data, error } = await buscarTodas(() => supabase.rpc('descartes_do_periodo', {
+      p_de: inicio, p_ate: fim, ...(restaurante ? { p_restaurante: restaurante } : {}),
+    }));
+    if (error) throw new Error(ehFalhaDeRede(error) ? 'Sem internet para ver os registros.' : error.message);
+    for (const l of data) porId.set(l.id, l);
+    const parou = data.length >= MAX_POR_CHAMADA ? data[data.length - 1].dia : '';
+    if (parou === fim) throw new Error('São registros demais num dia só para mostrar aqui.');
+    if (!parou && inicio === de) return [...porId.values()];
+    fim = parou || addDias(inicio, -1);
+  }
 }
 
 /** Corrige item, quantidade, unidade ou motivo; o banco guarda como a pessoa registrou. */
@@ -107,21 +129,52 @@ export async function voltarDescarteOriginal({ demo }, id) {
   if (error) throw new Error(error.message);
 }
 
+const erroAoApagar = (error) => new Error(ehFalhaDeRede(error) ? 'Sem internet para apagar.' : error.message);
+
+/** Apaga um registro. Devolve se ele ainda estava lá. */
 export async function apagarDescarte({ demo }, id) {
-  if (demo) { gravarDemo(lerDemo().filter(l => l.id !== id)); return; }
-  const { error } = await supabase.rpc('apagar_descarte', { p_id: id });
-  if (error) throw new Error(error.message);
+  if (demo) { gravarDemo(lerDemo().filter(l => l.id !== id)); return true; }
+  const { data, error } = await supabase.rpc('apagar_descarte', { p_id: id });
+  if (error) throw erroAoApagar(error);
+  return data !== false;
 }
 
-/** Apaga de vez os registros do período. Devolve quantos. */
-export async function apagarDescartesDoPeriodo({ demo }, de, ate) {
-  if (demo) {
+const UM_POR_UM_JUNTOS = 6;
+
+/**
+ * Apaga de vez os registros QUE A TELA MOSTRA, do período `de` a `ate` — e
+ * nenhum outro (ver planoDeApagar, em utils/desperdicio.js). `hoje`: o dia do
+ * calendário em Recife. ⚠️ Logo antes de apagar dias inteiros, lê de novo o que
+ * o banco tem neles: um registro que chegou depois de a tela abrir não sai junto.
+ * Devolve { apagados, erro }: se uma parte falha, para ali, e a tela diz
+ * quantos saíram.
+ */
+export async function apagarDescartesDaTela(onde, registros, { de, ate, hoje }) {
+  if (onde.demo) {
+    const ids = new Set(registros.map(r => r.id));
     const antes = lerDemo();
-    const ficam = antes.filter(l => !(l.dia >= de && l.dia <= ate));
+    const ficam = antes.filter(l => !ids.has(l.id));
     gravarDemo(ficam);
-    return antes.length - ficam.length;
+    return { apagados: antes.length - ficam.length, erro: '' };
   }
-  const { data, error } = await supabase.rpc('apagar_descartes_periodo', { p_de: de, p_ate: ate });
-  if (error) throw new Error(error.message);
-  return Number(data) || 0;
+  let apagados = 0;
+  try {
+    const meio = { de: addDias(de, 1), ate: [ate, addDias(hoje, -1)].sort()[0] };
+    const noBanco = meio.de <= meio.ate ? await listarDescartes(onde, meio.de, meio.ate) : [];
+    const { faixas, umPorUm } = planoDeApagar(registros, noBanco, { de, ate, hoje });
+    for (const f of faixas) {
+      const { data, error } = await supabase.rpc('apagar_descartes_periodo', { p_de: f.de, p_ate: f.ate });
+      if (error) throw erroAoApagar(error);
+      apagados += Number(data) || 0;
+    }
+    for (let i = 0; i < umPorUm.length; i += UM_POR_UM_JUNTOS) {
+      const fins = await Promise.allSettled(umPorUm.slice(i, i + UM_POR_UM_JUNTOS).map(r => apagarDescarte(onde, r.id)));
+      apagados += fins.filter(f => f.value).length;
+      const falhou = fins.find(f => f.status === 'rejected');
+      if (falhou) throw falhou.reason;
+    }
+    return { apagados, erro: '' };
+  } catch (e) {
+    return { apagados, erro: e?.message || 'Não foi possível apagar.' };
+  }
 }

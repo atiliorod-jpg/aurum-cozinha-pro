@@ -140,18 +140,22 @@ describe('o registro', () => {
 });
 
 describe('turnos e motivos da casa', () => {
+  // ⚠️ A HORA É A DE RECIFE (22/12/2026), e não a da máquina: os testes rodam em
+  // UTC na publicação, e "16:00 da máquina" ali é uma da tarde em Recife
+  const emRecife = (hora) => new Date(`2026-11-24T${hora}:00-03:00`);
+
   it('Manhã e Noite por padrão (decisão do dono); antes do primeiro turno ainda é o último', () => {
     expect(TURNOS_PADRAO.map(t => t.nome)).toEqual(['Manhã', 'Noite']);
-    expect(turnoDe(new Date(2026, 10, 24, 10, 0))).toBe('Manhã');
-    expect(turnoDe(new Date(2026, 10, 24, 15, 59))).toBe('Manhã');
-    expect(turnoDe(new Date(2026, 10, 24, 16, 0))).toBe('Noite');
-    expect(turnoDe(new Date(2026, 10, 24, 2, 30))).toBe('Noite');
+    expect(turnoDe(emRecife('10:00'))).toBe('Manhã');
+    expect(turnoDe(emRecife('15:59'))).toBe('Manhã');
+    expect(turnoDe(emRecife('16:00'))).toBe('Noite');
+    expect(turnoDe(emRecife('02:30'))).toBe('Noite');
   });
 
   it('os turnos da Administração valem; hora inválida ou lista vazia volta para o padrão', () => {
     const t = turnosDaCasa({ turnosDescarte: [{ nome: 'Noite', inicio: '17:30' }, { nome: 'Manhã', inicio: '06:00' }] });
     expect(t).toEqual([{ nome: 'Manhã', inicio: '06:00' }, { nome: 'Noite', inicio: '17:30' }]);
-    expect(turnoDe(new Date(2026, 10, 24, 17, 0), t)).toBe('Manhã');
+    expect(turnoDe(emRecife('17:00'), t)).toBe('Manhã');
     expect(turnosDaCasa({ turnosDescarte: [{ nome: 'X', inicio: '25:00' }] })).toEqual(TURNOS_PADRAO);
     expect(turnosDaCasa({})).toEqual(TURNOS_PADRAO);
   });

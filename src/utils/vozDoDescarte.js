@@ -7,6 +7,7 @@
 //   • "10kg de frango vencido"                → 10 kg de Frango, Vencido
 //   • "meio quilo de arroz porque queimou"    → 0,5 kg de Arroz, Queimado
 //   • "um quilo e duzentos de carne"          → 1,2 kg
+//   • "quilo e meio de arroz"                 → 1,5 kg de Arroz
 //   • "joguei fora três unidades de pão"      → 3 unid de Pão
 //  O motivo vira o botão da casa quando combina ("venceu" → Vencido); o que
 //  vem depois de "porque" ou "motivo" e não combina fica escrito como foi dito.
@@ -15,7 +16,7 @@
 // =====================================================================
 import { normalizarBusca } from './busca';
 import {
-  NUMEROS, LIGACOES, VAZIAS, ANTES_DO_NUMERO, SOBRAS, palavras, distancia, melhorNota, aparar, pontuarItem,
+  NUMEROS, LIGACOES, VAZIAS, ANTES_DO_NUMERO, SOBRAS, palavras, distancia, parecida, melhorNota, aparar, pontuarItem,
 } from './voz';
 
 // ⚠️ "10kg" e "200g" CHEGAM GRUDADOS do reconhecimento, e o decimal ("1,5")
@@ -44,14 +45,12 @@ const POR_EXTENSO = {
   setecentos: 700, setecentas: 700, oitocentos: 800, oitocentas: 800, novecentos: 900, novecentas: 900,
 };
 const MEIO = new Set(['meio', 'meia']);
+// ⚠️ A VÍRGULA FALADA (22/12/2026, auditoria): "um vírgula cinco quilos" virava
+// 5 kg — sobrava só o que vinha depois dela. Entre dois números, é o decimal.
+const VIRGULA_FALADA = new Set(['virgula', 'ponto']);
 
-/** Um número: "1,5", "10", "duzentos e cinquenta", "dois mil", "meio". */
-function lerQuantia(ns, i) {
-  const p = ns[i];
-  if (p == null) return null;
-  const d = numeroEmDigitos(p);
-  if (d != null) return ns[i + 1] === 'mil' ? { valor: d * 1000, usados: 2 } : { valor: d, usados: 1 };
-  if (MEIO.has(p)) return { valor: 0.5, usados: 1 };
+/** Um número por extenso: "duzentos e cinquenta", "dois mil". */
+function lerPorExtenso(ns, i) {
   let total = 0;
   let grupo = 0;
   let j = i;
@@ -66,6 +65,41 @@ function lerQuantia(ns, i) {
     break;
   }
   return j > i ? { valor: total + grupo, usados: j - i } : null;
+}
+
+/**
+ * As casas depois da vírgula, como TEXTO: "vinte e cinco" é ,25, "zero cinco"
+ * é ,05 e, dígito por dígito, "dois cinco zero" é ,250. Até 3 (os gramas).
+ */
+function lerCasas(ns, i) {
+  let casas = '';
+  let j = i;
+  for (;;) {
+    const w = ns[j] || '';
+    const n = w === 'zero' ? { valor: '0', usados: 1 } : /^\d+$/.test(w) ? { valor: w, usados: 1 } : lerPorExtenso(ns, j);
+    const texto = n ? String(n.valor) : '';
+    if (!texto || casas.length + texto.length > 3) break;
+    casas += texto;
+    j += n.usados;
+    if (texto.length > 1) break; // "vinte e cinco" já são as casas todas
+  }
+  return casas ? { casas, usados: j - i } : null;
+}
+
+/** Um número: "1,5", "10", "duzentos e cinquenta", "dois mil", "meio", "um vírgula cinco". */
+function lerQuantia(ns, i) {
+  const p = ns[i];
+  if (p == null) return null;
+  if (MEIO.has(p)) return { valor: 0.5, usados: 1 };
+  const d = numeroEmDigitos(p);
+  let n;
+  if (d != null) n = ns[i + 1] === 'mil' ? { valor: d * 1000, usados: 2 } : { valor: d, usados: 1 };
+  else n = p === 'zero' ? { valor: 0, usados: 1 } : lerPorExtenso(ns, i);
+  if (n && Number.isInteger(n.valor) && VIRGULA_FALADA.has(ns[i + n.usados])) {
+    const c = lerCasas(ns, i + n.usados + 1);
+    if (c) return { valor: Number(`${n.valor}.${c.casas}`), usados: n.usados + 1 + c.usados };
+  }
+  return p === 'zero' ? null : n; // sem a vírgula, "zero" é nome ("Coca zero")
 }
 
 // A unidade falada logo depois do número. O que se conta (caixa, porção,
@@ -84,16 +118,23 @@ const UNIDADE_FALADA = {
   bandeja: 'unid', bandejas: 'unid',
 };
 const DUZIA = /^duzias?$/;
+// ⚠️ SEM O "UM" NA FRENTE (22/12/2026, auditoria): "quilo e meio de arroz" e
+// "quilo e duzentos de carne" são jeitos comuns de falar. O quilo era pulado e
+// o "meio" virava 0,5 solto: 500 g no lugar de 1,5 kg. Só no singular.
+const VALE_UM = new Set(['quilo', 'kilo', 'kg', 'quilograma', 'kilograma', 'litro', 'duzia']);
+const DE = /^d[eoa]s?$/;
 
 /**
  * Todos os números da fala, com a unidade quando ela vem junto: "2 kg",
  * "meio quilo", "um quilo e meio", "um quilo e duzentos" (1,2 kg), "uma dúzia".
- * Devolve [{ valor, unidade (ou null), de, ate }] — o pedaço a tirar da fala.
+ * Devolve [{ valor, unidade (ou null), de, ate, so }] — `de` e `ate`: o pedaço
+ * a tirar da fala. `so`: era só "QUILO DE arroz", sem número nenhum (vale 1).
  */
 function acharQuantias(ns) {
   const achados = [];
   for (let i = 0; i < ns.length; i++) {
-    const n = lerQuantia(ns, i);
+    const semNumero = VALE_UM.has(ns[i]);
+    const n = semNumero ? { valor: 1, usados: 0 } : lerQuantia(ns, i);
     if (!n) continue;
     let valor = n.valor;
     let de = i;
@@ -101,8 +142,12 @@ function acharQuantias(ns) {
     let unidade = null;
     // "dois E MEIO quilos"
     if (ns[ate] === 'e' && MEIO.has(ns[ate + 1]) && UNIDADE_FALADA[ns[ate + 2]]) { valor += 0.5; ate += 2; }
-    if (DUZIA.test(ns[ate] || '')) { valor *= 12; unidade = 'unid'; ate += 1; }
-    else if (UNIDADE_FALADA[ns[ate]]) {
+    if (DUZIA.test(ns[ate] || '')) {
+      valor *= 12;
+      unidade = 'unid';
+      ate += 1;
+      if (ns[ate] === 'e' && MEIO.has(ns[ate + 1])) { valor += 6; ate += 2; }    // "uma dúzia E MEIA"
+    } else if (UNIDADE_FALADA[ns[ate]]) {
       unidade = UNIDADE_FALADA[ns[ate]];
       ate += 1;
       if (ns[ate] === 'e' && MEIO.has(ns[ate + 1])) { valor += 0.5; ate += 2; }  // "um quilo E MEIO"
@@ -112,19 +157,35 @@ function acharQuantias(ns) {
         const depois = g ? ate + 1 + g.usados : ate;
         const unidadeDepois = UNIDADE_FALADA[ns[depois]];
         if (g && g.valor >= 1 && g.valor < 1000 && (!unidadeDepois || unidadeDepois === 'g')) {
-          valor += g.valor / 1000;
+          // o "um" de "um quilo E UM POUCO de arroz" não é 1 grama
+          if (g.valor > 1 || unidadeDepois) valor += g.valor / 1000;
           ate = depois + (unidadeDepois === 'g' ? 1 : 0);
         }
       }
-      if (LIGACOES.has(ns[ate])) ate += 1; // "2 kg DE frango"
     }
+    // só o "quilo", sem "e meio" nem "e duzentos": vale 1 em "QUILO DE arroz".
+    // "A quilo", "por quilo", "um quarto DE quilo" e "½ quilo" não são 1 kg.
+    const so = semNumero && ate === i + 1;
+    if (so && (!DE.test(ns[ate] || '') || LIGACOES.has(ns[i - 1]) || /\p{N}/u.test(ns[i - 1] || ''))) continue;
+    if (unidade && LIGACOES.has(ns[ate])) ate += 1; // "2 kg DE frango"
     if (ANTES_DO_NUMERO.has(ns[de - 1])) de -= 1;
     else if (ns[de - 1] === 'de' && ANTES_DO_NUMERO.has(ns[de - 2])) de -= 2;
-    achados.push({ valor: Math.round(valor * 1000) / 1000, unidade, de, ate });
+    achados.push({ valor: Math.round(valor * 1000) / 1000, unidade, de, ate, so });
     i = ate - 1;
   }
   return achados;
 }
+
+/**
+ * "Comida por QUILO", "Costela kg": ali o quilo é do nome do item, não a
+ * quantidade. ⚠️ Em "Arroz 5 kg" é o tamanho do pacote, e "quilo de arroz"
+ * continua sendo 1 kg.
+ */
+const quiloNoNome = (ps, produtos) => (produtos || []).some((p) => {
+  const nome = palavras(p.nome);
+  return nome.some((w, i) => VALE_UM.has(w) && !lerQuantia(nome, i - 1))
+    && nome.some(w => !VAZIAS.has(w) && !VALE_UM.has(w) && ps.some(f => parecida(f.norm, w)));
+});
 
 // o que se fala e não é item, quantidade nem motivo
 const NO_COMECO = new Set(['quero', 'foi', 'foram', 'teve', 'tivemos', 'tem', 'vai', 'vou', 'me', 'manda', 'mais', 'agora']);
@@ -251,7 +312,7 @@ export function entenderFalaDoDescarte(texto, produtos = [], motivos = []) {
   const ps = limpar(onde >= 0 ? todos.slice(0, onde) : todos);
   if (!ps.length && !motivoDito?.length) return vazio;
   const tirar = (lista, q) => [...lista.slice(0, q.de), ...lista.slice(q.ate)];
-  const quantiaCom = (lista) => acharQuantias(lista.map(p => p.norm)).filter(q => q.unidade);
+  const quantiaCom = (lista) => acharQuantias(lista.map(p => p.norm)).filter(q => q.unidade && !q.so);
 
   // 2) quanto, com unidade, onde estiver; com dois, o que deixa o item mais
   // claro. ⚠️ O nome inteiro ganha de tudo ("Molho 4 queijos", "Pão queimado").
@@ -276,10 +337,12 @@ export function entenderFalaDoDescarte(texto, produtos = [], motivos = []) {
   let item = janela ? resto.slice(janela.de, janela.ate) : resto;
   let sobra = janela ? [...resto.slice(0, janela.de), ...resto.slice(janela.ate)] : [];
 
-  // 4) quanto, sem unidade: o número que ficou fora do item ("bolinho 10")
+  // 4) quanto, sem unidade: o número que ficou fora do item ("bolinho 10"). Sem
+  // número nenhum, o "QUILO DE arroz" é 1 kg
   if (!quantia) {
     const deOnde = janela ? sobra : item;
-    const q = acharQuantias(deOnde.map(p => p.norm))[0];
+    const qs = acharQuantias(deOnde.map(p => p.norm));
+    const q = qs.find(x => !x.so) || (qs.length && !quiloNoNome(ps, produtos) ? qs[0] : null);
     if (q) {
       quantia = q;
       if (janela) sobra = tirar(sobra, q); else item = tirar(item, q);

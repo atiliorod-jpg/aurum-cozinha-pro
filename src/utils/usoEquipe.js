@@ -15,6 +15,10 @@
 //  O Magurō faz a conta no servidor, com a hora do banco. Aqui não existe
 //  essa função no banco (e mexer nele precisa do token), então a regra se
 //  protege sozinha contra o relógio do aparelho.
+//  ⚠️ E O "HOJE" É O DA HORA CONFERIDA COM O SERVIDOR (diaDeUso, 22/12/2026),
+//  com as datas do futuro limpas a cada uso (semFuturo): UM login num aparelho em
+//  2028 virava o "dia mais novo" para sempre, todo mundo que entrava depois
+//  ganhava 2028 e ninguém mais saía da lista.
 //
 //  O documento `usoEquipe` (da conta, como `senhasEquipe`):
 //    dias:  ['AAAA-MM-DD', ...]      os últimos 60 dias com uso, do mais
@@ -28,7 +32,14 @@
 //  app não grava à toa.
 // =====================================================================
 
+import { addDias } from './datas';
+import { isoLocal } from './formatters';
+import { agoraConfiavel } from './semInternet';
+
 export const DIAS_SEM_USO = 60;
+
+/** O dia de hoje para o uso: o do aparelho, corrigido pelo desvio medido contra o servidor. */
+export const diaDeUso = (desvioMs) => isoLocal(new Date(agoraConfiavel(desvioMs)));
 
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 const dataValida = (d) => typeof d === 'string' && DATA.test(d);
@@ -67,32 +78,61 @@ export function ultimoUso(doc, nome) {
 // sairia da lista no dia seguinte.
 const diaDoNome = (dias, hoje) => maior(hoje, dias[0] || '');
 
+// esta regra nasceu neste dia: aparelho com data anterior está atrasado, com certeza
+const NASCEU = '2026-11-23';
+
+/**
+ * O documento SEM AS DATAS DO FUTURO: mais de 1 dia à frente de `hoje` só pode
+ * ter vindo de um aparelho adiantado (1 dia de folga para o fuso). ⚠️ O nome
+ * cujo último uso era essa data ganha HOJE, e não "nunca entrou": o prazo dele
+ * recomeça, e ninguém some da lista por causa da limpeza.
+ * ⚠️ SE O ATRASADO FOR ESTE APARELHO (voltou para 2010 e a hora ainda não foi
+ * conferida), quase tudo parece futuro — e é ele que está errado: nada sai.
+ */
+function semFuturo(doc, hoje) {
+  const { dias, nomes } = lerUso(doc);
+  const limite = addDias(hoje, 1);
+  const doFuturo = (d) => dataValida(d) && d > limite;
+  const datas = dias.length ? dias : Object.values(nomes);
+  if (hoje < NASCEU && datas.filter(doFuturo).length * 2 > datas.length) return doc;
+  const adiantados = Object.keys(nomes).filter(n => doFuturo(nomes[n]));
+  const certos = dias.filter(d => !doFuturo(d));
+  if (!adiantados.length && certos.length === dias.length) return doc;
+  let novos = nomes;
+  for (const n of adiantados) novos = comNome(novos, n, diaDoNome(certos, hoje));
+  return { dias: certos, nomes: novos };
+}
+
 /**
  * A pessoa entrou (pela senha, ou criando a senha). Conta o dia como dia de
  * uso da cozinha e guarda o último uso dela — que nunca volta para trás.
  */
 export function marcarUso(doc, nome, hoje) {
   if (typeof nome !== 'string' || !nome || !dataValida(hoje)) return doc;
-  const { dias, nomes } = lerUso(doc);
-  const antes = ultimoUso(doc, nome);
+  const limpo = semFuturo(doc, hoje);
+  const { dias, nomes } = lerUso(limpo);
+  const antes = ultimoUso(limpo, nome);
   const depois = maior(antes, diaDoNome(dias, hoje));
   const novosDias = dias.includes(hoje) ? dias : [...dias, hoje].sort().reverse().slice(0, DIAS_SEM_USO);
   // um dia mais velho que os 60 guardados não entra (e não muda nada)
   const diasMudaram = novosDias !== dias && novosDias.includes(hoje);
-  if (!diasMudaram && depois === antes) return doc;
+  if (!diasMudaram && depois === antes) return limpo;
   return { dias: diasMudaram ? novosDias : dias, nomes: depois === antes ? nomes : comNome(nomes, nome, depois) };
 }
 
 /**
  * Nome sem data (cadastrado antes desta regra, ou num aparelho sem
- * internet) ganha o dia de hoje: o prazo dele começa agora.
+ * internet) ganha o dia de hoje: o prazo dele começa agora. Também limpa as
+ * datas do futuro, mesmo sem faltar ninguém: é por aqui que o documento já
+ * estragado se conserta quando o app abre.
  */
 export function completarUso(doc, pessoas, hoje) {
   if (!dataValida(hoje)) return doc;
-  const { dias, nomes } = lerUso(doc);
+  const limpo = semFuturo(doc, hoje);
+  const { dias, nomes } = lerUso(limpo);
   const faltam = (Array.isArray(pessoas) ? pessoas : [])
-    .filter(p => typeof p === 'string' && p && !ultimoUso(doc, p));
-  if (!faltam.length) return doc;
+    .filter(p => typeof p === 'string' && p && !ultimoUso(limpo, p));
+  if (!faltam.length) return limpo;
   const dia = diaDoNome(dias, hoje);
   let novos = nomes;
   for (const p of faltam) novos = comNome(novos, p, dia);

@@ -9,7 +9,8 @@
 //  __tests__/desperdicio.test.js.
 // =====================================================================
 import { normalizarBusca } from './busca';
-import { fmtNum, fmtData } from './formatters';
+import { addDias, diasAte } from './datas';
+import { fmtNum, fmtData, isoLocal } from './formatters';
 import { gruposDoProduto } from './grupos';
 import { normalizarUnidade } from './itens';
 
@@ -58,17 +59,88 @@ export function turnosDaCasa(prefs) {
   return (validos.length ? validos : TURNOS_PADRAO).slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
 }
 
+const emOrdem = (turnos) => (turnos && turnos.length ? turnos : TURNOS_PADRAO).slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
+
+/**
+ * O dia ('AAAA-MM-DD') e a hora ('HH:MM') EM RECIFE, como o banco grava o
+ * registro. ⚠️ NÃO É O QUE O RELÓGIO DO APARELHO MOSTRA (22/12/2026): com o fuso
+ * errado, o turno saía de uma hora e o banco gravava outra ("13:30 · Noite").
+ * Aparelho que não conhece o fuso de Recife: vale a hora dele.
+ */
+export function relogioDeRecife(data) {
+  const d = new Date(data);
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Recife', hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    }).formatToParts(d).map(x => [x.type, x.value]));
+    return { dia: `${p.year}-${p.month}-${p.day}`, hora: `${p.hour}:${p.minute}` };
+  } catch {
+    return { dia: isoLocal(d), hora: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` };
+  }
+}
+
 /**
  * O turno de uma hora. ⚠️ ANTES DO PRIMEIRO TURNO DO DIA AINDA É O ÚLTIMO:
  * o descarte das 2 da manhã é do fechamento da noite, não da manhã.
  */
 export function turnoDe(data, turnos = TURNOS_PADRAO) {
-  const d = data instanceof Date ? data : new Date(data);
-  const h = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const ordem = (turnos && turnos.length ? turnos : TURNOS_PADRAO).slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
+  const { hora } = relogioDeRecife(data);
+  const ordem = emOrdem(turnos);
   let r = ordem[ordem.length - 1].nome;
-  for (const t of ordem) if (h >= t.inicio) r = t.nome;
+  for (const t of ordem) if (hora >= t.inicio) r = t.nome;
   return r;
+}
+
+/**
+ * O DIA DE TRABALHO de um registro, pela mesma régua do turnoDe: de 00:00 até o
+ * primeiro turno da casa ainda é o dia ANTERIOR. ⚠️ 22/12/2026: o relatório
+ * filtrava pelo calendário, e o fechamento das 00:40 de domingo saía da noite de
+ * sábado e entrava na de domingo. A data que a tela mostra continua a de verdade.
+ */
+export function diaDeTrabalho({ dia, hora }, turnos = TURNOS_PADRAO) {
+  return dia && horaValida(hora) && hora < emOrdem(turnos)[0].inicio ? addDias(dia, -1) : dia;
+}
+
+/** Só os registros dos dias de trabalho de `de` até `ate`. */
+export const dosDiasDeTrabalho = (registros, { de, ate }, turnos = TURNOS_PADRAO) => (registros || []).filter(r => {
+  const dia = diaDeTrabalho(r, turnos);
+  return dia >= de && dia <= ate;
+});
+
+// o banco recusa período maior que este, para ler e para apagar (M65)
+export const MAX_DIAS_DO_PERIODO = 400;
+
+/** O que há de errado com o período escolhido ('' = nada). */
+export function problemaDoPeriodo(de, ate) {
+  if (!de || !ate) return 'Escolha as duas datas.';
+  // o campo de data aceita ano de 5 dígitos, digitado por engano
+  const dias = de.length === 10 && ate.length === 10 ? diasAte(ate, de) : -1;
+  return dias >= 0 && dias <= MAX_DIAS_DO_PERIODO ? '' : `Período inválido (até ${MAX_DIAS_DO_PERIODO} dias).`;
+}
+
+/**
+ * COMO APAGAR SÓ O QUE ESTÁ NA TELA. O banco apaga um período pelo CALENDÁRIO, e
+ * a tela mostra dias de TRABALHO: do primeiro dia falta a madrugada (é da noite
+ * anterior), e do dia seguinte ao último só entra a madrugada. Então o banco
+ * apaga por dia inteiro só o meio do período; as pontas saem uma a uma.
+ * ⚠️ HOJE também sai um a um: a cozinha pode estar registrando agora. E o dia em
+ * que o banco tem algum registro fora da tela (`noBanco`: chegou depois, de um
+ * aparelho que estava sem internet) nunca é apagado inteiro. No dia sem nada na
+ * tela, ninguém mexe.
+ * Devolve { faixas: [{ de, ate }], umPorUm: [registro] }.
+ */
+export function planoDeApagar(naTela, noBanco, { de, ate, hoje }) {
+  const ids = new Set(naTela.map(r => r.id));
+  const comOutros = new Set((noBanco || []).filter(r => !ids.has(r.id)).map(r => r.dia));
+  const inteiros = new Set(naTela.map(r => r.dia).filter(d => d > de && d <= ate && d < hoje && !comOutros.has(d)));
+  const faixas = [];
+  for (const dia of [...inteiros].sort()) {
+    const ultima = faixas[faixas.length - 1];
+    if (ultima && addDias(ultima.ate, 1) === dia) ultima.ate = dia; // dias seguidos vão numa chamada só
+    else faixas.push({ de: dia, ate: dia });
+  }
+  return { faixas, umPorUm: naTela.filter(r => !inteiros.has(r.dia)) };
 }
 
 /** A unidade de costume do item no descarte: unid, ou peso (kg) para todo o resto. */
@@ -233,6 +305,33 @@ export function registroForaDaLista(registro, itensAtuais = []) {
   if (registro.item_id && (itensAtuais || []).some(i => i.id === registro.item_id)) return false;
   const n = chaveDoNome(registro.item_nome);
   return !(itensAtuais || []).some(i => chaveDoNome(i.nome) === n);
+}
+
+/** O nome do item HOJE (quem mudou de nome em Meus itens), ou o que foi registrado. */
+export const nomeDeHoje = (registro, itensAtuais = []) =>
+  (registro.item_id && (itensAtuais || []).find(i => i.id === registro.item_id)?.nome) || registro.item_nome;
+
+/**
+ * O item de um registro corrigido: { item_id, item_nome }. ⚠️ O VÍNCULO FICA
+ * (22/12/2026): corrigir só a quantidade de um item que tinha mudado de nome o
+ * desligava do cadastro — ele somava à parte, em "Sem grupo", e o relatório
+ * mandava cadastrar de novo. Nome trocado de verdade: procura entre TODOS os
+ * itens, sem acento; com dois iguais, o ativo.
+ */
+export function itemDaCorrecao(registro, nome, itensAtuais = []) {
+  const itens = itensAtuais || [];
+  const digitado = String(nome || '').trim();
+  const chave = chaveDoNome(digitado);
+  const doRegistro = registro.item_id ? itens.find(i => i.id === registro.item_id) : null;
+  const iguais = itens.filter(i => chaveDoNome(i.nome) === chave);
+  const item = iguais.find(i => i === doRegistro) || iguais.find(i => i.ativo) || iguais[0];
+  if (item) return { item_id: item.id, item_nome: item.nome };
+  // o nome que está no registro: continua sendo o mesmo item. Se ele já saiu do
+  // cadastro, vale o que foi escrito (dá para acertar o acento)
+  if (registro.item_id && chave === chaveDoNome(registro.item_nome)) {
+    return { item_id: registro.item_id, item_nome: doRegistro?.nome || digitado };
+  }
+  return { item_id: null, item_nome: digitado };
 }
 
 /** Os itens registrados fora da lista, somados — para a Administração cadastrar. */

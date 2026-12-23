@@ -62,6 +62,8 @@ export function CartaoTurnosDescarte({ prefs, setPref, toast }) {
   const turnos = turnosDaCasa(prefs);
   const [rascunho, setRascunho] = useState(null);
   const atuais = rascunho || turnos;
+  // o relatório conta a madrugada no dia em que a noite começou (22/12/2026)
+  const primeiro = atuais.map(t => t.inicio).filter(h => minutosDe(h) !== null).sort()[0] || '00:00';
   const salvar = () => {
     // ⚠️ HORÁRIO APAGADO (auditoria 24/11/2026): o turno sem hora sumia da
     // lista ao salvar (turnosDaCasa descarta hora inválida) e não havia como
@@ -76,7 +78,9 @@ export function CartaoTurnosDescarte({ prefs, setPref, toast }) {
     <div className="cartao space-y-3">
       <div>
         <h2 className="titulo-secao">Turnos</h2>
-        <p className="text-sm text-polo-tinta mt-0.5">O relatório separa o desperdício de cada um.</p>
+        <p className="text-sm text-polo-tinta mt-0.5">
+          O relatório separa o desperdício de cada um.{primeiro > '00:00' ? ` Da meia-noite às ${primeiro}, conta no dia anterior.` : ''}
+        </p>
       </div>
       {/* ⚠️ REDESIGN (26/11/2026): um cartão por turno, com sol ou lua pelo
           horário, e a régua do dia logo abaixo — mostra o que o horário

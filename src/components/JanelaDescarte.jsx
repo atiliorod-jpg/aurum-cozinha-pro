@@ -6,13 +6,14 @@ import { useMicrofone } from './useMicrofone';
 import { useApp } from '../store/AppContext';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
-import { fmtData, isoLocal } from '../utils/formatters';
+import { fmtData } from '../utils/formatters';
+import { agoraConfiavel } from '../utils/semInternet';
 import { casaBusca, normalizarBusca } from '../utils/busca';
 import { vozDisponivel } from '../utils/voz';
 import { motivoDaFala } from '../utils/vozDoDescarte';
 import { digitosDaBalanca } from '../utils/medida';
 import {
-  conferirDescarte, fmtQtd, motivosDaCasa, turnoDe, turnosDaCasa, MAX_MOTIVO, UNIDADES_NA_JANELA,
+  conferirDescarte, fmtQtd, motivosDaCasa, relogioDeRecife, turnoDe, turnosDaCasa, MAX_MOTIVO, UNIDADES_NA_JANELA,
 } from '../utils/desperdicio';
 import { alterarMeuDescarte, novoIdDeDescarte, registrarDescarte } from '../lib/descartes';
 
@@ -34,8 +35,11 @@ import { alterarMeuDescarte, novoIdDeDescarte, registrarDescarte } from '../lib/
 //  quem registra é obrigatório — e fica lembrado para a próxima. Campo de
 //  texto, e NÃO o seletor da etiqueta: sem equipe, aquele seletor só deixa a
 //  Administração cadastrar nomes, e a cozinha ficaria sem conseguir registrar.
+//  ⚠️ A HORA É A CONFERIDA COM O SERVIDOR, NO FUSO DE RECIFE (22/12/2026), e não
+//  a do aparelho: é assim que o banco grava o dia e a hora. Num aparelho com o
+//  relógio ou o fuso errado, o registro saía com a hora de um turno e o nome do
+//  outro.
 // =====================================================================
-const horaDe = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const qtdInicial = (q, unidade) => {
   const n = Number(q) || 0;
   if (!n) return '';
@@ -46,7 +50,7 @@ export default function JanelaDescarte({
   inicial, alterando = null, produtos = [], responsavel, pedirResponsavel = false, aoFechar, aoRegistrar,
 }) {
   const { prefs, rid, setPref } = useApp();
-  const { sessao } = useAuth();
+  const { sessao, confirmacao } = useAuth();
   const { toast } = useUI();
   const id = useId();
   const [item, setItem] = useState(() => (inicial.livre
@@ -61,12 +65,13 @@ export default function JanelaDescarte({
   const [salvando, setSalvando] = useState(false);
   const [trocandoItem, setTrocandoItem] = useState(false);
   const [buscaItem, setBuscaItem] = useState('');
-  const [agora, setAgora] = useState(() => new Date());
+  const [relogio, setRelogio] = useState(() => Date.now()); // o do aparelho
   useEffect(() => {
     if (alterando) return undefined;
-    const t = setInterval(() => setAgora(new Date()), 15000);
+    const t = setInterval(() => setRelogio(Date.now()), 15000);
     return () => clearInterval(t);
   }, [alterando]);
+  const agora = new Date(agoraConfiavel(confirmacao?.desvioMs, relogio));
 
   const motivos = motivosDaCasa(prefs);
   const turnos = turnosDaCasa(prefs);
@@ -80,11 +85,11 @@ export default function JanelaDescarte({
   const comVoz = vozDisponivel();
 
   // o "quando" de quem altera é o do registro, não o de agora
-  const quando = alterando ? new Date(alterando.quando) : agora;
+  const quando = relogioDeRecife(alterando ? alterando.quando : agora);
   // redesign (25/11/2026): uma linha só, pequena — "24/11/2026 · 21:06  Turno
   // Noite  Resp. Maria"
   const linhaDeDados = [
-    ['', `${fmtData(isoLocal(quando))} · ${horaDe(quando)}`],
+    ['', `${fmtData(quando.dia)} · ${quando.hora}`],
     ['Turno', alterando ? (alterando.turno || '—') : turnoDe(agora, turnos)],
     // sem equipe, o nome é pedido logo abaixo
     ...(pedeNome ? [] : [['Resp.', (alterando ? alterando.responsavel : responsavel) || '—']]),
@@ -124,7 +129,7 @@ export default function JanelaDescarte({
       } catch (e) { setErro(e.message); setSalvando(false); }
       return;
     }
-    const agoraMesmo = new Date();
+    const agoraMesmo = new Date(agoraConfiavel(confirmacao?.desvioMs));
     const linha = {
       id: novoIdDeDescarte(), quando: agoraMesmo.toISOString(), turno: turnoDe(agoraMesmo, turnos),
       ...campos, responsavel: (pedeNome ? resp.trim() : responsavel) || '',

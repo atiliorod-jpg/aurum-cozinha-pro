@@ -4,7 +4,7 @@ import { FICHAS_BASE } from '../data/fichas';
 import { iniciarPresenca } from '../lib/presenca';
 import { gerarDemoSeed, PRODUTOS_DEMO_ETIQUETAS, PREFS_DEMO_ETIQUETAS, SENHAS_EQUIPE_DEMO, PRECOS_DEMO } from '../data/demo';
 import { comSenha, semOrfas, temSenha } from '../utils/senhaEquipe';
-import { marcarUso, completarUso, nomesParados, semUso, podarUso, DIAS_SEM_USO } from '../utils/usoEquipe';
+import { marcarUso, completarUso, nomesParados, semUso, podarUso, diaDeUso, DIAS_SEM_USO } from '../utils/usoEquipe';
 import { ehFalhaDeRede, temInternet, aparelhoSemRede } from '../utils/conexao';
 import { calcSugestoesMinMax, DIAS_MIN, DIAS_MAX } from '../utils/sugestoes';
 import { consumoComoSaidas } from '../utils/turno';
@@ -214,7 +214,7 @@ function comPrazo(promessa, ms) {
 const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
-  const { sessao, impersonando, administracaoAberta } = useAuth() || {};
+  const { sessao, impersonando, administracaoAberta, confirmacao } = useAuth() || {};
   // Produto contratado — decide se o catalogo nasce vazio (plano Etiquetas).
   const soEtiq = ehSoEtiquetas(produtoAtivo(sessao, impersonando));
   // Em modo suporte, o super-admin carrega o restaurante impersonado em SOMENTE
@@ -280,6 +280,8 @@ export function AppProvider({ children }) {
   // aceita de quem não é dela (nem as preferências, os custos e as permissões).
   const emSuporteRef = useRef(!!impersonando); emSuporteRef.current = !!impersonando;
   const administracaoRef = useRef(!!administracaoAberta); administracaoRef.current = !!administracaoAberta;
+  // quanto o relógio deste aparelho erra (medido contra o servidor): o dia de uso da equipe sai daqui
+  const desvioRef = useRef(0); desvioRef.current = confirmacao?.desvioMs || 0;
   // o que mudou no banco e este aparelho soube por fora da leitura (utils/registrosNaTela.js)
   const recentesRef = useRef(null);
   if (!recentesRef.current) recentesRef.current = criarRecentes();
@@ -804,7 +806,7 @@ export function AppProvider({ children }) {
       persistCatalogo('senhasEquipe', setSenhasEquipeRaw, comSenha(dadosRef.current.senhasEquipe, n, null));
     }
     // o prazo de 60 dias de uso começa no cadastro
-    salvarMesclando('usoEquipe', setUsoEquipeRaw, (doc) => marcarUso(doc, n, hoje())).catch(() => {});
+    salvarMesclando('usoEquipe', setUsoEquipeRaw, (doc) => marcarUso(doc, n, diaDeUso(desvioRef.current))).catch(() => {});
   }, [persistCatalogo, salvarMesclando]);
 
   const removePessoa = useCallback((nome) => {
@@ -846,7 +848,7 @@ export function AppProvider({ children }) {
   // A pessoa entrou (senha certa, ou senha criada): guarda o dia, uma vez por
   // dia. Sem internet, não grava — tenta de novo na próxima entrada.
   const marcarUsoDaPessoa = useCallback((nome) => {
-    const dia = hoje();
+    const dia = diaDeUso(desvioRef.current);
     const atual = cacheGet(ridRef.current, 'usoEquipe', dadosRef.current.usoEquipe);
     if (marcarUso(atual, nome, dia) === atual) return;
     salvarMesclando('usoEquipe', setUsoEquipeRaw, (doc) => marcarUso(doc, nome, dia)).catch(() => {});
@@ -858,8 +860,10 @@ export function AppProvider({ children }) {
   // grava mesclando com o servidor, então dois aparelhos fazendo isso juntos
   // chegam ao mesmo resultado. A regra está em utils/usoEquipe.js.
   const podaDaEquipeRef = useRef({ rid: '', em: 0 });
+  const horaConferida = !confirmacao || !!confirmacao.confirmadoEm; // logo depois de entrar (AuthContext)
   useEffect(() => {
     if (!nuvemCarregada || !nuvemDe(rid) || soLeitura || emSuporteRef.current) return undefined;
+    if (!horaConferida) return undefined;
     let vivo = true;
     const SEIS_HORAS = 6 * 60 * 60 * 1000;
     const podar = async () => {
@@ -868,8 +872,8 @@ export function AppProvider({ children }) {
       podaDaEquipeRef.current = { rid, em: agora };
       const pessoas = dadosRef.current.pessoas || [];
       if (!pessoas.length) return;
-      // 1) quem ainda não tem data ganha a de hoje: o prazo começa agora
-      const r1 = await salvarMesclando('usoEquipe', setUsoEquipeRaw, (doc) => completarUso(doc, pessoas, hoje()));
+      // 1) quem ainda não tem data ganha a de hoje: o prazo começa agora (e saem as datas do futuro)
+      const r1 = await salvarMesclando('usoEquipe', setUsoEquipeRaw, (doc) => completarUso(doc, pessoas, diaDeUso(desvioRef.current)));
       if (!vivo || !r1.ok) return;
       const parados = new Set(nomesParados(r1.doc, pessoas));
       if (!parados.size) return;
@@ -891,7 +895,7 @@ export function AppProvider({ children }) {
     podar().catch(() => {});
     const t = setInterval(() => { podar().catch(() => {}); }, 30 * 60 * 1000);
     return () => { vivo = false; clearInterval(t); };
-  }, [nuvemCarregada, rid, soLeitura, salvarMesclando, logAudit]);
+  }, [nuvemCarregada, horaConferida, rid, soLeitura, salvarMesclando, logAudit]);
 
   // ── Registros operacionais (tabela 'registros') ────────────
 

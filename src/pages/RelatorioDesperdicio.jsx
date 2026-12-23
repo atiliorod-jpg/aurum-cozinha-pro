@@ -9,15 +9,18 @@ import { useApp } from '../store/AppContext';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
 import { produtoAtivo, soEtiquetas as ehSoEtiquetas } from '../utils/produto';
-import { fmtData, hoje } from '../utils/formatters';
+import { fmtData, plural } from '../utils/formatters';
+import { addDias } from '../utils/datas';
+import { agoraConfiavel } from '../utils/semInternet';
 import { baixarParte } from '../utils/parteDoApp';
 import {
   somarPorItem, somarPorGrupo, somarPorMotivo, somarPorTurno, somarPorPessoa, totais, itensForaDaLista, fmtQtd, fmtSoma,
   fmtPeso, fmtPesoEUnid, resumoRegistro, mudancaDoRegistro, planilhaDoDesperdicio, motivosDaCasa, turnosDaCasa,
-  conferirDescarte, UNIDADES_NA_JANELA,
+  conferirDescarte, relogioDeRecife, diaDeTrabalho, dosDiasDeTrabalho, problemaDoPeriodo, nomeDeHoje, itemDaCorrecao,
+  UNIDADES_NA_JANELA,
 } from '../utils/desperdicio';
 import {
-  listarDescartes, corrigirDescarte, voltarDescarteOriginal, apagarDescarte, apagarDescartesDoPeriodo,
+  listarDescartes, corrigirDescarte, voltarDescarteOriginal, apagarDescarte, apagarDescartesDaTela,
 } from '../lib/descartes';
 
 // =====================================================================
@@ -29,17 +32,17 @@ import {
 //  ⚠️ GRAMAS (M66): as somas juntam g e kg (abaixo de 1 kg aparecem em g);
 //  o "Um por um" mostra como foi registrado. "Alterado na hora" é quem
 //  registrou, logo depois, no aparelho; "Corrigido" é a Administração.
+//  ⚠️ OS DIAS SÃO DE TRABALHO (22/12/2026): a casa fecha de madrugada, então de
+//  00:00 até o primeiro turno ainda é o dia anterior — no período, nas somas, na
+//  planilha, na impressão e no apagar. Só a data e a hora de cada linha são as
+//  do relógio. A regra está em utils/desperdicio.js (diaDeTrabalho).
 // =====================================================================
-const somarDias = (iso, n) => {
-  const [a, m, d] = iso.split('-').map(Number);
-  const x = new Date(a, m - 1, d + n);
-  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-};
+// `h`: o dia de trabalho de agora
 const PERIODOS = [
-  { id: 'hoje', rotulo: 'Hoje', de: () => hoje(), ate: () => hoje() },
-  { id: 'ontem', rotulo: 'Ontem', de: () => somarDias(hoje(), -1), ate: () => somarDias(hoje(), -1) },
-  { id: '7', rotulo: '7 dias', de: () => somarDias(hoje(), -6), ate: () => hoje() },
-  { id: 'mes', rotulo: 'Este mês', de: () => `${hoje().slice(0, 8)}01`, ate: () => hoje() },
+  { id: 'hoje', rotulo: 'Hoje', de: (h) => h, ate: (h) => h },
+  { id: 'ontem', rotulo: 'Ontem', de: (h) => addDias(h, -1), ate: (h) => addDias(h, -1) },
+  { id: '7', rotulo: '7 dias', de: (h) => addDias(h, -6), ate: (h) => h },
+  { id: 'mes', rotulo: 'Este mês', de: (h) => `${h.slice(0, 8)}01`, ate: (h) => h },
 ];
 // ⚠️ POR TURNO E POR PESSOA (24/11/2026, pedido do dono): o turno e quem
 // registrou já eram gravados; agora o relatório soma por eles
@@ -56,45 +59,62 @@ const botaoFiltro = (sel) => `min-h-11 px-4 rounded-xl font-bold text-sm border-
 
 export default function RelatorioDesperdicio() {
   const { produtos, prefs } = useApp();
-  const { sessao, impersonando } = useAuth();
+  const { sessao, impersonando, confirmacao } = useAuth();
   const { toast, confirm } = useUI();
   const navigate = useNavigate();
   const soEtiq = ehSoEtiquetas(produtoAtivo(sessao, impersonando));
   const onde = useMemo(() => ({ demo: !!sessao?.demo, restaurante: impersonando?.restauranteId || null }),
     [sessao?.demo, impersonando?.restauranteId]);
 
-  const [periodo, setPeriodo] = useState('hoje');
-  const [de, setDe] = useState(hoje());
-  const [ate, setAte] = useState(hoje());
+  // agora, com a hora conferida com o servidor e no fuso do banco
+  const turnos = useMemo(() => turnosDaCasa(prefs), [prefs]);
+  const agora = relogioDeRecife(agoraConfiavel(confirmacao?.desvioMs));
+  const hojeDeTrabalho = diaDeTrabalho(agora, turnos);
+
+  // { id } de um botão, ou { id: 'livre', de, ate } das datas escolhidas. As
+  // datas do botão saem daqui a cada desenho: às 5h o "Hoje" já é o dia novo.
+  const [periodo, setPeriodo] = useState({ id: 'hoje' });
+  const botao = PERIODOS.find(p => p.id === periodo.id);
+  const de = botao ? botao.de(hojeDeTrabalho) : periodo.de;
+  const ate = botao ? botao.ate(hojeDeTrabalho) : periodo.ate;
+  const problema = problemaDoPeriodo(de, ate);
   const [visao, setVisao] = useState('item');
-  const [linhas, setLinhas] = useState(null);
   const [fora, setFora] = useState([]);
-  const [erro, setErro] = useState('');
   const [recarga, setRecarga] = useState(0);
   const [corrigindo, setCorrigindo] = useState(null);
+  const [apagando, setApagando] = useState(false);
 
-  const escolherPeriodo = (p) => { setPeriodo(p.id); setDe(p.de()); setAte(p.ate()); };
-
+  // ⚠️ A RESPOSTA FICA PRESA AO PERÍODO QUE A PEDIU (22/12/2026), como no
+  // relatório de etiquetas: com a internet lenta, os 480 registros do mês
+  // apareciam — e iam para a planilha — com o título de "Hoje".
+  const chave = `${onde.demo}|${onde.restaurante}|${de}|${ate}`;
+  const [resposta, setResposta] = useState({ chave: '', recarga: 0, linhas: [], erro: '' });
   useEffect(() => {
+    if (problema) return undefined;
     let vivo = true;
-    listarDescartes(onde, de, ate)
-      .then(l => { if (vivo) { setLinhas(l); setErro(''); } })
-      .catch(e => { if (vivo) { setLinhas([]); setErro(e.message); } });
+    const fim = (linhas, erro) => { if (vivo) setResposta({ chave, recarga, linhas, erro }); };
+    // um dia a mais: a madrugada seguinte ainda é do último dia
+    listarDescartes(onde, de, addDias(ate, 1)).then(l => fim(l, ''), e => fim([], e.message));
     return () => { vivo = false; };
-  }, [onde, de, ate, recarga]);
+  }, [problema, onde, de, ate, chave, recarga]);
+  const linhas = !problema && resposta.chave === chave ? resposta.linhas : null;
+  const esperando = !problema && !linhas; // nada deste período na tela ainda
+  // recarregar o MESMO período (depois de corrigir ou apagar) não esvazia a tela
+  const carregando = esperando || (!problema && resposta.recarga !== recarga);
+  const erro = problema || (linhas ? resposta.erro : '');
+
   // os itens registrados fora da lista nos últimos 30 dias, para cadastrar
   useEffect(() => {
     let vivo = true;
-    listarDescartes(onde, somarDias(hoje(), -29), hoje())
+    listarDescartes(onde, addDias(hojeDeTrabalho, -29), addDias(hojeDeTrabalho, 1))
       .then(l => { if (vivo) setFora(l); }).catch(() => {});
     return () => { vivo = false; };
-  }, [onde, recarga]);
+  }, [onde, hojeDeTrabalho, recarga]);
 
-  const regs = useMemo(() => linhas || [], [linhas]);
+  const regs = useMemo(() => dosDiasDeTrabalho(linhas, { de, ate }, turnos), [linhas, de, ate, turnos]);
   const porItem = useMemo(() => somarPorItem(regs, produtos), [regs, produtos]);
   const porGrupo = useMemo(() => somarPorGrupo(regs, produtos), [regs, produtos]);
   const porMotivo = useMemo(() => somarPorMotivo(regs), [regs]);
-  const turnos = useMemo(() => turnosDaCasa(prefs), [prefs]);
   const porTurno = useMemo(() => somarPorTurno(regs, turnos), [regs, turnos]);
   const porPessoa = useMemo(() => somarPorPessoa(regs), [regs]);
   const paraCadastrar = useMemo(() => itensForaDaLista(fora, produtos), [fora, produtos]);
@@ -119,16 +139,24 @@ export default function RelatorioDesperdicio() {
     try { await apagarDescarte(onde, l.id); toast('Registro apagado.', 'sucesso'); setRecarga(n => n + 1); }
     catch (e) { toast(e.message, 'erro'); }
   };
+  // ⚠️ SAI EXATAMENTE O QUE ESTÁ NA TELA (22/12/2026): a lista mostrada vai
+  // inteira para o apagar, e não as datas — ver apagarDescartesDaTela
   const apagarPeriodo = async () => {
-    if (!regs.length) return;
+    if (!regs.length || carregando || apagando) return;
+    const um = regs.length === 1;
+    const madrugada = regs.some(l => l.dia > ate) ? ', com a madrugada seguinte,' : '';
     const ok = await confirm({
       titulo: 'Apagar todos deste período?',
-      mensagem: `Os ${regs.length} registros de ${periodoTxt} somem de vez do relatório e do banco. Não tem volta.`,
+      mensagem: `${um ? 'O registro' : `Os ${regs.length} registros`} de ${periodoTxt}${madrugada} ${um ? 'some' : 'somem'} de vez do relatório e do banco. Não tem volta.`,
       perigo: true, confirmar: 'Apagar todos',
     });
     if (!ok) return;
-    try { const n = await apagarDescartesDoPeriodo(onde, de, ate); toast(`${n} registros apagados.`, 'sucesso'); setRecarga(x => x + 1); }
-    catch (e) { toast(e.message, 'erro'); }
+    setApagando(true);
+    const r = await apagarDescartesDaTela(onde, regs, { de, ate, hoje: agora.dia });
+    setApagando(false);
+    if (r.erro) toast(`Apagados: ${r.apagados} de ${regs.length}. ${r.erro}`, 'erro', { duracao: 10000 });
+    else toast(`${plural(r.apagados, 'registro apagado', 'registros apagados')}.`, 'sucesso');
+    setRecarga(n => n + 1);
   };
 
   return (
@@ -140,16 +168,16 @@ export default function RelatorioDesperdicio() {
         <div className="flex flex-wrap items-center gap-2 print:hidden">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Período">
             {PERIODOS.map(p => (
-              <button key={p.id} type="button" onClick={() => escolherPeriodo(p)} aria-pressed={periodo === p.id} className={botaoFiltro(periodo === p.id)}>{p.rotulo}</button>
+              <button key={p.id} type="button" onClick={() => setPeriodo({ id: p.id })} aria-pressed={periodo.id === p.id} className={botaoFiltro(periodo.id === p.id)}>{p.rotulo}</button>
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-2 md:ml-auto">
             <label className="text-sm text-polo-tinta">De
-              <input type="date" value={de} onChange={e => { setPeriodo('livre'); setDe(e.target.value); }}
+              <input type="date" value={de} onChange={e => setPeriodo({ id: 'livre', de: e.target.value, ate })}
                 className="ml-2 min-h-11 rounded-xl border-2 border-polo-linha px-2 text-polo-navy" />
             </label>
             <label className="text-sm text-polo-tinta">até
-              <input type="date" value={ate} onChange={e => { setPeriodo('livre'); setAte(e.target.value); }}
+              <input type="date" value={ate} onChange={e => setPeriodo({ id: 'livre', de, ate: e.target.value })}
                 className="ml-2 min-h-11 rounded-xl border-2 border-polo-linha px-2 text-polo-navy" />
             </label>
           </div>
@@ -174,10 +202,10 @@ export default function RelatorioDesperdicio() {
         )}
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-          <Resumo rotulo="Total descartado" valor={fmtPeso(t.kg)} extra={t.unid ? `+ ${fmtQtd(t.unid, 'unid')}` : ''} />
-          <Resumo rotulo="Registros" valor={linhas ? String(t.registros) : '…'} />
-          <Resumo rotulo="Item que mais saiu" valor={porItem[0]?.item || '—'} extra={porItem[0] ? fmtSoma(porItem[0].total, porItem[0].unidade) : ''} />
-          <Resumo rotulo="Motivo mais comum" valor={porMotivo[0]?.motivo || '—'} extra={porMotivo[0] ? fmtPeso(porMotivo[0].total) : ''} />
+          <Resumo rotulo="Total descartado" valor={esperando ? '…' : fmtPeso(t.kg)} extra={t.unid ? `+ ${fmtQtd(t.unid, 'unid')}` : ''} />
+          <Resumo rotulo="Registros" valor={esperando ? '…' : String(t.registros)} />
+          <Resumo rotulo="Item que mais saiu" valor={esperando ? '…' : porItem[0]?.item || '—'} extra={porItem[0] ? fmtSoma(porItem[0].total, porItem[0].unidade) : ''} />
+          <Resumo rotulo="Motivo mais comum" valor={esperando ? '…' : porMotivo[0]?.motivo || '—'} extra={porMotivo[0] ? fmtPeso(porMotivo[0].total) : ''} />
         </div>
 
         <div className="grid grid-cols-3 md:grid-cols-6 gap-1 p-1.5 bg-white border-2 border-polo-linha rounded-2xl print:hidden" role="group" aria-label="Como ver">
@@ -198,8 +226,8 @@ export default function RelatorioDesperdicio() {
         {erro && <Aviso tom="erro">{erro}</Aviso>}
 
         <ul className="bg-white rounded-2xl border-2 border-polo-linha divide-y divide-polo-linha/60">
-          {linhas === null && <li className="p-4 text-sm text-gray-600">Carregando…</li>}
-          {linhas !== null && !regs.length && !erro && <li className="p-4 text-sm text-gray-600">Nenhum descarte neste período.</li>}
+          {esperando && <li className="p-4 text-sm text-gray-600">Carregando…</li>}
+          {!esperando && !regs.length && !erro && <li className="p-4 text-sm text-gray-600">Nenhum descarte neste período.</li>}
           {visao === 'item' && porItem.map(g => (
             <LinhaComBarra key={`${g.item}|${g.unidade}`} rotulo={g.item} texto={fmtSoma(g.total, g.unidade)}
               fracao={g.total / (maximoDe(porItem.filter(x => x.unidade === g.unidade), x => x.total) || 1)}
@@ -228,7 +256,7 @@ export default function RelatorioDesperdicio() {
                   {l.item_nome} · <span className="font-black">{fmtQtd(l.quantidade, l.unidade)}</span>
                 </p>
                 <p className="text-xs text-gray-600 mt-0.5">
-                  {fmtData(l.dia)} {l.hora} · {l.turno || 'sem turno'} · {l.motivo}{l.responsavel ? ` · ${l.responsavel}` : ''}
+                  {fmtData(l.dia)} {l.hora} · {turnoDaLinha(l, turnos)} · {l.motivo}{l.responsavel ? ` · ${l.responsavel}` : ''}
                 </p>
                 {mudancaDoRegistro(l) && (
                   <p className="text-xs text-polo-navy mt-1">
@@ -251,15 +279,15 @@ export default function RelatorioDesperdicio() {
           ))}
         </ul>
         <div className="flex flex-wrap gap-2 print:hidden">
-          <button type="button" onClick={() => window.print()} className="min-h-11 px-4 rounded-xl border-2 border-polo-linha bg-white text-polo-navy font-bold text-sm inline-flex items-center gap-2">
+          <button type="button" onClick={() => window.print()} disabled={carregando} className="min-h-11 px-4 rounded-xl border-2 border-polo-linha bg-white text-polo-navy font-bold text-sm inline-flex items-center gap-2 disabled:opacity-60">
             <Icon name="impressora" size={18} />Imprimir
           </button>
-          <button type="button" onClick={baixarPlanilha} disabled={!regs.length} className="min-h-11 px-4 rounded-xl border-2 border-polo-linha bg-white text-polo-navy font-bold text-sm inline-flex items-center gap-2 disabled:opacity-60">
+          <button type="button" onClick={baixarPlanilha} disabled={carregando || !regs.length} className="min-h-11 px-4 rounded-xl border-2 border-polo-linha bg-white text-polo-navy font-bold text-sm inline-flex items-center gap-2 disabled:opacity-60">
             <Icon name="relatorio" size={18} />Baixar planilha
           </button>
-          {podeMexer && regs.length > 0 && (
-            <button type="button" onClick={apagarPeriodo} className="min-h-11 px-4 rounded-xl border-2 border-perigo/40 bg-white text-perigo font-bold text-sm inline-flex items-center gap-2 md:ml-auto">
-              <Icon name="apagar" size={18} />Apagar todos deste período
+          {podeMexer && (esperando || regs.length > 0) && (
+            <button type="button" onClick={apagarPeriodo} disabled={carregando || apagando} className="min-h-11 px-4 rounded-xl border-2 border-perigo/40 bg-white text-perigo font-bold text-sm inline-flex items-center gap-2 md:ml-auto disabled:opacity-60">
+              <Icon name="apagar" size={18} />{apagando ? 'Apagando…' : 'Apagar todos deste período'}
             </button>
           )}
         </div>
@@ -279,6 +307,13 @@ const Resumo = ({ rotulo, valor, extra }) => (
     {extra && <p className="text-xs text-polo-tinta">{extra}</p>}
   </div>
 );
+
+// o turno na linha; o de depois da meia-noite diz de que noite ele é ("Noite de 20/12")
+function turnoDaLinha(l, turnos) {
+  if (!l.turno) return 'sem turno';
+  const dia = diaDeTrabalho(l, turnos);
+  return dia === l.dia ? l.turno : `${l.turno} de ${fmtData(dia).slice(0, 5)}`;
+}
 
 // ── as barras das somas (redesign, 26/11/2026) ─────────────────────────
 const maximoDe = (lista, valor) => Math.max(0, ...lista.map(valor));
@@ -310,7 +345,8 @@ function JanelaCorrigir({ registro, aoFechar, aoSalvar, onde }) {
   const { produtos, prefs } = useApp();
   const { toast } = useUI();
   const id = useId();
-  const [nome, setNome] = useState(registro.item_nome);
+  // o nome de HOJE do item: corrigir só a quantidade não o desliga do cadastro
+  const [nome, setNome] = useState(() => nomeDeHoje(registro, produtos));
   // ⚠️ peso como na balança, só kg e unid (24/11/2026): o registro em g abre em kg
   const [qtd, setQtd] = useState(String(registro.unidade === 'g' ? Number(registro.quantidade) / 1000 : registro.quantidade));
   const [unidade, setUnidade] = useState(registro.unidade === 'unid' ? 'unid' : 'kg');
@@ -323,10 +359,9 @@ function JanelaCorrigir({ registro, aoFechar, aoSalvar, onde }) {
   const salvar = async () => {
     const quantidade = Number(String(qtd).replace(',', '.')) || 0;
     try { conferirDescarte({ itemNome: nome, quantidade, unidade, motivo }); } catch (e) { setErro(e.message); return; }
-    const item = ativos.find(p => (p.nome || '').trim().toLowerCase() === nome.trim().toLowerCase());
     setSalvando(true);
     try {
-      await corrigirDescarte(onde, { id: registro.id, item_id: item?.id || null, item_nome: item?.nome || nome.trim(), quantidade, unidade, motivo: motivo.trim() });
+      await corrigirDescarte(onde, { id: registro.id, ...itemDaCorrecao(registro, nome, produtos), quantidade, unidade, motivo: motivo.trim() });
       toast('Registro corrigido.', 'sucesso');
       aoSalvar();
     } catch (e) { setErro(e.message); setSalvando(false); }

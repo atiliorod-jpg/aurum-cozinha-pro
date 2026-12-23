@@ -79,8 +79,11 @@ describe('quem sai: 60 dias de uso da cozinha sem entrar', () => {
   });
 
   it('⚠️ FÉRIAS: 70 dias sem ninguém usar o app não apagam ninguém', () => {
-    let doc = usarDias({}, 0, 9, 'Maria');      // Maria trabalhou 10 dias
-    doc = usarDias(doc, 0, 9, 'João');
+    // os dois trabalharam os mesmos 10 dias. ⚠️ DIA A DIA (22/12/2026): marcar os
+    // 10 da Maria e depois voltar ao primeiro do João era andar para trás, e data
+    // mais de 1 dia à frente de hoje agora é limpa (veio de aparelho adiantado)
+    let doc = {};
+    for (let n = 0; n <= 9; n++) doc = usarDias(usarDias(doc, n, n, 'Maria'), n, n, 'João');
     // ... 70 dias de cozinha fechada: ninguém entra ...
     doc = marcarUso(doc, 'João', dia(80));      // na volta, João entra primeiro
     expect(diasSemEntrar(doc, 'Maria')).toBe(1);
