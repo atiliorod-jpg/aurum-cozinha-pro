@@ -241,12 +241,16 @@ export default function Itens() {
       // Id estável quando vem da biblioteca: assim "remover e adicionar de
       // novo" REATIVA o item em vez de criar um gêmeo invisível (remover aqui
       // é desativar, não apagar).
-      if (form.origemBiblioteca) {
-        const id = `bib_${form.origemBiblioteca}`;
-        const existente = produtos.find(p => p.id === id);
-        if (existente) setProdutos(produtos.map(p => p.id === id ? { ...p, ...dados, ativo: true } : p));
-        else setProdutos([...produtos, { ...dados, id }]);
+      const id = form.origemBiblioteca && `bib_${form.origemBiblioteca}`;
+      const existente = id && produtos.find(p => p.id === id);
+      if (existente?.ativo === false) {
+        setProdutos(produtos.map(p => p.id === id ? { ...p, ...dados, ativo: true } : p));
+      } else if (id && !existente) {
+        setProdutos([...produtos, { ...dados, id }]);
       } else {
+        // ⚠️ O MESMO PRONTO DUAS VEZES, com nomes da casa ("Molho da pizza" e
+        // "Molho do bar"), são DOIS itens: o segundo sobrescrevia o primeiro, com
+        // os prazos dele, e a tela dizia "cadastrado" (23/12/2026).
         // ⚠️ Item criado do zero: o id vem do nome, e nome REPETE. Sem o
         // sufixo, cadastrar "Molho" duas vezes gerava o mesmo id e o segundo
         // SOBRESCREVIA o primeiro em silêncio — a pessoa via "cadastrado" e o
@@ -267,7 +271,7 @@ export default function Itens() {
       perigo: true, confirmar: 'Remover',
     });
     if (!ok) return;
-    setProdutos(produtos.map(x => x.id === p.id ? { ...x, ativo: false } : x));
+    setProdutos(agora => agora.map(x => x.id === p.id ? { ...x, ativo: false } : x));
     toast(`"${p.nome}" removido.`, 'sucesso');
     setEditando(null);
   };

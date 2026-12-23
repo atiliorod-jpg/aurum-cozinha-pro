@@ -24,7 +24,8 @@ export default function OrganizarGrupos({ produtos, setProdutos, categorias, set
   // (veio de planilha antiga, cópia de segurança...). Sem eles aqui, um grupo
   // visível nas listas não teria onde ser renomeado ou apagado.
   const usados = [...new Set(produtos.filter(p => p.ativo !== false).flatMap(gruposDoProduto))];
-  const lista = [...categorias, ...usados.filter(g => !categorias.includes(g)).sort()];
+  const completa = (cats) => [...cats, ...usados.filter(g => !cats.includes(g)).sort()];
+  const lista = completa(categorias);
 
   const criar = () => {
     const nome = nomeDeGrupo(novo);
@@ -45,11 +46,12 @@ export default function OrganizarGrupos({ produtos, setProdutos, categorias, set
   };
 
   const remover = async (g) => {
-    const r = removerGrupo(produtos, lista, g);
-    if (r.presos.length) {
-      toast(`${plural(r.presos.length, 'item só está', 'itens só estão')} no grupo "${g}". Marque outro grupo neles antes.`, 'aviso');
-      return;
-    }
+    // devolve true se algum item só está nele (e avisa)
+    const temPresos = ({ presos }) => {
+      if (presos.length) toast(`${plural(presos.length, 'item só está', 'itens só estão')} no grupo "${g}". Marque outro grupo neles antes.`, 'aviso');
+      return presos.length > 0;
+    };
+    if (temPresos(removerGrupo(produtos, lista, g))) return;
     const n = itensNoGrupo(produtos, g);
     const ok = await confirm({
       titulo: `Remover o grupo "${g}"?`,
@@ -59,8 +61,12 @@ export default function OrganizarGrupos({ produtos, setProdutos, categorias, set
       perigo: true, confirmar: 'Remover',
     });
     if (!ok) return;
-    if (n) setProdutos(r.produtos);
-    setCategorias(r.categorias);
+    // ⚠️ de novo, nas listas de AGORA: outro aparelho pode ter mudado um item
+    // enquanto a pergunta estava aberta
+    let r;
+    setProdutos(agora => { r = removerGrupo(agora, [], g); return r.produtos || agora; });
+    if (temPresos(r)) return;
+    setCategorias(agora => completa(agora).filter(c => c !== g));
     toast(`Grupo "${g}" removido.`, 'sucesso');
   };
 

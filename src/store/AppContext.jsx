@@ -614,6 +614,10 @@ export function AppProvider({ children }) {
   // como as telas sempre mandaram; daqui sai a diferença para o que está na
   // tela, e é ela que sobe. A cópia inteira apagava o que outro aparelho tinha
   // salvado enquanto este estava sem internet.
+  // ⚠️ DEPOIS DE UMA PERGUNTA NA TELA, MANDE UMA FUNÇÃO (23/12/2026):
+  // `setProdutos(agora => agora.filter(…))`. A lista que a tela tinha quando a
+  // pergunta abriu já é velha quando a pessoa responde, e o que outro aparelho
+  // acrescentou nesse meio-tempo saía daqui como "apagado".
   const persistCatalogo = useCallback((nome, setRaw, valor) => {
     const chave = chaveDoDoc(nome);
     // suporte: só leitura — e custos, estoques e permissões o banco não aceita
@@ -621,7 +625,7 @@ export function AppProvider({ children }) {
     if (soLeituraRef.current || (emSuporteRef.current && esperaAAdministracao(chave))) { avisaBloqueioLeitura(); return; }
     const r = ridRef.current;
     const antes = dadosRef.current[NOME_NA_TELA[nome] || nome];
-    const dif = diferenca(antes, valor, opcoesDaDiferenca(chave));
+    const dif = diferenca(antes, typeof valor === 'function' ? valor(antes) : valor, opcoesDaDiferenca(chave));
     if (!dif) return;
     cacheSet(r, chave, aplicarDiferenca(cacheGet(r, chave, antes), dif));
     setRaw(prev => aplicarDiferenca(prev, dif));
@@ -782,7 +786,10 @@ export function AppProvider({ children }) {
     cacheSet(r, 'prefs', { ...cacheGet(r, 'prefs', soRestaurante(naTela)), ...daConta });
     if (nuvemDe(r)) outboxAdd(r, { kind: 'prefs', op: 'mesclar', payload: { patch: daConta } });
   }, []);
-  const setPref = useCallback((chave, valor) => setPrefs({ [chave]: valor }), [setPrefs]);
+  // `valor` também pode ser uma função, como nas listas (ver persistCatalogo)
+  const setPref = useCallback((chave, valor) => setPrefs({
+    [chave]: typeof valor === 'function' ? valor(dadosRef.current.prefs[chave]) : valor,
+  }), [setPrefs]);
 
   const addPessoa = useCallback((nome) => {
     const n = (nome || '').trim();

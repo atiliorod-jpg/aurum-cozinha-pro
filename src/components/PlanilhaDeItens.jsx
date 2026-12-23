@@ -79,16 +79,20 @@ export default function PlanilhaDeItens({ soEtiq, aoFechar }) {
           confirmar: 'Importar',
         });
         if (!ok) return;
-        const r = mesclarItens(produtos, itens, {
-          armazenamentoPadrao: armazenamentos[0]?.id || 'congelado',
-          grupoPadrao: categorias[0] || 'OUTROS',
-          comEstoque,
-          abertoPorPadrao: temRecurso(modulo, 'etiquetaDeAbertura'),
-        });
         // todos os grupos da planilha entram na lista da casa, não só o principal
-        const novas = [...new Set(itens.flatMap(i => i.grupos || [i.categoria]).filter(c => c && !categorias.includes(c)))];
-        if (novas.length) setCategorias([...categorias, ...novas]);
-        setProdutos(r.produtos);
+        const grupos = [...new Set(itens.flatMap(i => i.grupos || [i.categoria]).filter(Boolean))];
+        setCategorias(agora => [...agora, ...grupos.filter(c => !agora.includes(c))]);
+        // ⚠️ mescla na lista de AGORA: a leitura e a pergunta levam tempo
+        let r;
+        setProdutos(agora => {
+          r = mesclarItens(agora, itens, {
+            armazenamentoPadrao: armazenamentos[0]?.id || 'congelado',
+            grupoPadrao: categorias[0] || 'OUTROS',
+            comEstoque,
+            abertoPorPadrao: temRecurso(modulo, 'etiquetaDeAbertura'),
+          });
+          return r.produtos;
+        });
         logAudit('importou planilha de itens', `${r.criados} novos, ${r.atualizados} atualizados`);
         toast(`Planilha importada: ${plural(r.criados, 'novo', 'novos')}, ${plural(r.atualizados, 'atualizado', 'atualizados')}.`, 'sucesso');
         aoFechar();

@@ -109,7 +109,7 @@ export function CartaoDestinosSaida() {
       tituloRemover="Remover destino"
       mensagemRemover={nome => `Remover "${nome}"? Saídas antigas não mudam.`}
       onRemover={item => {
-        setLocais(locais.filter(x => x.id !== item.ref.id));
+        setLocais(agora => agora.filter(x => x.id !== item.ref.id));
         logAudit('removeu destino de saída', item.ref.nome);
         toast('Destino removido.', 'sucesso');
       }}
@@ -152,7 +152,7 @@ export function CartaoDestinosApara() {
       tituloRemover="Remover destino"
       mensagemRemover={nome => `Remover "${nome}"? Registros antigos não mudam.`}
       onRemover={item => {
-        setDestinos(destinos.filter(x => x.cod !== item.ref.cod));
+        setDestinos(agora => agora.filter(x => x.cod !== item.ref.cod));
         logAudit('removeu destino de apara', item.ref.label);
         toast('Destino removido.', 'sucesso');
       }}
@@ -427,7 +427,7 @@ export function CartaoReceitas() {
   const excluir = async (r) => {
     const ok = await confirm({ titulo: 'Excluir receita', mensagem: `Excluir "${r.nome}"?`, perigo: true, confirmar: 'Excluir' });
     if (!ok) return;
-    setProducoes(producoes.filter(x => x.id !== r.id));
+    setProducoes(agora => agora.filter(x => x.id !== r.id));
     logAudit('excluiu receita de produção', r.nome);
     toast('Receita excluída.', 'sucesso');
   };

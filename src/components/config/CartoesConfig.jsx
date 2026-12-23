@@ -123,7 +123,7 @@ export function CartaoArmazenamentos({ prefs, setPref, toast, confirm }) {
       perigo: true, confirmar: 'Remover',
     });
     if (!ok) return;
-    salvar(lista.filter(x => x.id !== a.id));
+    setPref('armazenamentos', agora => listarArmazenamentos({ armazenamentos: agora }).filter(x => x.id !== a.id));
     toast(`"${a.nome}" removido.`, 'sucesso');
   };
 
@@ -216,7 +216,8 @@ export function CartaoEstados({ prefs, setPref, toast, confirm }) {
   // ⚠️ A lista CRUA, com nome vazio e tudo: `listarEstados` esconde o estado
   // sem nome, e apagar o nome para reescrever faria o campo sumir da tela no
   // meio da digitação. Quem imprime lê pelo listarEstados, que filtra.
-  const lista = Array.isArray(prefs?.estadosConservacao) ? prefs.estadosConservacao : listarEstados(prefs);
+  const crua = (estados) => (Array.isArray(estados) ? estados : listarEstados());
+  const lista = crua(prefs?.estadosConservacao);
   const salvar = (nova) => setPref('estadosConservacao', nova);
   const editar = (id, nome) => salvar(lista.map(e => (e.id === id ? { ...e, nome } : e)));
 
@@ -239,7 +240,7 @@ export function CartaoEstados({ prefs, setPref, toast, confirm }) {
       perigo: true, confirmar: 'Remover',
     });
     if (!ok) return;
-    salvar(lista.filter(x => x.id !== e.id));
+    setPref('estadosConservacao', agora => crua(agora).filter(x => x.id !== e.id));
     toast(`"${e.nome}" removido.`, 'sucesso');
   };
 

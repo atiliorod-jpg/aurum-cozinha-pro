@@ -88,7 +88,7 @@ export default function Estoques() {
       confirmar: 'Arquivar',
     });
     if (!ok) return;
-    setEstoquesDoc(salvarEstoque(estoquesDoc, { id: e.id, arquivado: true }));
+    setEstoquesDoc(agora => salvarEstoque(agora, { id: e.id, arquivado: true }));
     toast('Cozinha arquivada.', 'sucesso');
   };
 
@@ -108,7 +108,7 @@ export default function Estoques() {
       confirmar: 'Parar de usar',
     });
     if (!ok) return;
-    setEstoquesDoc(salvarEstoque(estoquesDoc, { id: e.id, estabelecimento: '' }));
+    setEstoquesDoc(agora => salvarEstoque(agora, { id: e.id, estabelecimento: '' }));
     toast('Pronto. A etiqueta sai com o nome da conta.', 'sucesso');
   };
 
@@ -157,9 +157,9 @@ export default function Estoques() {
                         </label>
                         <div className="flex gap-2 pt-1">
                           <button onClick={() => salvarNome(e)}
-                            className="flex-1 bg-polo-navy text-polo-gold font-bold rounded-lg py-2 text-sm">Salvar</button>
+                            className="flex-1 bg-polo-navy text-polo-gold font-bold rounded-lg min-h-11 text-sm">Salvar</button>
                           <button onClick={() => setEditando(null)}
-                            className="px-3 text-sm text-gray-500">Cancelar</button>
+                            className="px-3 min-h-11 text-sm text-gray-600">Cancelar</button>
                         </div>
                       </div>
                     ) : (
@@ -181,9 +181,9 @@ export default function Estoques() {
                           )}
                           {!fixa && !g.arquivada && (e.arquivado
                             ? <button onClick={() => desarquivar(e)}
-                                className="text-xs font-semibold text-green-700 px-2 py-1 rounded hover:bg-green-50 flex-shrink-0">Reativar</button>
+                                className="text-sm font-semibold text-green-700 px-2 min-h-12 rounded-xl hover:bg-green-50 flex-shrink-0">Reativar</button>
                             : <button onClick={() => arquivar(e)}
-                                className="text-xs font-semibold text-gray-500 px-2 py-1 rounded hover:bg-gray-50 flex-shrink-0">Arquivar</button>)}
+                                className="text-sm font-semibold text-gray-600 px-2 min-h-12 rounded-xl hover:bg-gray-50 flex-shrink-0">Arquivar</button>)}
                         </div>
                         {e.estabelecimento && (
                           <div className="bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
@@ -191,7 +191,7 @@ export default function Estoques() {
                               Etiqueta sai como <strong>{e.estabelecimento}</strong> (nome antigo), com o CNPJ da conta.
                             </p>
                             <button onClick={() => pararNomeAntigo(e)}
-                              className="text-xs font-semibold text-amber-900 underline underline-offset-2 flex-shrink-0">parar de usar</button>
+                              className="text-xs font-semibold text-amber-900 underline underline-offset-2 min-h-11 px-1 flex-shrink-0">parar de usar</button>
                           </div>
                         )}
                       </div>
@@ -207,7 +207,7 @@ export default function Estoques() {
                     {MODULOS.map(m => (
                       <button key={m.id} onClick={() => setCriando(c => ({ ...c, tipo: m.id }))}
                         aria-pressed={criando.tipo === m.id}
-                        className={`flex-1 text-xs font-bold py-2 rounded-lg border
+                        className={`flex-1 text-xs font-bold min-h-11 rounded-lg border
                           ${criando.tipo === m.id ? 'bg-polo-navy text-polo-gold border-polo-navy' : 'bg-white text-gray-600 border-gray-200'}`}>
                         {m.label}
                       </button>
@@ -218,10 +218,10 @@ export default function Estoques() {
                     onChange={e => setNomeNovo(e.target.value)} />
                   <div className="flex gap-2">
                     <button onClick={criar} disabled={!nomeNovo.trim()}
-                      className="flex-1 bg-polo-navy text-polo-gold font-bold rounded-lg py-2 text-sm disabled:opacity-40">
+                      className="flex-1 bg-polo-navy text-polo-gold font-bold rounded-lg min-h-11 text-sm disabled:opacity-40">
                       Criar cozinha
                     </button>
-                    <button onClick={() => setCriando(null)} className="px-3 text-sm text-gray-500">Cancelar</button>
+                    <button onClick={() => setCriando(null)} className="px-3 min-h-11 text-sm text-gray-600">Cancelar</button>
                   </div>
                 </div>
               ) : (
