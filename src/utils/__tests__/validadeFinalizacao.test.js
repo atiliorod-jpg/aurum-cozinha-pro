@@ -129,7 +129,8 @@ describe('erros antigos que apareceram no caminho', () => {
 
   it('importar a cópia de segurança MESCLA as preferências (antes apagava as da conta)', () => {
     const app = ler('../../store/AppContext.jsx');
-    expect(app).toMatch(/if \(Object\.keys\(limpo\)\.length\) setPrefs\(limpo\);/);
+    // o que volta de fato: store/__tests__/copiaDeSeguranca.test.jsx
+    expect(app).toMatch(/if \(Object\.keys\(patch\)\.length\) setPrefs\(patch\);/);
     expect(app).not.toMatch(/cat\('prefs', setPrefsRaw, limpo\)/);
   });
 

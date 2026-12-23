@@ -228,7 +228,7 @@ describe('as travas no código', () => {
   it('as portas: /ler e /q/CÓDIGO no Pro, Validades com "Dar baixa", câmera nativa ou jsQR', () => {
     const app2 = ler('../../App.jsx');
     expect(app2).toMatch(/<Route path="\/q\/:codigo" element=\{<LerEtiquetas \/>\} \/>/);
-    expect(ler('../../components/LeitorQR.jsx')).toMatch(/await import\('jsqr'\)/);
+    expect(ler('../../components/LeitorQR.jsx')).toMatch(/await baixarParte\(\(\) => import\('jsqr'\)/);
     expect(ler('../../pages/Validades.jsx')).toMatch(/Dar baixa/);
   });
 });

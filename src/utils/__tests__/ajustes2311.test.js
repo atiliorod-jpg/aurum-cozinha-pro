@@ -135,7 +135,7 @@ describe('o AppContext usa a subida por chave', () => {
   // o comportamento (dois aparelhos, sem internet, na volta) está em
   // store/__tests__/AppContext.test.jsx
   it('setPref e setPrefs mandam só o que mudou — nunca o documento de prefs inteiro', () => {
-    expect(app).toMatch(/const setPref = useCallback\(\(chave, valor\) => setPrefs\(\{ \[chave\]: valor \}\), \[setPrefs\]\);/);
+    expect(app).toMatch(/const setPref = useCallback\(\(chave, valor\) => setPrefs\(\{\s+\[chave\]: typeof valor === 'function' \? valor\(dadosRef\.current\.prefs\[chave\]\) : valor,\s+\}\), \[setPrefs\]\);/);
     expect(app).toMatch(/outboxAdd\(r, \{ kind: 'prefs', op: 'mesclar', payload: \{ patch: daConta \} \}\)/);
     // gravar por cima, sem olhar a versão (-1), não existe mais para documento nenhum
     expect(app).not.toMatch(/p_versao: -1/);
