@@ -184,6 +184,44 @@ O nome impresso vem do **estoque** (opcional) com queda para o da conta.
 
 ---
 
+## Onde paramos (23/12/2026) — 4ª AUDITORIA, SEGUNDA PARTE: tudo o que era defeito está no ar
+
+Commits `f58c982` a `4f3c128`. 1.936 testes e 122 cenários do robô. O relatório final é o
+mesmo arquivo local (`AUDITORIA_GERAL_2026-12-21.md`, fora do repositório): lá estão os
+**7 pacotes que esperam a resposta do dono** (banco, permissões, cobrança, fila no
+servidor, limpeza, servidor pago, Termos 1.5) e o plano por fases. **Nada deles foi
+aplicado, e nenhuma migração nova foi criada.**
+
+**A fila de envio foi refeita.** Antes de mexer, leia nesta ordem:
+- `src/lib/cache.js` (`_outbox`) → `src/lib/filaDeEnvio.js` (a ordem e o fim da rodada) →
+  `src/lib/envioDosItens.js` (o pedido de cada tipo) → `src/utils/outbox.js` (o que conta
+  como tentativa).
+- Falta de internet, 402 e servidor fora do ar **não contam** como tentativa. O 500 conta,
+  mas segura a fila nas duas primeiras vezes, para não trocar a ordem.
+- Itens, equipe, custos e preferências sobem **só com a diferença** (`docsNaFila.js`,
+  `prefsDaConta.js`). ⚠️ `setProdutos`, `setPref` e companhia aceitam função: depois de
+  qualquer `await` (pergunta, leitura de arquivo), grave a partir da lista de AGORA.
+- Mudança recusada de vez (`_morto`) leva a `_versao` do documento: some da tela quando
+  outro aparelho grava por cima.
+- Testes: `src/store/__tests__/fila2312`, `filaSorteio2312` (gestos sorteados; a semente
+  que falha repete com `SEMENTE_DE`/`SEMENTE_ATE`) e `servidorDeMentira.js`.
+
+**Outras peças novas:**
+- `Dialogo.jsx`: o Voltar do Android fecha a janela de cima (um passo a mais no
+  histórico, no mesmo endereço). ⚠️ Nada de `history.back()` ao fechar.
+- `src/lib/buscaDoServidor.js`: servidor fora do ar não derruba o login.
+- `prazoInicialDaEtiqueta` é a ÚNICA conta do prazo; a tela, a prévia e o papel usam ela.
+- `mesmaPalavra` (`utils/busca.js`): plural na busca digitada, plural e gênero na voz.
+- O painel da Aurum relê a conta antes de gravar e se atualiza a cada minuto.
+- `src/__tests__/appInteiro2312.test.jsx`: o app inteiro com servidor HTTP de mentira.
+
+**⚠️ Armadilhas desta rodada:**
+- **O GitHub roda os testes em UTC.** Antes de publicar, rode `TZ=UTC npx vitest run`.
+  Teste que depende do dia usa `vi.stubEnv('TZ', 'America/Recife')`.
+- **Confira a publicação pelo `gh run view <id> --json conclusion`**, não pelo fim do
+  comando: em 23/12 uma publicação falhou e foi dada como boa.
+- Pasta de trabalho com `node_modules` por junção: apague a junção antes da pasta.
+
 ## Onde paramos (21/12/2026) — 4ª AUDITORIA GERAL (segurança, permissões, Termos/LGPD, painel)
 
 Commits `70cdd9a` e `9755be6`, publicados. O relatório completo
