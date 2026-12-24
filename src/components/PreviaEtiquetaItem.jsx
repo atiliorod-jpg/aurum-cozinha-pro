@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useApp } from '../store/AppContext';
 import { useAuth } from '../store/AuthContext';
 import { EtiquetaLabel } from './EtiquetaPrint';
-import { montarCamposEtiqueta, configEtiqueta, prazoInicialDaEtiqueta, saidaSemPrazo } from '../utils/etiquetas';
+import { montarCamposEtiqueta, configEtiqueta, prazoInicialDaEtiqueta, saidaSemPrazo, valeAEmbalagem } from '../utils/etiquetas';
 import { dadosDaEtiqueta } from '../utils/unidades';
 import { acharArmazenamento, nomeDoArmazenamento } from '../utils/armazenamento';
 import { listarEstados, normalizarMetodo, temPrazo } from '../utils/metodos';
@@ -36,7 +36,9 @@ export default function PreviaEtiquetaItem({ item, metodo, estabelecimentoConta,
   const hora = fmtHora();
   // a mesma conta da janela de imprimir: o produto aberto sem prazo sai com 3 dias
   const m = normalizarMetodo(metodo);
-  const prazo = prazoInicialDaEtiqueta({ tipoData: item.tipoData, metodos: [m], metodoId: m.id });
+  const doItem = { tipoData: item.tipoData, valeEmbalagem: item.valeEmbalagem, metodos: [m], metodoId: m.id };
+  const prazo = prazoInicialDaEtiqueta(doItem);
+  const daEmbalagem = valeAEmbalagem(doItem);
   const campos = montarCamposEtiqueta({
     nome: (item.nome || '').trim() || 'Nome do item',
     dataFabricacao: hoje(),
@@ -49,6 +51,7 @@ export default function PreviaEtiquetaItem({ item, metodo, estabelecimentoConta,
     horasValidade: prazo.horas,
     minutosValidade: prazo.minutos,
     mostrarHora: metodo.mostrarHora !== false,
+    valeEmbalagem: daEmbalagem,
     restauranteNome: nomeImpresso,
     medida: (item.medidaPadrao || '').trim(),
     marca: (item.marca || '').trim(),
@@ -65,7 +68,9 @@ export default function PreviaEtiquetaItem({ item, metodo, estabelecimentoConta,
       </div>
       <p className="text-xs text-gray-600 mt-1">
         Como sairia agora, às {hora}.{' '}
-        {temPrazo(m) ? `Vence ${campos.validadeFmt}.` : `Sem prazo: sai ${saidaSemPrazo(item.tipoData)}.`}
+        {temPrazo(m) ? `Vence ${campos.validadeFmt}.`
+          : daEmbalagem ? 'A data da embalagem se digita na hora de imprimir.'
+            : `Sem prazo: sai ${saidaSemPrazo(item.tipoData)}.`}
       </p>
     </div>
   );

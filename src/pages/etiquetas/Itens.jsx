@@ -151,6 +151,7 @@ export default function Itens() {
       categoria: item.categoria,
       unidade: item.unidade,
       tipoData: item.tipoData || tipoPadrao,
+      valeEmbalagem: !!item.valeEmbalagem,
       armazenamentoSugerido: item.armazenamentoSugerido,
       prazos: item.prazos || {},
       medidaPadrao: '', marca: '', sif: '',
@@ -179,7 +180,14 @@ export default function Itens() {
     // formato antigo (`prazos`) continua gravado, espelhado dos métodos — é o
     // que o estoque e os aparelhos com versão velha leem (ver utils/metodos.js).
     // Prazo em horas mostra o horário sempre; a chave fica gravada ligada.
+    // ⚠️ "NÃO VENCE DEPOIS DE ABERTO" ZERA O PRAZO AO SALVAR: a marca só vale em
+    // item sem prazo, e o número escondido na ficha continuaria mandando no
+    // papel. No Estoque Seco, só o do aberto (o 1º): os outros são o prazo de
+    // prateleira da embalagem FECHADA, que o estoque usa.
+    const tipoData = form.tipoData || tipoPadrao;
+    const valeEmbalagem = tipoData === 'abertura' && !!form.valeEmbalagem;
     const metodos = (form.metodos || []).map(normalizarMetodo)
+      .map((m, i) => (valeEmbalagem && !(abertoPorPadrao && i > 0) ? { ...m, dias: 0, horas: 0, minutos: 0 } : m))
       .map(m => (prazoComHoras(m) ? { ...m, mostrarHora: true } : m));
     const prazos = metodos.length ? espelhoDosMetodos(metodos) : (form.prazos || {});
     const comPrazo = Object.entries(prazos).filter(([, v]) => Number(v) > 0).map(([k]) => k);
@@ -190,7 +198,6 @@ export default function Itens() {
       || comPrazo[0]
       || armazenamentos[0]?.id
       || 'congelado';
-    const tipoData = form.tipoData || tipoPadrao;
 
     const dados = {
       ...comEspelhoDePrazos({
@@ -199,6 +206,7 @@ export default function Itens() {
         ...comGrupos({}, form.grupos?.length ? form.grupos : [form.categoria]),
         unidade: normalizarUnidade(form.unidade),
         tipoData,
+        valeEmbalagem,
         armazenamentoPadrao,
         marca: (form.marca || '').trim(),
         sif: (form.sif || '').trim(),
@@ -289,7 +297,9 @@ export default function Itens() {
     toast(`"${p.nome}" voltou para a lista.`, 'sucesso');
   };
 
-  const semPrazo = meus.filter(p => !temAlgumPrazo(p));
+  // sal, açúcar, farinha: sem prazo de propósito, vale a validade da embalagem
+  const daEmbalagem = (p) => (p.tipoData || tipoPadrao) === 'abertura' && !!p.valeEmbalagem && !temAlgumPrazo(p);
+  const semPrazo = meus.filter(p => !temAlgumPrazo(p) && !daEmbalagem(p));
   const tiposSemPrazo = [...new Set(semPrazo.map(p => p.tipoData || tipoPadrao))];
 
   return (
@@ -377,7 +387,7 @@ export default function Itens() {
                               {p.tipoData === 'abertura' && ' · data de abertura'}
                             </span>
                           </span>
-                          {temAlgumPrazo(p) && <PrazosDoItem produto={p} armazenamentos={armazenamentosDaCasa} estados={estadosDaCasa} />}
+                          {(temAlgumPrazo(p) || daEmbalagem(p)) && <PrazosDoItem produto={p} armazenamentos={armazenamentosDaCasa} estados={estadosDaCasa} />}
                           {gruposDoProduto(p).length > 1 && (
                             <span className="block text-xs text-gray-600 truncate">
                               também em {gruposDoProduto(p).slice(1).join(', ')}
@@ -392,7 +402,7 @@ export default function Itens() {
                             só etiqueta
                           </span>
                         )}
-                        {!temAlgumPrazo(p) && (
+                        {!temAlgumPrazo(p) && !daEmbalagem(p) && (
                           <span className="text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5 flex-shrink-0">
                             sem prazo
                           </span>
@@ -528,9 +538,15 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
   onSalvar, onRemover, onFechar, soEtiq,
   tipoPadrao = 'fabricacao', abertoPorPadrao = false, temProducao = false, sugestao = null,
   autoMinMax = false, fcAuto = null, subgruposExistentes = [] }) {
-  const [form, setForm] = useState(() => ({
+  const [form, setForm] = useState(() => {
+    // no Seco, o aberto fica em temperatura ambiente (ver produtoParaEtiqueta)
+    const metodos = metodosDaFicha(inicial, armazenamentos,
+      abertoPorPadrao && armazenamentos.some(a => a.id === 'ambiente') ? 'ambiente' : null);
+    return {
     ...inicial,
     tipoData: inicial.tipoData || tipoPadrao,
+    // a marca só vale sem prazo: a planilha pode ter dado um ao item marcado
+    valeEmbalagem: !!inicial.valeEmbalagem && !temPrazo(metodos[0]),
     // ⚠️ Item que JÁ EXISTE abre com o que vale hoje (a escolha gravada, ou a
     // regra do tipo de data) — é o que as telas de estoque estão mostrando.
     // Item NOVO fica `undefined`: a chave acompanha o tipo de data até a
@@ -538,11 +554,10 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
     controlaEstoque: inicial.id ? controlaEstoque(inicial) : inicial.controlaEstoque,
     fcPct: inicial.fcManual ? String(Math.round((inicial.fcMedio || 0) * 100)) : '',
     prazos: Object.fromEntries(Object.entries(inicial.prazos || {}).map(([k, v]) => [k, numVazio(v)])),
-    // no Seco, o aberto fica em temperatura ambiente (ver produtoParaEtiqueta)
     grupos: gruposDoProduto(inicial),
-    metodos: metodosDaFicha(inicial, armazenamentos,
-      abertoPorPadrao && armazenamentos.some(a => a.id === 'ambiente') ? 'ambiente' : null),
-  }));
+    metodos,
+    };
+  });
   // qual cartão está com a prévia aberta ("Ver etiqueta")
   const [previa, setPrevia] = useState(null);
   const [novaCat, setNovaCat] = useState('');
@@ -567,7 +582,8 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
   // abertos ocupariam meia tela de botões
   const [vendoGrupos, setVendoGrupos] = useState(false);
 
-  const semPrazo = !(form.metodos || []).some(temPrazo);
+  const valeEmbalagem = form.tipoData === 'abertura' && !!form.valeEmbalagem;
+  const semPrazo = !valeEmbalagem && !(form.metodos || []).some(temPrazo);
   const repetidos = metodosRepetidos(form.metodos);
   const mudarMetodo = (i, patch) => setForm(p => ({ ...p, metodos: p.metodos.map((m, j) => (j === i ? { ...m, ...patch } : m)) }));
   // ⚠️ O cartão novo nasce num armazenamento que o item AINDA NÃO usa: com o
@@ -796,11 +812,23 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
           <p className="text-xs font-semibold text-gray-600 mb-1.5">
             {form.tipoData === 'abertura' ? 'Quanto dura depois de aberto?' : 'Quanto dura depois de manipulado?'}
           </p>
+          {/* ⚠️ SAL, AÇÚCAR, FARINHA (24/12/2026): abrir o pacote não muda a
+              validade. Ligada, a chave tira os campos de prazo dos cartões. */}
+          {form.tipoData === 'abertura' && (
+            <div className="flex items-center gap-3 border-2 border-gray-200 rounded-xl px-3 py-1.5 mb-3">
+              <span className="flex-1 min-w-0">
+                <span id={`${id}-embalagem`} className="block text-sm font-bold text-polo-navy">Não vence depois de aberto</span>
+                <span className="block text-xs text-gray-600">Sal, açúcar, farinha: vale a data da embalagem.</span>
+              </span>
+              <Chave ligada={valeEmbalagem} aoTrocar={v => set('valeEmbalagem', v)} rotuladoPor={`${id}-embalagem`} />
+            </div>
+          )}
           <p className="text-xs text-gray-600 mb-2">
-            {form.tipoData === 'abertura'
-              ? 'O prazo vem na embalagem ("após aberto, consumir em 3 dias"). '
-              : 'Um método para cada jeito de guardar. '}
-            O principal já vem escolhido na hora de imprimir.
+            {valeEmbalagem
+              ? 'A data se digita na hora de imprimir. Em branco, a etiqueta diz "VER EMBALAGEM".'
+              : form.tipoData === 'abertura'
+                ? 'O prazo vem na embalagem ("após aberto, consumir em 3 dias"). O principal já vem escolhido na hora de imprimir.'
+                : 'Um método para cada jeito de guardar. O principal já vem escolhido na hora de imprimir.'}
           </p>
           {/* ⚠️ MÉTODOS EM CARTÕES (Lote 11, ideia do Suflex): antes eram um
               campo de dias para CADA armazenamento da casa, usado ou não, e um
@@ -812,7 +840,9 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
               const base = `${id}-m${i}`;
               const titulo = i === 0 ? 'Método principal' : `Método ${i + 1}`;
               const repetido = repetidos.has(`${m.armazenamento}|${m.estado || ''}`);
-              const comHoras = prazoComHoras(m);
+              // no Seco, os outros cartões são o prazo da embalagem fechada
+              const semCampos = valeEmbalagem && !(abertoPorPadrao && i > 0);
+              const comHoras = prazoComHoras(m) && !semCampos;
               // ⚠️ O valor ATUAL entra na lista mesmo fora dela (armazenamento
               // desligado, estado apagado): um <select> sem a opção mostra a
               // primeira e, ao salvar, troca o método sem ninguém pedir.
@@ -856,7 +886,7 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
                       </select>
                     </div>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  {!semCampos && <div className="grid grid-cols-3 gap-2">
                     {[['dias', 'Dias', 3650], ['horas', 'Horas', 23], ['minutos', 'Minutos', 59]].map(([k, rotulo, max]) => (
                       <div key={k}>
                         <label htmlFor={`${base}-${k}`} className="block text-xs text-gray-600 mb-1">{rotulo}</label>
@@ -866,7 +896,7 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
                           className={inputCls} />
                       </div>
                     ))}
-                  </div>
+                  </div>}
                   <div className="flex items-center gap-3">
                     <span id={`${base}-hora`} className="flex-1 text-sm text-gray-800">Mostrar horário na etiqueta</span>
                     {/* ⚠️ Prazo em horas: a chave trava LIGADA. "Vence 14/10"
@@ -877,9 +907,9 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
                   <p className="text-xs text-gray-600">
                     {comHoras
                       ? 'Prazo em horas: o horário sai sempre, na manipulação e na validade.'
-                      : m.mostrarHora !== false
-                        ? 'A manipulação e a validade saem com o horário (a validade repete a hora da manipulação).'
-                        : 'As datas saem sem o horário.'}
+                      : m.mostrarHora === false ? 'As datas saem sem o horário.'
+                        : semCampos ? 'A data de abertura sai com o horário.'
+                          : 'A manipulação e a validade saem com o horário (a validade repete a hora da manipulação).'}
                   </p>
                   {repetido && (
                     <p className="text-xs font-semibold text-red-700">
@@ -891,7 +921,7 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
                     className="min-h-12 text-sm font-bold text-polo-navy underline">
                     {previa === m.id ? 'Esconder etiqueta' : 'Ver etiqueta'}
                   </button>
-                  {previa === m.id && <PreviaEtiquetaItem item={form} metodo={m} />}
+                  {previa === m.id && <PreviaEtiquetaItem item={form} metodo={semCampos ? { ...m, dias: 0, horas: 0, minutos: 0 } : m} />}
                 </div>
               );
             })}

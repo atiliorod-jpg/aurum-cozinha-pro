@@ -9,7 +9,7 @@ import { saidaSemPrazo } from '../utils/etiquetas';
 export default function PrazosDoItem({ produto, armazenamentos, estados, max = 0 }) {
   const etiquetas = etiquetasDePrazo(produto, armazenamentos, estados);
   if (!etiquetas.length) {
-    return <p className="text-sm text-polo-tinta mt-0.5">sem prazo cadastrado — sai {saidaSemPrazo(produto?.tipoData)}</p>;
+    return <p className="text-sm text-polo-tinta mt-0.5">sem prazo cadastrado — sai {saidaSemPrazo(produto?.tipoData, produto?.valeEmbalagem)}</p>;
   }
   const mostradas = max && etiquetas.length > max ? etiquetas.slice(0, max) : etiquetas;
   return (

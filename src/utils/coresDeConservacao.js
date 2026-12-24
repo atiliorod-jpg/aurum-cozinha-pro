@@ -49,7 +49,11 @@ export function corDoArmazenamento(id, armazenamentos = []) {
 export function etiquetasDePrazo(produto, armazenamentos = [], estados = []) {
   const usaveis = metodosDoProduto(produto)
     .filter(m => temPrazo(m) && (armazenamentos || []).some(a => a.id === m.armazenamento));
-  if (!usaveis.length) return [];
+  // sal, açúcar, farinha: sem prazo próprio, vale a validade da embalagem
+  if (!usaveis.length) {
+    return produto?.tipoData === 'abertura' && produto?.valeEmbalagem
+      ? [{ chave: 'embalagem', texto: 'Validade da embalagem', cor: NEUTRA }] : [];
+  }
   const lista = usaveis.map(m => ({
     chave: m.id || `${m.armazenamento}|${m.estado || ''}`,
     texto: `${rotuloDoMetodo(m, armazenamentos, estados)} ${textoDoPrazo(m)}`,

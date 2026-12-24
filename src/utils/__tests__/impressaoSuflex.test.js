@@ -22,7 +22,7 @@ describe('a janela de impressão não muda data nem prazo', () => {
     // (se ligado no modelo) a val. original
     expect(janela).toMatch(/<CampoMedida nome=\{item\.nome\} valor=\{item\.medida\}/);
     expect(janela).toContain('ep-lote-');
-    expect(janela).toMatch(/config\.campos\.valOriginal !== false && <div>/);
+    expect(janela).toMatch(/config\.campos\.valOriginal !== false && !pedeEmbalagem && <div>/);
   });
   it('o método lista só os cadastrados com prazo, mais aquele em que a janela abriu', () => {
     expect(janela).toMatch(/metodosLigados\(item\)\.filter\(temPrazo\)/);

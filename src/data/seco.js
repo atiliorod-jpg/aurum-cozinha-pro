@@ -10,23 +10,24 @@
 
 export const SECO_CATEGORIAS = ['GRÃOS E FARINÁCEOS', 'ENLATADOS E CONSERVAS', 'TEMPEROS', 'DESCARTÁVEIS', 'LIMPEZA', 'BEBIDAS'];
 
-const item = (id, nome, categoria, unidade, min, max, dias) => ({
+// `valeEmbalagem`: aberto, vale a validade da embalagem (utils/etiquetas.js)
+const item = (id, nome, categoria, unidade, min, max, dias, valeEmbalagem = false) => ({
   id, nome, categoria, unidade, ativo: true,
   estoqueInicial: 0, min, max,
   valCongelado: dias, valResfriado: 0,
   pesoUnidade: 0, gramatura: 0, coccao: 0, entradaCozida: false,
-  marca: '', sif: '',
+  marca: '', sif: '', ...(valeEmbalagem && { valeEmbalagem }),
 });
 
 export const SECO_BASE = [
-  item('seco_arroz',      'Arroz tipo 1 (5kg)',        'GRÃOS E FARINÁCEOS',     'unid', 4,  12, 365),
-  item('seco_feijao',     'Feijão carioca (1kg)',      'GRÃOS E FARINÁCEOS',     'unid', 6,  20, 300),
-  item('seco_farinha',    'Farinha de trigo (1kg)',    'GRÃOS E FARINÁCEOS',     'unid', 4,  15, 180),
+  item('seco_arroz',      'Arroz tipo 1 (5kg)',        'GRÃOS E FARINÁCEOS',     'unid', 4,  12, 365, true),
+  item('seco_feijao',     'Feijão carioca (1kg)',      'GRÃOS E FARINÁCEOS',     'unid', 6,  20, 300, true),
+  item('seco_farinha',    'Farinha de trigo (1kg)',    'GRÃOS E FARINÁCEOS',     'unid', 4,  15, 180, true),
   item('seco_oleo',       'Óleo de soja (900ml)',      'GRÃOS E FARINÁCEOS',     'unid', 6,  24, 365),
   item('seco_milho',      'Milho verde (lata)',        'ENLATADOS E CONSERVAS',  'unid', 6,  24, 730),
   item('seco_extrato',    'Extrato de tomate (340g)',  'ENLATADOS E CONSERVAS',  'unid', 8,  30, 540),
-  item('seco_sal',        'Sal refinado (1kg)',        'TEMPEROS',               'unid', 2,  8,  730),
-  item('seco_pimenta',    'Pimenta-do-reino moída',    'TEMPEROS',               'kg',   0.5, 2, 365),
+  item('seco_sal',        'Sal refinado (1kg)',        'TEMPEROS',               'unid', 2,  8,  730, true),
+  item('seco_pimenta',    'Pimenta-do-reino moída',    'TEMPEROS',               'kg',   0.5, 2, 365, true),
   item('seco_marmita',    'Embalagem marmita 750ml',   'DESCARTÁVEIS',           'unid', 100, 500, 0),
   item('seco_guardanapo', 'Guardanapo (pacote)',       'DESCARTÁVEIS',           'unid', 10, 40, 0),
   item('seco_detergente', 'Detergente neutro (5L)',    'LIMPEZA',                'unid', 2,  8,  0),

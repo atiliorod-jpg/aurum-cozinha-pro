@@ -194,6 +194,8 @@ export default function Etiquetas() {
     // 'abertura' vem do proprio item (sal, oleo, queijo: o que a cozinha
     // controla e QUANDO ABRIU, nao quando manipulou).
     tipoData: p.tipoData || 'fabricacao',
+    // sal, açúcar, farinha: sem prazo, sai com a validade da embalagem
+    valeEmbalagem: !!p.valeEmbalagem,
     dataFabricacao: hoje(),
     // na despensa não existe congelado/resfriado — sem rótulo de armazenamento.
     // ⚠️ Quando existe, manda o armazenamento DO ITEM. Usar sempre o primeiro

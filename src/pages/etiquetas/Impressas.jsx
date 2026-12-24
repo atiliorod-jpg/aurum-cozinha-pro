@@ -157,7 +157,7 @@ export function ListaDeImpressas() {
                               inventar um horário. */}
                           <p className="text-xs text-gray-600 mt-0.5">
                             {e.impressoEmHora ? `${e.impressoEmHora} · ` : ''}
-                            {e.validade ? `Validade ${fmtData(e.validade)}${e.validadeHora ? ` ${e.validadeHora}` : ''}` : 'sem validade'}
+                            {e.validade ? `Validade ${fmtData(e.validade)}${e.validadeHora ? ` ${e.validadeHora}` : ''}` : e.valeEmbalagem ? 'validade: ver embalagem' : 'sem validade'}
                             {e.estadoNome ? ` · ${e.estadoNome}` : ''}
                             {e.responsavel ? ` · ${e.responsavel}` : ''}
                             {(e.copias || 1) > 1 ? ` · ${e.copias} cópias` : ''}

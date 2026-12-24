@@ -336,7 +336,12 @@ export function CartaoEstados({ prefs, setPref, toast, confirm }) {
   );
 }
 
+// As duas datas que a RDC 216 (item 4.8.18) exige no alimento preparado e
+// guardado na geladeira ou no freezer.
+const DATAS_DA_NORMA = { validade: 'a validade', fabricacao: 'a data de preparo' };
+
 export function CartaoEtiquetas({ prefs, setPref, toast, mostrarQR = true }) {
+  const { confirm } = useUI();
   const cfg = configEtiqueta(prefs);
   // ⚠️ O TAMANHO SAIU DA TELA. Aqui havia dois campos de mm, e eles causavam um
   // defeito que só aparece no papel: o app dizia um tamanho, o driver da
@@ -344,7 +349,16 @@ export function CartaoEtiquetas({ prefs, setPref, toast, mostrarQR = true }) {
   // tela. Quem está na cozinha não tem como descobrir isso. O sistema é
   // vendido com a impressora e o rolo 60x50; um número só, dos dois lados.
   const salvar = (patch) => setPref('etiquetaConfig', { ...cfg, ...patch });
-  const toggleCampo = (k) => salvar({ campos: { ...cfg.campos, [k]: cfg.campos[k] === false } });
+  // ⚠️ DESLIGAR UMA DESSAS DATAS PERGUNTA (24/12/2026): a chave fica no meio de
+  // outras oito, e a cozinha inteira passa a imprimir sem ela. Ligar não pergunta.
+  const toggleCampo = async (k) => {
+    if (DATAS_DA_NORMA[k] && cfg.campos[k] !== false && !(await confirm({
+      titulo: `Tirar ${DATAS_DA_NORMA[k]} da etiqueta?`,
+      mensagem: 'A RDC 216 da ANVISA (item 4.8.18) exige a data de preparo e a validade no alimento preparado que vai para a geladeira ou o freezer. Sem elas, a vigilância pode autuar.',
+      confirmar: 'Tirar', cancelar: 'Manter', perigo: true,
+    }))) return;
+    salvar({ campos: { ...cfg.campos, [k]: cfg.campos[k] === false } });
+  };
 
   const CAMPOS = [
     ['restaurante', 'Nome do estabelecimento'],

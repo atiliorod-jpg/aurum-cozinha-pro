@@ -17,7 +17,7 @@ import { CampoMedida } from './ui/TecladoNumerico';
 import Aviso from './Aviso';
 import { linkSuporte } from '../utils/suporte';
 import { montarCamposEtiqueta, montarPayloadQR, configEtiqueta, gerarLoteId,
-         usandoSugestaoDeAbertura,
+         usandoSugestaoDeAbertura, valeAEmbalagem, VER_EMBALAGEM,
          lembrarArmazenamentos, quantoSomaNaContagem, prazoInicialDaEtiqueta, metodoDoItem } from '../utils/etiquetas';
 import { metodosDoProduto, normalizarMetodo, rotuloDoMetodo, textoDoPrazo, listarEstados, temPrazo } from '../utils/metodos';
 import { armazenamentosAtivos, acharArmazenamento, nomeDoArmazenamento } from '../utils/armazenamento';
@@ -609,13 +609,16 @@ export default function EtiquetaPrint() {
     // `prazos[armazenamento]` é o do método SEM estado — a pista quente de
     // 2 h sairia com os 3 dias do resfriado comum.
     const m = metodoDoItem(item);
+    // ⚠️ "NÃO VENCE DEPOIS DE ABERTO": sem dias, a validade é a da embalagem. A
+    // reimpressão segue o papel original, mesmo que o item tenha mudado depois.
+    const daEmbalagem = item.codigo ? !!item.valeEmbalagem : valeAEmbalagem(item);
     const vale = (v) => v != null && v !== '';
     const digitou = vale(item.diasOverride) || vale(item.horasOverride) || vale(item.minutosOverride);
     // ⚠️ SEM NADA NO CAMPO, A MESMA CONTA QUE ABRIU A JANELA (22/12/2026). O
     // prazo do cadastro era calculado em três lugares, e eles discordavam: a
     // opção dizia "730 dias", a faixa "Sem validade". Um lugar só, agora:
     // prazoInicialDaEtiqueta (utils/etiquetas.js).
-    const { dias, horas, minutos } = digitou
+    const { dias, horas, minutos } = daEmbalagem ? { dias: 0, horas: 0, minutos: 0 } : digitou
       ? {
         dias: parseInt(item.diasOverride) || 0,
         horas: parseInt(item.horasOverride) || 0,
@@ -637,6 +640,8 @@ export default function EtiquetaPrint() {
       horasValidade: horas,
       minutosValidade: minutos,
       validadeHora: naoEditado ? item.validadeHora || '' : '',
+      validadeSemHora: naoEditado && !!item.validadeSemHora,
+      valeEmbalagem: daEmbalagem,
       mostrarHora: item.mostrarHora !== false,
       restauranteNome: nomeImpresso,
       responsavel,
@@ -838,6 +843,7 @@ export default function EtiquetaPrint() {
     // a sugestão de 3 dias do produto aberto sem prazo (Seco) também se diz
     const sugerido = (it) => {
       const d = prazoInicialDaEtiqueta(it).dias;
+      if (valeAEmbalagem(it)) return 'validade da embalagem';
       return d > 0 ? `${d} ${d === 1 ? 'dia' : 'dias'}${usandoSugestaoDeAbertura(it, d) ? ' (sugestão)' : ''}` : 'sem validade';
     };
     const m = valor.startsWith('m:') ? metodosLigados(item).find(x => x.id === valor.slice(2)) : null;
@@ -1009,6 +1015,9 @@ export default function EtiquetaPrint() {
           ...(item.metodoId && { metodoId: item.metodoId }),
           ...(c.validadeHora && c.validadeHora !== c.hora && { validadeHora: c.validadeHora }),
           ...(!c.mostrarHora && { semHora: true }),
+          // a data do fabricante sai sem hora; e o papel que dizia "VER EMBALAGEM"
+          ...(c.validadeSemHora && { validadeSemHora: true }),
+          ...(c.daEmbalagem && { valeEmbalagem: true }),
           // ⚠️ O QUE FOI DIGITADO NA HORA (auditoria 04/11/2026): o lote do
           // fabricante e a validade original não estão no cadastro. Sem guardar,
           // a reimpressão saía SEM o lote, que é o que liga o pote ao recall.
@@ -1345,6 +1354,8 @@ export default function EtiquetaPrint() {
           <div className="space-y-3">
             {itens.map((item, idx) => {
               const campos = camposDe(item);
+              // sal, açúcar, farinha: a data da embalagem se digita na faixa da validade
+              const pedeEmbalagem = validadeSai && !reimpressao(item) && valeAEmbalagem(item);
               return (
                 <div key={idx} className="border-[3px] border-polo-navy/10 rounded-2xl p-3 space-y-2">
                   {/* ⚠️ O NOME E A QUANTIDADE NA MESMA LINHA (23/11/2026, para a
@@ -1465,7 +1476,7 @@ export default function EtiquetaPrint() {
                         onChange={e => setItem(idx, { lote: e.target.value })} className={inputCls} />
                     </div>}
                     {/* Só quando a casa liga o campo no modelo da etiqueta */}
-                    {config.campos.valOriginal !== false && <div>
+                    {config.campos.valOriginal !== false && !pedeEmbalagem && <div>
                       <div className="mb-1">
                         <label htmlFor={`ep-valorig-${idx}`} className={rotuloCls}>
                           Val. original
@@ -1493,6 +1504,11 @@ export default function EtiquetaPrint() {
                       A validade do fabricante ({campos.valOriginalFmt}) vem antes do prazo da casa: a etiqueta sai
                       com a data do fabricante.
                     </Aviso>
+                  )}
+                  {/* ⚠️ EMBALAGEM JÁ VENCIDA: a etiqueta sairia com uma data que
+                      passou. O ano digitado pela metade ("0002") não conta. */}
+                  {item.valOriginal >= '2000-01-01' && item.valOriginal < hoje() && (
+                    <Aviso tom="erro">Esta embalagem venceu em {fmtData(item.valOriginal)}. Não use o produto.</Aviso>
                   )}
                   {/* ⚠️ A ETIQUETA E O ESTOQUE COM DATAS DIFERENTES (30/09/2026):
                       a entrada/produção já registrou uma validade, e trocar o
@@ -1523,7 +1539,17 @@ export default function EtiquetaPrint() {
                       empilhada e maior em tela alta — a janela não pode rolar.
                       Com a chave desligada, o aviso ocupa a MESMA altura (28 px,
                       48 em tela alta): duas linhas de 14 px no celular estreito. */}
-                  {campos.validadeFmt && !validadeSai ? (
+                  {pedeEmbalagem ? (
+                    <div className="rounded-xl alto:rounded-2xl bg-ok-suave text-ok-tinta px-3 py-1.5 alto:py-2">
+                      <div className="flex items-center gap-2">
+                        <label htmlFor={`ep-embal-${idx}`} className="flex-1 min-w-0 text-sm font-semibold leading-tight">Validade da embalagem</label>
+                        <input id={`ep-embal-${idx}`} type="date" value={item.valOriginal || ''} aria-describedby={`ep-embal-${idx}-d`}
+                          onChange={e => setItem(idx, { valOriginal: e.target.value })}
+                          className="min-h-11 w-[9.75rem] flex-shrink-0 border-2 border-polo-linha focus:border-polo-navy rounded-xl px-2 text-base font-bold text-polo-navy bg-white" />
+                      </div>
+                      <p id={`ep-embal-${idx}-d`} className="text-xs">Em branco, a etiqueta sai com “{VER_EMBALAGEM}”.</p>
+                    </div>
+                  ) : campos.validadeFmt && !validadeSai ? (
                     <div className="flex items-center gap-2.5 rounded-xl alto:rounded-2xl bg-amber-100 text-amber-900 px-3 py-1 alto:py-2">
                       <span className="hidden alto:block"><Icon name="alerta" size={24} /></span>
                       <p className="flex items-center min-w-0 min-h-7 alto:min-h-12 text-xs alto:text-sm font-semibold leading-[14px] alto:leading-tight">

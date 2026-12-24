@@ -49,6 +49,7 @@ export default function PlanilhaDeItens({ soEtiq, aoFechar }) {
       ['Medida padrão', 'Sugestão do campo Medida ao imprimir. Ex.: 150 g, 1 kg.'],
       ['Data na etiqueta', '"manipulação" (você porcionou, cortou ou cozinhou) ou "abertura" (você abriu a embalagem do fabricante).'],
       ['Prazo (dias)', 'Uma coluna por armazenamento da casa: quantos dias o item dura guardado ali. Vazio ou 0 = sem prazo.'],
+      ['Não vence depois de aberto', 'Só para item de abertura. "sim" (sal, açúcar, farinha): sem prazo, a etiqueta sai com a validade da embalagem.'],
       ['Marca/Fornecedor e SIF', 'Saem na etiqueta. Opcionais.'],
       ...(comEstoque ? [
         ['Controla estoque', '"sim" = entra no Início, nas Entradas, Saídas e na Contagem. "não" = só etiqueta.'],

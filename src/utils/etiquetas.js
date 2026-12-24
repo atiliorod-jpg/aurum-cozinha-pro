@@ -65,6 +65,9 @@ export const configEtiqueta = (prefs) => ({
   campos: { ...ETIQUETA_CONFIG_PADRAO.campos, ...(prefs?.etiquetaConfig?.campos || {}) },
 });
 
+/** O que sai na linha VALIDADE quando vale a da embalagem e ninguém a digitou. */
+export const VER_EMBALAGEM = 'VER EMBALAGEM';
+
 /**
  * Monta os campos prontos para renderizar numa etiqueta.
  *
@@ -110,7 +113,12 @@ export function montarCamposEtiqueta({
   minutosValidade = 0,
   // a validade pronta (reimpressão) com a hora DELA, quando era outra
   validadeHora = '',
+  // reimpressão da que saiu só com o dia (a data do fabricante não tem hora)
+  validadeSemHora = false,
   mostrarHora = true,
+  // "Não vence depois de aberto" (ver valeAEmbalagem): sem prazo próprio, a
+  // validade é a da embalagem
+  valeEmbalagem = false,
 }) {
   const horasV = Number(horasValidade) || 0, minutosV = Number(minutosValidade) || 0;
   let dias = parseFloat(diasValidade) || 0;
@@ -136,8 +144,13 @@ export function montarCamposEtiqueta({
   // A validade não se muda mais na hora de imprimir, então o antigo "reduza os
   // dias" ficou impossível. Vale a menor das duas — e sem hora: o fabricante
   // dá o dia, e inventar uma hora seria pior que não pôr.
-  const validadeFinal = passaDoFornecedor ? valOriginal : validadeCalc;
-  const horaFinal = passaDoFornecedor ? '' : horaDaValidade;
+  // ⚠️ "NÃO VENCE DEPOIS DE ABERTO": sem prazo da casa, vale a data da
+  // embalagem. Sem ela digitada, o papel DIZ onde olhar — nunca uma data
+  // inventada, e nunca uma etiqueta muda sobre a validade.
+  // (na reimpressão a validade vem pronta: é a mesma data da embalagem)
+  const daEmbalagem = valeEmbalagem && (!validadeCalc || validadeCalc === valOriginal);
+  const validadeFinal = passaDoFornecedor || daEmbalagem ? (valOriginal || null) : validadeCalc;
+  const horaFinal = passaDoFornecedor || daEmbalagem || validadeSemHora ? '' : horaDaValidade;
   const comHora = (dataFmt, h = hora) => dataFmt && h && exibirHora ? `${dataFmt} - ${h}` : dataFmt;
 
   return {
@@ -147,11 +160,15 @@ export function montarCamposEtiqueta({
     dataFabricacao: dataFabricacao || null,
     dataFabricacaoFmt: dataFabricacao ? comHora(fmtData(dataFabricacao)) : '',
     validade: validadeFinal,
-    validadeFmt: validadeFinal ? comHora(fmtData(validadeFinal), horaFinal) : '',
+    validadeFmt: validadeFinal ? comHora(fmtData(validadeFinal), horaFinal) : daEmbalagem ? VER_EMBALAGEM : '',
     validadeHora: validadeFinal && exibirHora ? (horaFinal || '') : '',
+    daEmbalagem,
+    // a data saiu sem hora, numa etiqueta que mostra hora
+    validadeSemHora: !!validadeFinal && !!hora && exibirHora && !horaFinal,
     mostrarHora: exibirHora,
     valOriginal: valOriginal || null,
-    valOriginalFmt: valOriginal ? fmtData(valOriginal) : '',
+    // a mesma data já está na linha VALIDADE: não sai duas vezes
+    valOriginalFmt: valOriginal && !daEmbalagem ? fmtData(valOriginal) : '',
     passaDoFornecedor,
     armazenamento,
     // Nome resolvido pelo chamador; sem ele, o par fixo de sempre.
@@ -544,15 +561,28 @@ export function diasDoCadastro(item) {
  * lista, na ficha e na prévia (23/12/2026): elas diziam "sem vencimento" até
  * para o produto aberto, que sai com os 3 dias sugeridos.
  */
-export const saidaSemPrazo = (tipoData) => (tipoData === 'abertura'
-  ? `com ${DIAS_SUGERIDOS_ABERTURA} dias, a sugestão para produto aberto`
-  : 'sem data de vencimento');
+export const saidaSemPrazo = (tipoData, valeEmbalagem = false) => (tipoData !== 'abertura'
+  ? 'sem data de vencimento'
+  : valeEmbalagem ? 'com a validade da embalagem'
+    : `com ${DIAS_SUGERIDOS_ABERTURA} dias, a sugestão para produto aberto`);
+
+// ── "Não vence depois de aberto" (24/12/2026) ─────────────────
+//
+// ⚠️ SAL, AÇÚCAR, FARINHA E TEMPERO SECO NÃO PASSAM A VENCER POR TEREM SIDO
+// ABERTOS: a validade continua sendo a do fabricante. Eles saíam com os 3 dias
+// sugeridos, e uma etiqueta que ninguém leva a sério ensina a ignorar todas.
+// ⚠️ A ETIQUETA CONTINUA COM VALIDADE: a RDC 216 (item 4.8.6) pede o prazo do
+// ingrediente aberto. Sai a data da embalagem, digitada na hora de imprimir;
+// em branco, sai "VER EMBALAGEM".
+// ⚠️ É MARCA DO ITEM (`valeEmbalagem`), escolhida na ficha, e só vale sem prazo:
+// a embalagem que diz "após aberto, consumir em 30 dias" manda, e a casa digita.
+const sugestaoDeAbertura = (item) =>
+  (item?.tipoData === 'abertura' && !item?.valeEmbalagem ? DIAS_SUGERIDOS_ABERTURA : 0);
 
 /** Prazo de partida do item na hora de imprimir. 0 = não temos o que sugerir. */
 export function diasIniciaisDaEtiqueta(item) {
   const doCadastro = diasDoCadastro(item);
-  if (doCadastro > 0) return doCadastro;
-  return item?.tipoData === 'abertura' ? DIAS_SUGERIDOS_ABERTURA : 0;
+  return doCadastro > 0 ? doCadastro : sugestaoDeAbertura(item);
 }
 
 /** O método escolhido na janela de impressão (Lote 11), ou null. */
@@ -569,13 +599,20 @@ export function prazoInicialDaEtiqueta(item) {
   const m = item?.diasValidade == null ? metodoDoItem(item) : null;
   if (!m) return { dias: diasIniciaisDaEtiqueta(item), horas: 0, minutos: 0 };
   if (temPrazo(m)) return { dias: m.dias, horas: m.horas, minutos: m.minutos };
-  return { dias: item?.tipoData === 'abertura' ? DIAS_SUGERIDOS_ABERTURA : 0, horas: 0, minutos: 0 };
+  return { dias: sugestaoDeAbertura(item), horas: 0, minutos: 0 };
+}
+
+/** Esta etiqueta sai com a validade da embalagem? (item marcado, sem prazo no método) */
+export function valeAEmbalagem(item) {
+  if (item?.tipoData !== 'abertura' || !item?.valeEmbalagem) return false;
+  const m = item?.diasValidade == null ? metodoDoItem(item) : null;
+  return m ? !temPrazo(m) : !(diasDoCadastro(item) > 0);
 }
 
 /** A sugestão está sendo usada? É o que faz a explicação aparecer na tela. */
 export const usandoSugestaoDeAbertura = (item, diasNoCampo) => {
   const m = metodoDoItem(item);
-  return item?.tipoData === 'abertura'
+  return item?.tipoData === 'abertura' && !item?.valeEmbalagem
     && Number(diasNoCampo) === DIAS_SUGERIDOS_ABERTURA
     && !(Number(item?.diasValidade) > 0)
     && (m ? !temPrazo(m) : !(diasDoCadastro(item) > 0));
@@ -656,7 +693,10 @@ export const itemDaReimpressao = (e, p = null) => ({
   estado: e.estado || '',
   estadoNome: e.estadoNome || '',
   validadeHora: e.validadeHora || '',
+  validadeSemHora: !!e.validadeSemHora,
   semHora: !!e.semHora,
+  // o papel dizia "VER EMBALAGEM"
+  valeEmbalagem: !!e.valeEmbalagem,
   prazos: p ? prazosDoProduto(p) : {},
   medida: e.medida || (p ? medidaDoProduto(p) : ''),
   // o lote do fabricante e a validade original do papel que estragou

@@ -48,10 +48,12 @@
 //     • o de DEPOIS DE ABERTO ("consumir em 3 dias após aberto") → é o prazo
 //       daqui, e é ele que gera a data de vencimento da etiqueta
 //  Leite, creme de leite, requeijão, conservas e afins já vêm com esse prazo
-//  preenchido. Sal, açúcar, farinha e tempero seco vêm com ZERO porque não
-//  passam a vencer por terem sido abertos — ali a validade é só a do
-//  fabricante. ⚠️ Sem prazo, a etiqueta do produto aberto sai com 3 dias
-//  sugeridos (DIAS_SUGERIDOS_ABERTURA), e a tela diz isso.
+//  preenchido. Sal, açúcar, farinha, grão e tempero seco (NAO_VENCE) não passam
+//  a vencer por terem sido abertos: a etiqueta sai com a validade da EMBALAGEM
+//  (24/12/2026; antes saíam com 3 dias). ⚠️ Os outros abertos sem prazo
+//  (ABERTO: azeite, shoyu, maionese, leite em pó) saem com os 3 dias sugeridos,
+//  porque a embalagem deles costuma dizer um prazo depois de aberta — a tela
+//  avisa e pede esse número.
 // =====================================================================
 
 import { casaBusca } from '../utils/busca';
@@ -86,7 +88,8 @@ const slug = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '')
  * @param tipoData    'fabricacao' (manipulação) | 'abertura' (produto aberto)
  */
 const it = (nome, categoria, unidade, armaz, prazos = {}, tipoData = 'fabricacao') =>
-  ({ id: slug(nome), nome, categoria, unidade, armazenamentoSugerido: armaz, prazos, tipoData });
+  ({ id: slug(nome), nome, categoria, unidade, armazenamentoSugerido: armaz, prazos, tipoData,
+    ...(prazos === NAO_VENCE && { valeEmbalagem: true }) });
 
 // ⚠️ A DISTINÇÃO QUE MAIS ERRA NA PRÁTICA: congelado de matéria-prima CRUA não
 // é a mesma coisa que congelado de PREPARADO da casa.
@@ -113,6 +116,7 @@ const COZIDO      = { congelado: 90, refrigerado: 3 };         // PREPARADO da c
 const FOLHOSA     = { refrigerado: 3 };
 const HORTI       = { resfriado: 5 };   // hortifruti inteiro: sofre no frio forte
 const ABERTO      = {};                                      // segue o fabricante
+const NAO_VENCE   = {};                                      // aberto, vale a validade da embalagem
 
 export const BIBLIOTECA_ETIQUETAS = [
   // ── BOVINOS ────────────────────────────────────────────────
@@ -272,26 +276,26 @@ export const BIBLIOTECA_ETIQUETAS = [
   // ── TEMPEROS E CONDIMENTOS (prazo do fabricante) ───────────
   // Todos com tipoData 'abertura': o que a cozinha controla aqui é QUANDO
   // ABRIU. O vencimento de fábrica vai no campo "Val. original" da etiqueta.
-  it('Sal', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Sal grosso', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Pimenta-do-reino', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Colorau / urucum', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Páprica', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Cominho', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Orégano', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Alecrim seco', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Louro', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Canela', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Noz-moscada', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Curry', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Açafrão / cúrcuma', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
+  it('Sal', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Sal grosso', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Pimenta-do-reino', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Colorau / urucum', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Páprica', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Cominho', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Orégano', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Alecrim seco', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Louro', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Canela', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Noz-moscada', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Curry', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Açafrão / cúrcuma', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
   it('Tempero pronto', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
   it('Caldo em pó', 'TEMPEROS E CONDIMENTOS', 'kg', 'ambiente', ABERTO, 'abertura'),
   it('Óleo de soja', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', ABERTO, 'abertura'),
   it('Azeite', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', ABERTO, 'abertura'),
   it('Óleo de fritura em uso', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', { ambiente: 1 }),
-  it('Vinagre', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', ABERTO, 'abertura'),
-  it('Vinagre balsâmico', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', ABERTO, 'abertura'),
+  it('Vinagre', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Vinagre balsâmico', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', NAO_VENCE, 'abertura'),
   it('Shoyu', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', ABERTO, 'abertura'),
   it('Molho inglês', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', ABERTO, 'abertura'),
   it('Pimenta em molho', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', ABERTO, 'abertura'),
@@ -317,17 +321,17 @@ export const BIBLIOTECA_ETIQUETAS = [
   it('Massa de bolo crua', 'MASSAS E PANIFICAÇÃO', 'kg', 'refrigerado', { refrigerado: 1 }),
 
   // ── GRÃOS E SECOS (prazo do fabricante) ────────────────────
-  it('Arroz', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Feijão', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Grão-de-bico', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Lentilha', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Farinha de trigo', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Farinha de mandioca', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Farinha de rosca', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Fubá', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Amido de milho', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Açúcar', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Macarrão seco', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
+  it('Arroz', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Feijão', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Grão-de-bico', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Lentilha', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Farinha de trigo', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Farinha de mandioca', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Farinha de rosca', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Fubá', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Amido de milho', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Açúcar', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
+  it('Macarrão seco', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
   it('Aveia', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
   it('Fermento', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
   it('Leite em pó', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
@@ -398,7 +402,7 @@ export const BIBLIOTECA_ETIQUETAS = [
   it('Tapioca (goma)', 'MASSAS E PANIFICAÇÃO', 'kg', 'refrigerado', { refrigerado: 5 }),
   it('Chocolate em pó', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
   it('Gelatina em pó', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
-  it('Mel', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
+  it('Mel', 'GRÃOS E SECOS', 'kg', 'ambiente', NAO_VENCE, 'abertura'),
   it('Café em pó', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
   it('Vinho para cozinha', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', ABERTO, 'abertura'),
   it('Alho triturado em conserva', 'TEMPEROS E CONDIMENTOS', 'kg', 'refrigerado', { refrigerado: 7 }, 'abertura'),

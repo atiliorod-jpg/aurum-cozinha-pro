@@ -55,6 +55,7 @@ export function colunasDoModelo({ armazenamentos = [], comEstoque = false } = {}
     { k: 'medidaPadrao', t: 'Medida padrão (ex.: 150 g)', g: 'ETIQUETA' },
     { k: 'tipoData', t: 'Data na etiqueta (manipulação/abertura)', g: 'ETIQUETA' },
     ...armazenamentos.map(a => ({ k: `prazo:${a.id}`, t: tituloPrazo(a), g: 'ETIQUETA' })),
+    { k: 'valeEmbalagem', t: 'Não vence depois de aberto (sim/não)', g: 'ETIQUETA' },
     { k: 'marca', t: 'Marca/Fornecedor', g: 'ETIQUETA' },
     { k: 'sif', t: 'SIF', g: 'ETIQUETA' },
   ];
@@ -81,6 +82,8 @@ export function linhaDoItem(p, colunas) {
       case 'tipoData': return p.tipoData === 'abertura' ? 'abertura' : 'manipulação';
       // vários grupos numa célula, o principal primeiro: "AVES; ALMOÇO DE FUNCIONÁRIOS"
       case 'categoria': return gruposDoProduto(p).join(`${SEPARADOR_DE_GRUPOS} `);
+      // só o produto de abertura tem resposta: em branco no manipulado
+      case 'valeEmbalagem': return p.tipoData !== 'abertura' ? '' : p.valeEmbalagem ? 'sim' : 'não';
       case 'controlaEstoque': return controlaEstoque(p) ? 'sim' : 'não';
       case 'entradaCozida': return p.entradaCozida ? 'sim' : 'não';
       case 'medidaPadrao': return p.medidaPadrao || (p.gramatura > 0 ? `${p.gramatura} g` : '');
@@ -104,6 +107,7 @@ function campoDoCabecalho(h, armazenamentos) {
   const daCasa = armazenamentos.find(x => chave(tituloPrazo(x)) === c);
   if (daCasa) return `prazo:${daCasa.id}`;
   if (/^nome\b/.test(c)) return 'nome';
+  if (c.includes('nao vence')) return 'valeEmbalagem';
   if (c.includes('categoria') || /^grupo\b/.test(c)) return 'categoria';
   if (c.includes('controla')) return 'controlaEstoque';
   if (c.includes('peso')) return 'pesoUnidade';
@@ -182,7 +186,7 @@ export function lerPlanilhaDeItens(rows, { armazenamentos = [] } = {}) {
           else if (t.startsWith('m') || t.startsWith('f')) item.tipoData = 'fabricacao';
           break;
         }
-        case 'controlaEstoque': case 'entradaCozida': {
+        case 'controlaEstoque': case 'entradaCozida': case 'valeEmbalagem': {
           const b = simNao(v);
           if (b !== undefined) item[campo] = b;
           break;
