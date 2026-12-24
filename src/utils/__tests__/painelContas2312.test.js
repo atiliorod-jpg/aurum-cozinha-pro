@@ -1,6 +1,6 @@
 // AS CONTAS DO PAINEL, SEM TELA (auditoria de 23/12/2026): o valor que a Aurum
 // confere no extrato é o do Pix que o cliente pagou, na hora em que ele pagou.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   cobrancaDaConta, avisoDaConta, filaDoPainel, numerosDoPainel, passaNoFiltro, SITUACOES, abaDoFeedback,
 } from '../painel';
@@ -33,6 +33,8 @@ const pixDoCliente = (r, { encargo, impressoras, escolhido = 'mensal', agora = D
   const sistema = parcela || precoPlano(plano, r.produto, r.aparelhos_extras, desconto, agora);
   return { valor: Math.round((sistema + imp.total + (Number(encargo?.valor) || 0)) * 100) / 100, plano: plano.id };
 };
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe('CONFERIDO: o valor do painel é o do Pix do cliente', () => {
   it('em todas as combinações de produto, contrato, impressora, desconto, encargo, aparelhos e plano', () => {
@@ -95,6 +97,8 @@ describe('CONFERIDO: o valor do painel é o do Pix do cliente', () => {
   });
 
   it('29/02, fim de mês e meia-noite: o dia do banco é o dia de Recife', () => {
+    // ⚠️ o servidor do GitHub roda em UTC: o fuso daqui é o do painel
+    vi.stubEnv('TZ', 'America/Recife');
     // 28/02/2028 23:59:59 em Recife é 29/02 02:59:59 em UTC
     expect(diaDoBanco('2028-02-29T02:59:59.000Z')).toBe('2028-02-28');
     expect(fmtDataDoBanco('2028-02-29T02:59:59.000Z')).toBe('28/02/2028');

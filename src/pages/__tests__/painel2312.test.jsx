@@ -149,7 +149,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => {};
   vi.spyOn(window, 'open').mockImplementation(() => null); // celular: a janela aberta depois da espera é barrada
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 const chamadas = (nome) => banco.chamadas.filter(([x]) => x === nome).map(([, p]) => p);
 const rotulo = (b) => b.getAttribute('aria-label') || b.textContent.trim();
@@ -602,6 +602,8 @@ describe('F — toque repetido com o banco lento', () => {
 // ═════════════════════════════════════════════════════════════════════
 describe('G — a data do pagamento', () => {
   it('G1: registrado às 22h30 do dia 31, o pagamento é do dia 31', async () => {
+    // ⚠️ o servidor do GitHub roda em UTC: o fuso daqui é o do painel
+    vi.stubEnv('TZ', 'America/Recife');
     vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-12-31T22:30:00-03:00') });
     await abrirPainel({ contas: [conta(aviso('mensal'))] });
     await abrirCartao();
