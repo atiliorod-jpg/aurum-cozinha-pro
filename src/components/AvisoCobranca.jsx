@@ -33,7 +33,7 @@ export default function AvisoCobranca() {
   useEffect(() => {
     if (!rid || naTelaDePagar) return undefined;
     let vivo = true;
-    const ler = () => Promise.all([supabase.rpc('minhas_cobrancas_avulsas'), supabase.rpc('minhas_impressoras')])
+    const ler = () => Promise.all([supabase.rpc('minhas_cobrancas_avulsas'), supabase.rpc('minhas_impressoras_todas')])
       .then(([c, i]) => {
         if (!vivo || c.error || i.error) return; // sem resposta: fica como estava
         setQuantas((c.data || []).filter(x => !x.avisado_em).length

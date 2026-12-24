@@ -98,7 +98,7 @@ export function criarServidorHttp() {
     },
     sair_do_suporte: ({ p_restaurante }) => { s.visitas.delete(p_restaurante); return null; },
     casas_em_suporte: () => [...s.visitas].filter(id => s.autorizadas[id]),
-    meu_encargo_pendente: () => [], minhas_impressoras: () => [], minhas_cobrancas_avulsas: () => [], marcar_presenca: () => null,
+    meu_encargo_pendente: () => [], minhas_impressoras_todas: () => [], minhas_cobrancas_avulsas: () => [], marcar_presenca: () => null,
   };
   s.rpc = rpc;
 

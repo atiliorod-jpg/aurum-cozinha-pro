@@ -131,3 +131,37 @@ test('computador: a janela de imprimir também cabe sem rolar', async ({ page })
   await expect(page.getByRole('dialog').getByRole('button', { name: /^Imprimir \d+ etiqueta/ })).toBeInViewport();
   expect(erros, erros.join('\n')).toEqual([]);
 });
+
+// 24/12/2026: item que "não vence depois de aberto". A faixa da validade vira um
+// campo de data, mais alto: a janela continua cabendo no Android barato (360×690 com os botões do sistema).
+test.describe('Android 360×690', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 690 } });
+
+  test('item com a validade da embalagem: a janela cabe sem rolar, e o papel acompanha a data', async ({ page }) => {
+    await page.addInitScript(androidComBluetooth);
+    const erros = await entrarNaDemo(page, 'Aurum Etiquetas');
+    await abrir(page, '/itens');
+    await page.getByRole('button', { name: 'Adicionar prontos' }).click();
+    await page.getByLabel('Buscar item').fill('sal');
+    await page.getByRole('button', { name: /^Sal\b(?! grosso).*Adicionar/ }).click();
+    const ficha = page.getByRole('dialog');
+    await expect(ficha.getByRole('switch', { name: 'Não vence depois de aberto' })).toHaveAttribute('aria-checked', 'true');
+    await ficha.getByRole('button', { name: 'Adicionar', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await abrir(page, '/');
+    await entrarComo(page);
+    await page.getByRole('button', { name: 'Imprimir etiqueta de Sal', exact: true }).first().click();
+    await janelaSemRolar(page);
+    const janela = page.getByRole('dialog');
+    const campo = janela.getByLabel('Validade da embalagem');
+    await expect(campo).toBeInViewport();
+    expect((await campo.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await expect(janela.getByRole('figure', { name: /^Como vai sair/ })).toContainText('VER EMBALAGEM');
+    await expect(janela.getByRole('button', { name: 'Conectar impressora e imprimir' })).toBeInViewport();
+    await campo.fill('2031-05-20');
+    await expect(janela.getByRole('figure', { name: /^Como vai sair/ })).toContainText('20/05/2031');
+    await janelaSemRolar(page);
+    if (process.env.FOTO_DO_SAL) await page.screenshot({ path: process.env.FOTO_DO_SAL });
+    expect(erros, erros.join('\n')).toEqual([]);
+  });
+});

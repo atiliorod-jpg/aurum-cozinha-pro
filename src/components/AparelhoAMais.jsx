@@ -43,6 +43,9 @@ export default function AparelhoAMais({ aoSair }) {
   const pagoAte = !sessao?.parcelaContrato && (sessao?.regime || 'pagante') === 'pagante'
     && sessao?.assinaturaAte && diasAte(sessao.assinaturaAte) >= 60 ? fmtData(isoLocal(new Date(sessao.assinaturaAte))) : '';
 
+  // parcela de contrato não muda sozinha, e a cortesia não tem mensalidade
+  const semMensalidade = !!sessao?.parcelaContrato || (sessao?.regime || 'pagante') !== 'pagante';
+
   const [qr, setQr] = useState('');
   const [pagando, setPagando] = useState(false);   // mostra o Pix
   const [nome, setNome] = useState('');
@@ -184,7 +187,8 @@ export default function AparelhoAMais({ aoSair }) {
               <>
                 <p className="text-xs text-gray-600">
                   O 1º mês agora, pelo Pix. {pagoAte
-                    ? `Os outros, até ${pagoAte}, a Aurum cobra à parte, com o desconto do seu plano.`
+                    ? `Os outros, até ${pagoAte}, a Aurum cobra à parte, com o desconto do seu plano, se houver.`
+                    : semMensalidade ? 'Os próximos, a Aurum combina com você.'
                     : 'Depois, vem junto da mensalidade.'}
                 </p>
                 <button onClick={() => setPagando(true)} className={`${botao} bg-polo-navy text-polo-gold`}>Pagar R$ {valor} pelo Pix</button>

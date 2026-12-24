@@ -53,7 +53,7 @@ describe('Administração do cliente enxuta; conta e dinheiro em Planos e pagame
     expect(pagamento).not.toMatch(/SecaoUnidades|SecaoContas/);
     expect(extras).not.toMatch(/<section id="unidades"|<section id="contas"/);
     expect(extras).toMatch(/Planos e pagamento<\/span>/);
-    expect(pagamento).toMatch(/document\.getElementById\(hash\.slice\(1\)\)\?\.scrollIntoView/);
+    expect(pagamento).toMatch(/document\.getElementById\(hash\.slice\(1\)\)[\s\S]{0,200}scrollIntoView/);
   });
 
   it('o plano diz quantos aparelhos inclui e quanto custa o aparelho a mais', () => {

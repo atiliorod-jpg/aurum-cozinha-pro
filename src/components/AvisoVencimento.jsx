@@ -53,7 +53,7 @@ export default function AvisoVencimento({ senao = null }) {
           Pague por Pix com <strong>24h de antecedência</strong> para não ficar sem o sistema.
         </p>
         <Link to="/pagamento" onClick={dispensar}
-          className="block text-center bg-polo-navy text-polo-gold text-xs font-bold py-2 rounded-lg">
+          className="flex items-center justify-center bg-polo-navy text-polo-gold text-xs font-bold min-h-11 rounded-lg">
           Ver planos e pagar
         </Link>
       </div>

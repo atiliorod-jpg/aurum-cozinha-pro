@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { fmtPreco } from '../utils/assinatura';
-import { resumoDoFinanceiro, dividaDaConta } from '../utils/painel';
+import { resumoDoFinanceiro } from '../utils/painel';
 import { fmtDataDoBanco, plural } from '../utils/formatters';
 
 const brl = (v) => `R$ ${fmtPreco(v)}`;
-const NOMES = { avulsa: 'cobrança à parte', aparelho: 'aparelho a mais' };
-const emAberto = (x) => !x.quitado_em && !x.dispensado_em;
+const NOMES = { avulsa: 'cobrança à parte', aparelho: 'aparelho a mais', impressora: 'parcela da impressora' };
 
 /**
  * Contas apagadas (24/12/2026, regra R7) — no fim do painel super-admin.
@@ -49,9 +48,8 @@ export default function ContasApagadas({ rodada = 0 }) {
           {lista && !erro && lista.length === 0 && <p className="text-xs text-gray-600">Nenhuma conta apagada.</p>}
           {(lista || []).map(c => {
             const f = c.financeiro;
-            const { recebido, quantos, deve } = resumoDoFinanceiro(f);
+            const { recebido, quantos, deve, divida } = resumoDoFinanceiro(f, c.apagado_em);
             const expandida = detalhe === c.id;
-            const divida = f ? dividaDaConta({ avulsas: (f.cobrancas || []).filter(emAberto), impressoras: f.impressoras }) : null;
             return (
               <div key={c.id} className="bg-gray-50 rounded-lg px-3 py-2">
                 <button onClick={() => setDetalhe(expandida ? '' : c.id)} aria-expanded={expandida} className="w-full text-left min-h-11">
@@ -76,11 +74,6 @@ export default function ContasApagadas({ rodada = 0 }) {
                     {divida.linhas.map((l, i) => (
                       <li key={`d${i}`} className="flex justify-between gap-2 text-red-700">
                         <span>Em aberto · {l.texto}</span><span className="tabular-nums">{brl(l.valor)}</span>
-                      </li>
-                    ))}
-                    {(f.encargos || []).filter(emAberto).map((e, i) => (
-                      <li key={`e${i}`} className="flex justify-between gap-2 text-red-700">
-                        <span>Em aberto · juros de atraso</span><span className="tabular-nums">{brl(e.valor)}</span>
                       </li>
                     ))}
                     {!quantos && !deve && <li>Nenhum pagamento registrado.</li>}

@@ -414,7 +414,7 @@ describe('contrato com a impressora no semestral ou no anual (cobranca-11)', () 
       },
       aparelho: { extras: cliente.aparelhos_extras }, conferirAparelho: () => {}, avisarPagamento: vi.fn(),
     };
-    banco.respostas = { minhas_impressoras: impressoras, meu_encargo_pendente: encargos };
+    banco.respostas = { minhas_impressoras_todas: impressoras, meu_encargo_pendente: encargos };
     const { unmount } = render(<MemoryRouter><UIProvider><Pagamento /></UIProvider></MemoryRouter>);
     // a impressora e os juros chegam depois: só então o valor está completo
     if (impressoras.length) await screen.findByText('Total do Pix');

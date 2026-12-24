@@ -84,14 +84,26 @@ describe('R3 — o contrato parcelado mantém o dia combinado', () => {
     // ainda dentro dos 10 dias: não pula nada, a de abril está vencida e com acesso
     expect(ate(contrato(), 30, '2027-02-20')).toMatchObject({ ate: '2027-02-10', puladas: [] });
   });
-  it('dia de graça não é pagamento: a data tem de ser futura', () => {
-    expect(ate(contrato(), 30, '2027-02-20', { pagou: false }).ate).toBe('2027-03-10');
+  it('dia de graça: soma de hoje em quem venceu, e nunca dá menos por liberar mais', () => {
+    const graca = (dias, dia, r = contrato()) => ate(r, dias, dia, { pagou: false });
+    expect(graca(30, '2027-02-20')).toMatchObject({ ate: '2027-03-22', dia: 10 });
+    expect(graca(90, '2027-04-09').ate).toBe('2027-07-08'); // dava 10/04: um dia
+    for (const hoje of ['2027-01-15', '2027-02-09', '2027-02-10', '2027-04-09']) {
+      const datas = [7, 14, 30, 90].map(n => graca(n, hoje).ate);
+      expect([...datas].sort()).toEqual(datas);
+    }
+    // em dia, no dia combinado: conta em meses
+    expect(graca(30, '2027-01-05').ate).toBe('2027-02-10');
+  });
+  it('a parcela paga depois da graça vale pelo menos meio mês, e volta ao dia combinado', () => {
+    expect(ate(contrato({ assinatura_ate: fimDe('2027-05-09') }), 30, '2027-05-05').ate).toBe('2027-06-10'); // e não 10/05
+    expect(ate(contrato({ assinatura_ate: fimDe('2027-01-17') }), 30, '2027-01-15').ate).toBe('2027-02-10');
   });
   it('o 1º pagamento do contrato define o dia', () => {
     expect(ate(contrato({ contrato_dia: null, assinatura_ate: null }), 30, '2027-01-17')).toMatchObject({ ate: '2027-02-17', dia: 17 });
   });
   it('a tolerância é a mesma no banco', () => {
-    expect(sql).toContain(`p_pagou then ${TOLERANCIA_CONTRATO_DIAS} else -1`);
+    expect(sql).toContain(`while p_pagou and v + ${TOLERANCIA_CONTRATO_DIAS} < v_hoje`);
   });
 });
 
@@ -114,12 +126,20 @@ describe('R2 — aparelho a mais no meio de um plano já pago', () => {
   const pagou = (plano, dias, pago_em = '2026-12-24') => ({ plano, dias, pago_em });
 
   it('faltam 11 meses: R$ 220, ou R$ 198 no anual', () => {
-    expect(faltaDoAparelho(r, [], { agora })).toEqual({ meses: 11, desconto: 0, valor: 220 });
-    expect(faltaDoAparelho(r, [pagou('anual', 365)], { agora })).toEqual({ meses: 11, desconto: 0.1, valor: 198 });
+    expect(faltaDoAparelho(r, [], { agora })).toMatchObject({ meses: 11, desconto: 0, valor: 220 });
+    expect(faltaDoAparelho(r, [pagou('anual', 365)], { agora })).toMatchObject({ meses: 11, desconto: 0.1, valor: 198 });
+  });
+  it('o desconto combinado entra mês a mês, como no Pix do plano', () => {
+    const com = (extra) => faltaDoAparelho({ ...r, produto: 'etiquetas', ...extra }, [], { agora })?.valor;
+    expect(com({ desconto_tipo: 'percentual', desconto_valor: 10 })).toBe(198);
+    // 10% até 28/02: vale nos meses de janeiro e fevereiro
+    expect(com({ desconto_tipo: 'percentual', desconto_valor: 10, desconto_ate: '2027-02-28' })).toBe(216);
+    // R$ 30 a menos no mês já saiu do plano: o aparelho continua R$ 20
+    expect(com({ desconto_tipo: 'valor', desconto_valor: 30 })).toBe(220);
   });
   it('o desconto é o do ÚLTIMO plano pago, e o Pix do aparelho não é plano', () => {
     const historico = [pagou('mensal', 30, '2026-06-01'), pagou('aparelho', 0, '2026-12-24'), pagou('semestral', 180, '2026-12-01')];
-    expect(faltaDoAparelho({ ...r, assinatura_ate: fimDe('2027-06-22') }, historico, { agora })).toEqual({ meses: 5, desconto: 0.05, valor: 95 });
+    expect(faltaDoAparelho({ ...r, assinatura_ate: fimDe('2027-06-22') }, historico, { agora })).toMatchObject({ meses: 5, desconto: 0.05, valor: 95 });
   });
   it('no mensal, no contrato e na cortesia não há o que cobrar à parte', () => {
     expect(faltaDoAparelho({ ...r, assinatura_ate: fimDe('2027-01-20') }, [], { agora })).toBeNull();
@@ -211,7 +231,13 @@ describe('R7 — a conta apagada guarda o financeiro', () => {
       cobrancas: [{ descricao: 'Visita', valor: 80, quitado_em: '2026-12-01' }, { descricao: 'Rolo', valor: 40 }],
       impressoras: [imp], encargos: [{ valor: 3 }, { valor: 9, dispensado_em: '2026-12-01' }],
     };
-    expect(resumoDoFinanceiro(guardado)).toEqual({ quantos: 2, recebido: 119.9, deve: 523 });
-    expect(resumoDoFinanceiro(null)).toEqual({ quantos: 0, recebido: 0, deve: 0 });
+    expect(resumoDoFinanceiro(guardado)).toMatchObject({ quantos: 2, recebido: 119.9, deve: 523 });
+    expect(resumoDoFinanceiro(null)).toMatchObject({ quantos: 0, recebido: 0, deve: 0 });
+  });
+  it('contrato com parcelas vencidas: conta até o dia em que a conta foi apagada', () => {
+    const f = { assinatura_ate: fimDe('2027-01-10'), parcela_contrato: 99.9, contrato_dia: 10 };
+    expect(resumoDoFinanceiro(f, '2027-04-25T12:00:00Z')).toMatchObject({ deve: 399.6, divida: { linhas: [{ texto: '4 parcelas do contrato, desde 10/01/2027' }] } });
+    expect(resumoDoFinanceiro(f, '2027-01-10T12:00:00Z').deve).toBe(0); // vence hoje: não está vencida
+    expect(resumoDoFinanceiro({ ...f, regime: 'cortesia' }, '2027-04-25T12:00:00Z').deve).toBe(0);
   });
 });

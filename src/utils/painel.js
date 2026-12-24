@@ -15,7 +15,7 @@ import {
   statusRestaurante, mensalCombinado, descontoDaLinha, PLANOS, precoPlano, parcelaDasImpressoras, impressoraEmPagamento, produtoDe, rotuloRegime, fmtPreco,
   somarMeses, diasAte, saldoDaImpressora, ADICIONAL_APARELHO, TOLERANCIA_CONTRATO_DIAS,
 } from './assinatura';
-import { fmtDataDoBanco, fmtNum, isoLocal } from './formatters';
+import { fmtData, fmtDataDoBanco, fmtNum, isoLocal, plural } from './formatters';
 
 // Aviso primeiro: é o único caso em que o CLIENTE está esperando resposta —
 // ele avisou que pagou e está olhando para uma conta que ainda não liberou.
@@ -224,6 +224,11 @@ const planoDoAviso = (r) => PLANOS.find(p => p.id === textoDoAviso(r)) || null;
  * quem pagou o anual virava "mensal" se comprasse a impressora depois. Marcar a
  * caixa (`true`) continua incluindo.
  *
+ * ⚠️ IMPRESSORA POR IMPRESSORA (24/12/2026). Com duas, a que foi vendida (ou
+ * começou) depois do aviso somava no valor e avançava uma parcela que ninguém
+ * pagou. `impressora` é a lista que a caixa do formulário mostra: as que vieram
+ * no Pix; sem nenhuma, as de hoje, para a Aurum marcar à mão.
+ *
  * ⚠️ COM CONTRATO, A FORMA DA IMPRESSORA NÃO MUDA O PLANO. Vendida no anual,
  * ela fazia o painel sugerir R$ 1.638,92 e 365 dias para quem tinha pago a
  * parcela do mês mais a impressora (R$ 659,90).
@@ -233,25 +238,25 @@ export function cobrancaDaConta(r, { encargo, impressoras, planoId, incluiEncarg
   const quando = avisado ? new Date(r.aviso_pagamento_em).getTime() : Date.now();
   const depoisDoAviso = (carimbo) => !!avisado && !!carimbo && new Date(carimbo).getTime() > quando;
   const contrato = temContrato(r);
-  const daImpressora = parcelaDasImpressoras(impressoras, Date.now(), { contrato });
+  const noPix = parcelaDasImpressoras((impressoras || []).filter(i => !depoisDoAviso(i.criada_em)), quando, { contrato });
   // sem contrato, a impressora em pagamento TRAVA o plano na forma dela: aviso
   // de outro plano só pode ser de antes da venda
-  const impressoraDepois = !!avisado && daImpressora.total > 0
-    && ((!contrato && daImpressora.forma !== avisado.id)
-      || !parcelaDasImpressoras(impressoras, quando, { contrato }).total
-      || (impressoras || []).filter(i => impressoraEmPagamento(i) && !i.pix_proprio).every(i => depoisDoAviso(i.criada_em)));
-  const id = planoId || (impressoraDepois ? avisado.id : daImpressora.forma) || planoDoAviso(r)?.id;
+  const veio = noPix.total > 0 && !(avisado && !contrato && noPix.forma !== avisado.id);
+  // com contrato, a parcela adiantada (fora da folga dos 15 dias) também se marca
+  const deHoje = parcelaDasImpressoras(impressoras, Date.now(), { contrato });
+  const daImpressora = veio ? noPix : deHoje.total ? deHoje : parcelaDasImpressoras(impressoras);
+  const id = planoId || (veio ? noPix.forma : null) || planoDoAviso(r)?.id;
   const planos = planosDaConta(r);
   const plano = planos.find(p => p.id === id) || planos[0];
   const comEncargo = !!encargo && (incluiEncargo ?? !depoisDoAviso(encargo.lancado_em));
-  const comImpressora = daImpressora.total > 0 && (incluiImpressora ?? !impressoraDepois);
+  const comImpressora = daImpressora.total > 0 && (incluiImpressora ?? veio);
   const base = contrato ? Number(r.parcela_contrato)
     : precoPlano(plano, r?.produto, r?.aparelhos_extras, descontoDaLinha(r), quando);
   const valor = base + (comEncargo ? Number(encargo.valor) || 0 : 0) + (comImpressora ? daImpressora.total : 0);
   return {
     plano, valor: Math.round(valor * 100) / 100, incluiEncargo: comEncargo, incluiImpressora: comImpressora,
     // as impressoras que vieram NESTE Pix: só elas avançam uma parcela
-    parcelas: comImpressora ? daImpressora.linhas.map(l => l.id) : [], quando,
+    parcelas: comImpressora ? daImpressora.linhas.map(l => l.id) : [], impressora: daImpressora, quando,
   };
 }
 
@@ -259,7 +264,7 @@ export function cobrancaDaConta(r, { encargo, impressoras, planoId, incluiEncarg
 //  Até quando a conta vai (24/12/2026, regras R3 e R4)
 // ─────────────────────────────────────────────────────────────────────
 
-const somarDias = (iso, n) => { const [a, m, d] = iso.split('-').map(Number); return isoLocal(new Date(a, m - 1, d + n)); };
+export const somarDias = (iso, n) => { const [a, m, d] = iso.split('-').map(Number); return isoLocal(new Date(a, m - 1, d + n)); };
 /** O primeiro "dia do contrato" DEPOIS de uma data (dia 31 em mês curto = o último). */
 export function proximoDiaDoContrato(de, dia) {
   const doMes = somarMeses(de, 0, dia);
@@ -279,21 +284,25 @@ export function proximoDiaDoContrato(de, dia) {
  *   10 paga no dia 19 vence de novo no dia 10.
  * • `puladas`: parcelas que continuam em aberto. Quem ficou meses sem pagar e
  *   paga UMA volta a ter acesso, então a data pula as que já passaram.
+ * • A parcela paga vale pelo menos meio mês, mesmo com dias de graça no meio.
+ * • Dia de graça soma os dias; só conta em meses com a conta em dia, no dia dela.
  */
 export function acessoDepoisDe(r, dias, { pagou = true, agora = Date.now() } = {}) {
   const ms = (v) => (v ? new Date(v).getTime() : 0);
   const valendo = (v) => (ms(v) > agora ? ms(v) : 0);
   const pagante = (r?.regime || 'pagante') === 'pagante';
   const base = Math.max(ms(r?.assinatura_ate), valendo(r?.teste_ate), pagante ? 0 : valendo(r?.cortesia_ate));
-  if (!temContrato(r) || !pagante || dias % 30 !== 0) {
+  const diaDoContrato = Number(r?.contrato_dia) || 0;
+  const noDia = () => base > agora && diaDoContrato && proximoDiaDoContrato(somarDias(isoLocal(new Date(base)), -1), diaDoContrato) === isoLocal(new Date(base));
+  if (!temContrato(r) || !pagante || dias % 30 !== 0 || (!pagou && !noDia())) {
     return { ate: isoLocal(new Date(Math.max(base, agora) + dias * 86400000)), puladas: [], dia: r?.contrato_dia ?? null };
   }
   const hoje = isoLocal(new Date(agora));
   let ate = isoLocal(new Date(r.contrato_dia && base ? base : Math.max(base, agora)));
-  const dia = Number(r.contrato_dia) || Number(ate.slice(8));
-  for (let i = 0; i < dias / 30; i++) ate = proximoDiaDoContrato(ate, dia);
+  const dia = diaDoContrato || Number(ate.slice(8));
+  for (let i = 0; i < dias / 30; i++) ate = proximoDiaDoContrato(i ? ate : somarDias(ate, 14), dia);
   const puladas = [];
-  while (somarDias(ate, pagou ? TOLERANCIA_CONTRATO_DIAS : -1) < hoje) { puladas.push(ate); ate = proximoDiaDoContrato(ate, dia); }
+  while (pagou && somarDias(ate, TOLERANCIA_CONTRATO_DIAS) < hoje) { puladas.push(ate); ate = proximoDiaDoContrato(ate, dia); }
   return { ate, puladas, dia };
 }
 
@@ -304,7 +313,8 @@ export function acessoDepoisDe(r, dias, { pagou = true, agora = Date.now() } = {
  * O Pix que libera o aparelho é o 1º mês. No mensal o resto vem na próxima
  * cobrança; quem pagou o ano só ia pagar o 2º mês no ano seguinte, e os do meio
  * ninguém cobrava. `pagamentos` são os da conta: o desconto é o do último plano
- * pago (Termos: os mesmos descontos do semestral e do anual).
+ * pago (Termos: os mesmos descontos do semestral e do anual). O desconto
+ * combinado da conta entra mês a mês, como no Pix do plano.
  */
 export function faltaDoAparelho(r, pagamentos, { primeiroPago = true, agora = Date.now() } = {}) {
   if (temContrato(r) || (r?.regime || 'pagante') !== 'pagante') return null;
@@ -314,15 +324,37 @@ export function faltaDoAparelho(r, pagamentos, { primeiroPago = true, agora = Da
   const dePlano = (pagamentos || []).filter(p => Number(p.dias) > 0 && PLANOS.some(x => x.id === p.plano));
   const ultimo = dePlano.sort((a, b) => String(b.pago_em).localeCompare(String(a.pago_em)))[0];
   const desconto = PLANOS.find(p => p.id === ultimo?.plano)?.desconto || 0;
-  return { meses, desconto, valor: Math.round(meses * ADICIONAL_APARELHO * (1 - desconto) * 100) / 100 };
+  const combinado = descontoDaLinha(r);
+  let bruto = 0;
+  for (let i = 0; i < meses; i++) {
+    const nesse = new Date(`${somarMeses(isoLocal(new Date(agora)), i + (primeiroPago ? 1 : 0))}T12:00:00`).getTime();
+    bruto += mensalCombinado(r?.produto, 1, combinado, nesse) - mensalCombinado(r?.produto, 0, combinado, nesse);
+  }
+  const valor = Math.round(bruto * (1 - desconto) * 100) / 100;
+  return valor > 0 ? { meses, desconto, valor, cheio: Math.round(meses * ADICIONAL_APARELHO * 100) / 100 } : null;
+}
+
+/** Os vencimentos do contrato que passaram sem pagamento (no máximo os 12 do ano). */
+export function parcelasVencidas(r, agora = Date.now()) {
+  const vale = (v) => v && new Date(v).getTime() > agora;
+  if (!temContrato(r) || (r.regime || 'pagante') !== 'pagante' || !r.assinatura_ate || vale(r.teste_ate)) return [];
+  const hoje = isoLocal(new Date(agora));
+  let d = isoLocal(new Date(r.assinatura_ate));
+  const dia = Number(r.contrato_dia) || Number(d.slice(8));
+  const lista = [];
+  while (d < hoje && lista.length < 12) { lista.push(d); d = proximoDiaDoContrato(d, dia); }
+  return lista;
 }
 
 /**
  * O que a conta ainda deve, para avisar antes de apagá-la (regra R7):
- * { total, linhas: [{ texto, valor }] }.
+ * { total, linhas: [{ texto, valor }] }. `conta` traz as parcelas do contrato.
  */
-export function dividaDaConta({ encargo, avulsas, impressoras } = {}) {
+export function dividaDaConta({ encargo, avulsas, impressoras, conta, agora } = {}) {
+  const vencidas = parcelasVencidas(conta, agora);
   const linhas = [
+    ...(vencidas.length ? [{ texto: `${plural(vencidas.length, 'parcela', 'parcelas')} do contrato, desde ${fmtData(vencidas[0])}`,
+      valor: Math.round(vencidas.length * Number(conta.parcela_contrato) * 100) / 100 }] : []),
     ...(avulsas || []).map(a => ({ texto: a.descricao, valor: Number(a.valor) || 0 })),
     ...(impressoras || []).map(i => ({ texto: 'saldo da impressora', valor: saldoDaImpressora(i) })),
     ...(encargo ? [{ texto: 'juros de atraso', valor: Number(encargo.valor) || 0 }] : []),
@@ -330,16 +362,17 @@ export function dividaDaConta({ encargo, avulsas, impressoras } = {}) {
   return { linhas, total: Math.round(linhas.reduce((s, l) => s + l.valor, 0) * 100) / 100 };
 }
 
-/** O resumo do histórico guardado de uma conta apagada: { recebido, quantos, deve }. */
-export function resumoDoFinanceiro(f) {
+/** O resumo do histórico guardado de uma conta apagada: { recebido, quantos, deve, divida }. `quando`: o dia em que foi apagada. */
+export function resumoDoFinanceiro(f, quando) {
   const pagos = f?.pagamentos || [];
   const aberto = (x) => !x.quitado_em && !x.dispensado_em;
-  const { total } = dividaDaConta({
+  const divida = dividaDaConta({
+    conta: f, agora: quando ? new Date(quando).getTime() : undefined,
     avulsas: (f?.cobrancas || []).filter(aberto), impressoras: f?.impressoras,
     encargo: { valor: (f?.encargos || []).filter(aberto).reduce((s, e) => s + (Number(e.valor) || 0), 0) },
   });
   const recebido = pagos.reduce((s, p) => s + (Number(p.valor) || 0) + (Number(p.valor_extras) || 0), 0);
-  return { quantos: pagos.length, recebido: Math.round(recebido * 100) / 100, deve: total };
+  return { quantos: pagos.length, recebido: Math.round(recebido * 100) / 100, deve: divida.total, divida };
 }
 
 /**

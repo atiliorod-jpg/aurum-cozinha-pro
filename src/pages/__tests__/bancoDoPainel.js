@@ -9,6 +9,8 @@ const copia = (v) => (v === undefined || v === null ? v : JSON.parse(JSON.string
 const fimDoDia = (iso) => { const [a, m, d] = iso.split('-').map(Number); return new Date(a, m - 1, d, 23, 59, 59).toISOString(); };
 const hojeISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const agora = () => new Date().toISOString();
+const diaDo = (iso) => (iso ? new Date(iso).toLocaleDateString('sv') : hojeISO());
+const AVISOU = 'O cliente avisou o Pix desta parcela.';
 
 export function bancoDeMentira(banco) {
   const conta = (id) => banco.contas.find(c => c.id === id);
@@ -18,6 +20,7 @@ export function bancoDeMentira(banco) {
   const aberta = (a) => !a.quitado_em && !a.dispensado_em;
   const daImpressora = (id) => { const i = banco.impressoras.find(x => x.id === id); if (!impressoraEmPagamento(i)) throw new Error('Esta impressora não está em pagamento.'); return i; };
   const avancar = (i) => Object.assign(i, { parcelas_pagas: i.parcelas_pagas + 1, avisado_em: null, avisado_por: null });
+  const semPixAvisado = (i) => { if (i.avisado_em && impressoraEmPagamento(i)) throw new Error(AVISOU); return i; };
   let n = 0;
   const pagamento = (restaurante_id, p) => banco.pagamentos.push({ id: `p${++n}`, restaurante_id, pago_em: hojeISO(), dias: 0, valor_extras: 0, ...p });
 
@@ -64,13 +67,14 @@ export function bancoDeMentira(banco) {
     },
     baixar_cobranca_avulsa: (p) => {
       const a = banco.avulsas.find(x => x.id === p.p_id);
+      if (!p.p_pago && a.avisado_em) throw new Error('O cliente avisou o Pix desta cobrança.');
       a[p.p_pago ? 'quitado_em' : 'dispensado_em'] = agora();
-      if (p.p_pago) pagamento(a.restaurante_id, { valor: a.valor, plano: 'avulsa' });
+      if (p.p_pago) pagamento(a.restaurante_id, { pago_em: diaDo(a.avisado_em), valor: a.valor, plano: 'avulsa' });
       return null;
     },
     limpar_aviso_a_parte: (p) => { Object.assign([...banco.avulsas, ...banco.impressoras].find(x => x.id === p.p_id), { avisado_em: null, avisado_por: null }); return null; },
     cobrar_saldo_impressora: (p) => {
-      const i = banco.impressoras.find(x => x.id === p.p_id);
+      const i = semPixAvisado(banco.impressoras.find(x => x.id === p.p_id));
       const saldo = (i.parcelas - i.parcelas_pagas) * i.valor_parcela;
       i.saldo_cobrado_em = agora();
       banco.avulsas.push({ id: `a${++n}`, restaurante_id: i.restaurante_id, descricao: 'Saldo da impressora', valor: saldo, lancado_em: agora() });
@@ -84,11 +88,16 @@ export function bancoDeMentira(banco) {
       banco.impressoras.push(i);
       return i;
     },
-    definir_pix_proprio: (p) => Object.assign(daImpressora(p.p_id), { pix_proprio: p.p_sim, avisado_em: null, avisado_por: null }),
+    definir_pix_proprio: (p) => Object.assign(semPixAvisado(daImpressora(p.p_id)), { pix_proprio: p.p_sim, avisado_em: null, avisado_por: null }),
+    corrigir_parcelas_impressora: (p) => {
+      const i = banco.impressoras.find(x => x.id === p.p_id);
+      return Object.assign(i, i.parcelas_pagas === p.p_pagas ? {} : { parcelas_pagas: p.p_pagas, avisado_em: null, avisado_por: null });
+    },
+    remover_impressora: (p) => { semPixAvisado(banco.impressoras.find(x => x.id === p.p_id)).removida_em = agora(); return null; },
     receber_parcela_impressora: (p) => {
       const i = daImpressora(p.p_id);
       if (p.p_numero !== i.parcelas_pagas + 1) throw new Error('Esta parcela já foi registrada. Confira em Pagamentos.');
-      pagamento(i.restaurante_id, { valor: i.valor_parcela, plano: 'impressora' });
+      pagamento(i.restaurante_id, { pago_em: diaDo(i.avisado_em), valor: i.valor_parcela, plano: 'impressora' });
       return avancar(i);
     },
     responder_feedback: (p) => {
@@ -101,7 +110,7 @@ export function bancoDeMentira(banco) {
     definir_produto: (p) => { conta(p.p_restaurante).produto = p.p_produto; return p.p_produto; },
     // o cliente
     minhas_cobrancas_avulsas: () => daConta(banco.avulsas).filter(aberta),
-    minhas_impressoras: () => daConta(banco.impressoras).filter(i => !i.removida_em),
+    minhas_impressoras_todas: () => daConta(banco.impressoras).filter(i => !i.removida_em),
     meu_encargo_pendente: () => daConta(banco.encargos),
     avisar_cobranca_avulsa: (p) => {
       const a = daConta(banco.avulsas).find(x => x.id === p.p_id && aberta(x));

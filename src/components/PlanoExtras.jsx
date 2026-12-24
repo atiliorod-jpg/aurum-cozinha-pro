@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
 import { montarPixBRCode } from '../utils/pix';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import Botao from './Botao';
 import Icon from './Icons';
 import { useAuth } from '../store/AuthContext';
@@ -109,10 +109,14 @@ export function SecaoImpressora({ impressoras }) {
   const { toast } = useUI();
   const podePedir = usePodePedir();
   const lista = impressoras || [];
-  const travada = formaTravada(lista);
   // plano pago lá na frente: a parcela nova vem com Pix próprio (M71)
   const st = statusAssinatura(sessao);
   const pagoAte = st.tipo === 'assinatura' && !sessao?.parcelaContrato && diasAte(st.ate) > 45 ? fmtData(isoLocal(new Date(st.ate))) : '';
+  // ⚠️ A MESMA RÉGUA DO PAINEL (planoNaoPedeLogo, em Admin.jsx): a frase dizia
+  // "o plano muda" a quem tem contrato, e a quem não paga plano.
+  const proprio = st.tipo === 'cortesia' || !!pagoAte;
+  const contrato = !proprio && !!sessao?.parcelaContrato;
+  const travada = proprio ? null : formaTravada(lista);
   const [forma, setForma] = useState('mensal');
   const [pedindo, setPedindo] = useState(false);
   const [enviando, setEnviando] = useState(false);
@@ -163,8 +167,10 @@ export function SecaoImpressora({ impressoras }) {
             <li key={f}>{ROTULO_FORMA[f]}: {comoParcela(f)}{IMPRESSORA_PARCELADA[f].parcelas > 1 ? ` (${brl(totalDaImpressora(f))})` : ''}</li>
           ))}
         </ul>
-        <p><strong>Como funciona:</strong> a parcela vem no mesmo Pix do plano. Enquanto a impressora está sendo
-          paga, o plano fica na mesma forma de pagamento dela. Cancelando antes, o que falta da impressora é
+        <p><strong>Como funciona:</strong> {proprio
+          ? `a parcela tem Pix próprio, e o plano não muda${pagoAte ? `: ele está pago até ${pagoAte}` : ''}.`
+          : contrato ? 'a parcela vem junto da parcela do contrato, no mês dela.'
+          : 'a parcela vem no mesmo Pix do plano. Enquanto a impressora está sendo paga, o plano fica na mesma forma de pagamento dela.'} Cancelando antes, o que falta da impressora é
           cobrado conforme o contrato.</p>
       </div>
 
@@ -186,10 +192,11 @@ export function SecaoImpressora({ impressoras }) {
               </select>
             </label>
           )}
-          <p className="text-xs text-gray-600">
-            {pagoAte && !travada ? `Seu plano está pago até ${pagoAte}: a parcela da impressora vem com Pix próprio, e o plano não muda.`
-              : `O plano passa a ser pago no ${planoPorId(formaDoPedido).label.toLowerCase()} enquanto a impressora estiver sendo paga.`}
-          </p>
+          {!proprio && !contrato && (
+            <p className="text-xs text-gray-600">
+              O plano passa a ser pago no {planoPorId(formaDoPedido).label.toLowerCase()} enquanto a impressora estiver sendo paga.
+            </p>
+          )}
           <div className="flex gap-2">
             <Botao tamanho="sm" variante="secundario" onClick={() => setPedindo(false)} disabled={enviando}>Cancelar</Botao>
             <Botao tamanho="sm" onClick={pedir} disabled={enviando}>{enviando ? 'Enviando…' : 'Enviar pedido'}</Botao>
@@ -244,8 +251,11 @@ export function SecaoCozinhaPro() {
  *
  * ⚠️ O AVISO É DE CADA UMA (24/12/2026). Era um campo só na conta: avisar a
  * visita apagava o aviso da mensalidade, e a Aurum via um Pix de dois.
+ *
+ * `versao` muda quando a pessoa volta ao app (veio do banco): relê, porque a
+ * Aurum pode ter confirmado nesse meio-tempo. `aoReler` pede essa releitura.
  */
-export function SecaoCobrancasAvulsas({ pix, whatsapp, impressoras }) {
+export function SecaoCobrancasAvulsas({ pix, whatsapp, impressoras, versao = 0, aoReler }) {
   const { sessao, impersonando } = useAuth();
   const { toast } = useUI();
   const [avulsas, setAvulsas] = useState([]);
@@ -257,10 +267,10 @@ export function SecaoCobrancasAvulsas({ pix, whatsapp, impressoras }) {
     if (!sessao?.restauranteId || sessao.demo || sessao.eSuperAdmin || impersonando) return undefined;
     let vivo = true;
     supabase.rpc('minhas_cobrancas_avulsas')
-      .then(({ data }) => { if (vivo) setAvulsas(Array.isArray(data) ? data : []); })
+      .then(({ data, error }) => { if (vivo && !error) setAvulsas(Array.isArray(data) ? data : []); })
       .catch(() => { /* sem rede: a seção só não aparece */ });
     return () => { vivo = false; };
-  }, [sessao?.restauranteId, sessao?.demo, sessao?.eSuperAdmin, impersonando]);
+  }, [sessao?.restauranteId, sessao?.demo, sessao?.eSuperAdmin, impersonando, versao]);
 
   const lista = [
     ...avulsas.map(a => ({ id: a.id, chave: a.id, descricao: a.descricao, valor: Number(a.valor), avisadoEm: a.avisado_em })),
@@ -281,6 +291,13 @@ export function SecaoCobrancasAvulsas({ pix, whatsapp, impressoras }) {
     return () => { vivo = false; };
   }, [brcode]);
 
+  // "Ver e pagar" traz para cá; a lista chega depois da tela, e só aí dá para rolar
+  const { hash } = useLocation();
+  const temLista = lista.length > 0;
+  useEffect(() => {
+    if (temLista && hash === '#cobrancas') document.getElementById('cobrancas')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [temLista, hash]);
+
   if (!lista.length) return null;
 
   const comprovante = (item) => `https://wa.me/${whatsapp}?text=${encodeURIComponent(
@@ -290,7 +307,7 @@ export function SecaoCobrancasAvulsas({ pix, whatsapp, impressoras }) {
     window.open(comprovante(item), '_blank', 'noopener,noreferrer');
     supabase.rpc(item.impressora ? 'avisar_parcela_impressora' : 'avisar_cobranca_avulsa', { p_id: item.id, p_nome: sessao?.nome || null, ...(item.impressora ? { p_numero: item.numero } : {}) })
       .then(({ data, error }) => {
-        if (error) { toast(`O aviso não foi registrado: ${error.message}`, 'aviso'); return; }
+        if (error) { toast(`O aviso não foi registrado: ${error.message}`, 'aviso'); aoReler?.(); return; }
         setAvisadas(v => ({ ...v, [item.chave]: data || new Date().toISOString() }));
         toast('Aviso enviado. Mande o comprovante no WhatsApp.', 'sucesso');
       });

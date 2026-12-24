@@ -7,12 +7,12 @@ import { supabase } from '../lib/supabase';
 import { buscarTodas } from '../lib/paginar';
 import ErrosDosAparelhos from '../components/ErrosDosAparelhos';
 import ContasApagadas from '../components/ContasApagadas';
-import { statusRestaurante, diasAte, produtoDe, precoPlano, planoPorId, rotuloRegime, fmtPreco, mensalComAparelhos, mensalCombinado, ADICIONAL_APARELHO, aparelhosInclusos, descontoDaLinha, descontoAtivo, rotuloDesconto, IMPRESSORA_PARCELADA, parcelaDasImpressoras, impressoraEmPagamento, saldoDaImpressora, formaTravada, vencimentoDaParcela, mesesComDesconto } from '../utils/assinatura';
+import { statusRestaurante, diasAte, produtoDe, precoPlano, planoPorId, rotuloRegime, fmtPreco, mensalComAparelhos, mensalCombinado, ADICIONAL_APARELHO, aparelhosInclusos, descontoDaLinha, descontoAtivo, rotuloDesconto, IMPRESSORA_PARCELADA, TOLERANCIA_CONTRATO_DIAS, impressoraEmPagamento, saldoDaImpressora, formaTravada, vencimentoDaParcela, mesesComDesconto } from '../utils/assinatura';
 import { quandoFoiVisto } from '../lib/aparelhos';
 import { calcularEncargo } from '../utils/encargos';
 import {
   filaDoPainel, numerosDoPainel, passaNoFiltro, situacaoPresenca, contasEmUso, planosDaConta, cobrancaDaConta, avisoDaConta, mesDaConta,
-  SITUACOES, abaDoFeedback, resumoDoFeedback, linhaDoRegistro, acessoDepoisDe, faltaDoAparelho, dividaDaConta,
+  SITUACOES, abaDoFeedback, resumoDoFeedback, linhaDoRegistro, acessoDepoisDe, somarDias, faltaDoAparelho, dividaDaConta,
 } from '../utils/painel';
 import { lerDinheiro } from '../utils/dinheiro';
 import { temCaixaDeEntrada } from '../utils/contas';
@@ -506,7 +506,8 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       incluiEncargo: c.incluiEncargo,
       incluiImpressora: c.incluiImpressora,
       obs: v?.id === r.id ? v.obs : '',
-      pagoEm: v?.id === r.id ? v.pagoEm : hoje(),
+      // o dia do aviso é o do Pix: é ele que diz se houve atraso
+      pagoEm: v?.id === r.id ? v.pagoEm : (r.aviso_pagamento_em && !avisoDe(r).aParte ? diaDoBanco(r.aviso_pagamento_em) : hoje()),
       visto: fotoDaConta(r),      // a conta como estava ao abrir (ver contaMudou)
       sugerido: fmtPreco(c.valor),
     }));
@@ -532,10 +533,13 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
 
   // O preço mudou com o formulário aberto (aparelho a mais, desconto, parcela):
   // o valor sugerido acompanha. O que a pessoa digitou fica como está.
-  const recalcularCobranca = (r) => setCobrando(v => {
-    if (v?.id !== r.id || v.valor !== v.sugerido) return v;
-    const valor = fmtPreco(cobrancaDe(r, { planoId: v.plano, incluiEncargo: v.incluiEncargo, incluiImpressora: v.incluiImpressora }).valor);
-    return { ...v, valor, sugerido: valor, visto: { ...v.visto, aparelhos_extras: extrasDe(r) } };
+  // ⚠️ E A IMPRESSORA TAMBÉM (24/12/2026): a parcela saía do plano, e o registro
+  // guardava os R$ 60 dela sem dar baixa em parcela nenhuma.
+  const recalcularCobranca = (r, contas = {}) => setCobrando(v => {
+    if (v?.id !== r.id) return v;
+    const c = cobrancaDe(r, { ...contas, planoId: v.plano, incluiEncargo: v.incluiEncargo, incluiImpressora: v.incluiImpressora });
+    const valor = fmtPreco(c.valor);
+    return { ...v, sugerido: valor, incluiImpressora: c.incluiImpressora, visto: { ...v.visto, aparelhos_extras: extrasDe(r) }, ...(v.valor === v.sugerido ? { valor } : {}) };
   });
 
   const registrarPagamento = async (r) => {
@@ -549,6 +553,7 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
     const { valor, erro: valorErrado } = lerDinheiro(c.valor, 'o valor recebido');
     if (valorErrado) { toast(valorErrado, 'aviso'); return; }
     const dias = parseInt(c.dias, 10) || 0;
+    if (!c.pagoEm) { toast('Diga a data do Pix.', 'aviso'); return; }
     if (c.pagoEm > hoje()) { toast('A data do Pix está no futuro. Confira.', 'aviso'); return; }
     // ⚠️ A DATA QUE O BANCO VAI GRAVAR, ANTES DE GRAVAR (24/12/2026, regras R3 e
     // R4). A parcela do contrato mantém o dia combinado, e quem paga no teste
@@ -557,7 +562,9 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
     const depois = dias > 0 ? acessoDepoisDe(r, dias) : null;
     // depois de registrar, a parcela deixa de estar atrasada e os juros dela
     // não podem mais ser lançados
-    const semJuros = contrato && depois && !encargos[r.id] ? calcularEncargo(r.parcela_contrato, r.assinatura_ate) : null;
+    const semJuros = contrato && depois && !encargos[r.id] ? calcularEncargo(r.parcela_contrato, r.assinatura_ate, new Date(`${c.pagoEm}T12:00:00`).getTime()) : null;
+    // a parcela seguinte também já venceu: a data nova está no passado
+    const jaVenceu = contrato && depois && depois.ate < hoje();
     // só as impressoras que vieram NESTE Pix avançam
     const parcelas = c.incluiImpressora ? cobrancaDe(r, { planoId: c.plano, incluiImpressora: true }).parcelas : [];
     // ⚠️ OS APARELHOS A MAIS (M64) JÁ ESTÃO NO VALOR — é a conta do QR do
@@ -568,8 +575,10 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
     const ok = await confirm({
       titulo: 'Registrar pagamento',
       mensagem: `${r.nome}\n\nRecebido: ${brlAdmin(valor + valorExtras)}`
-        + (c.incluiImpressora ? '\nInclui a parcela da impressora.' : '')
+        + (c.pagoEm !== hoje() ? `\nData do Pix: ${dataBR(c.pagoEm)}.` : '')
+        + (parcelas.length ? '\nInclui a parcela da impressora.' : '')
         + (!depois ? '\nSem alterar a data de acesso.'
+          : jaVenceu ? `\nA parcela de ${dataBR(depois.ate)} já venceu e continua em aberto: sem ela, o acesso acaba em ${dataBR(somarDias(depois.ate, TOLERANCIA_CONTRATO_DIAS))}.`
           : contrato && dias % 30 === 0 ? `\nA próxima parcela vence em ${dataBR(depois.ate)}.`
           : `\n${r.bloqueado ? 'Assinatura' : 'Acesso'} até ${dataBR(depois.ate)} (mais ${plural(dias, 'dia', 'dias')}).`)
         + (depois?.puladas.length ? `\n\nEste pagamento cobre ${plural(dias / 30, 'parcela', 'parcelas')}. ${depois.puladas.length > 1 ? 'Continuam em aberto as' : 'Continua em aberto a'} de ${listaE(depois.puladas.map(dataBR))}: se ele vai pagar, lance como cobrança à parte.` : '')
@@ -588,7 +597,7 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
         p_meio: 'pix', p_contas_extras: extras, p_valor_extras: valorExtras,
         p_observacao: c.obs || null,
         // o dia em que o Pix caiu: o de sábado, registrado na segunda, é de sábado
-        p_pago_em: c.pagoEm || hoje(),
+        p_pago_em: c.pagoEm,
       });
       if (error) {
         // ⚠️ SEM RESPOSTA NÃO É "NÃO GRAVOU": pode ter gravado e a volta se
@@ -618,7 +627,7 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       }
       setCobrando(null);
       if (pagamentos?.id === r.id) carregarPagamentos(r);
-      toast(`${r.nome}: ${brlAdmin(valor + valorExtras)} registrado${dias > 0 ? `, ${r.bloqueado ? 'assinatura' : 'acesso'} até ${dataBR(data)}` : ''}.`
+      toast(`${r.nome}: ${brlAdmin(valor + valorExtras)} registrado${jaVenceu ? `. A parcela de ${dataBR(data)} continua em aberto` : dias > 0 ? `, ${r.bloqueado ? 'assinatura' : 'acesso'} até ${dataBR(data)}` : ''}.`
         + (r.bloqueado ? ' A conta continua suspensa: reative para liberar.' : ''), r.bloqueado ? 'aviso' : 'sucesso', r.bloqueado ? { duracao: 8000 } : undefined);
       return undefined;
     });
@@ -647,11 +656,13 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       : '';
     // o dia do vencimento: o que já vale, ou o do 1º pagamento (M71)
     const dia = r.contrato_dia || (aindaVale(r.assinatura_ate) ? Number(diaDoBanco(r.assinatura_ate).slice(8)) : null);
+    // no teste, quem paga antes não perde os dias: o contrato começa no fim dele
+    const fimDoTeste = aindaVale(r.teste_ate) ? Number(diaDoBanco(r.teste_ate).slice(8)) : null;
     const ok = await confirm({
       titulo: v === null ? 'Encerrar contrato' : (r.parcela_contrato ? 'Alterar parcela do contrato' : 'Registrar contrato parcelado'),
       mensagem: v === null
         ? `Encerrar o contrato de "${r.nome}"?\n\nEle deixa de ter os 10 dias de tolerância e os juros de atraso. Faça isso quando o contrato terminar ou for rescindido.`
-        : `"${r.nome}" — parcela de R$ ${fmtPreco(v)} por mês, ${dia ? `todo dia ${dia}` : 'no dia em que ele fizer o 1º pagamento'}. Para combinar outro dia, use "Vencimento exato".\n\nCom isso: 10 dias de tolerância antes de suspender o acesso (cláusula 7ª) e juros de atraso calculados sobre esta parcela (cláusula 6ª).${avisoAparelhos}`,
+        : `"${r.nome}" — parcela de R$ ${fmtPreco(v)} por mês, ${dia ? `todo dia ${dia}` : fimDoTeste ? `todo dia ${fimDoTeste}, quando o teste acaba, ou no dia do 1º pagamento, se for depois` : 'no dia em que ele fizer o 1º pagamento'}. Para combinar outro dia, use "Vencimento exato".\n\nCom isso: 10 dias de tolerância antes de suspender o acesso (cláusula 7ª) e juros de atraso calculados sobre esta parcela (cláusula 6ª).${avisoAparelhos}`,
       confirmar: v === null ? 'Encerrar' : 'Salvar',
       perigo: v === null,
     });
@@ -752,7 +763,13 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     if (!ok) return;
     const feito = await umaPorVez('aparelho', async () => {
       if (await contaMudou(r, r, ['aparelhos_extras'], 'O aparelho já pode ter sido confirmado.')) return 'mudou';
-      const { data, error } = await supabase.rpc('confirmar_aparelho_extra', { p_restaurante: r.id, p_aparelho: a.id, p_valor: ADICIONAL_APARELHO });
+      let { data, error } = await supabase.rpc('confirmar_aparelho_extra', { p_restaurante: r.id, p_aparelho: a.id, p_valor: ADICIONAL_APARELHO });
+      // ⚠️ A RESPOSTA PODE TER SE PERDIDO NA VOLTA: se a conta já está com o
+      // aparelho a mais, entrou, e a oferta dos meses que faltam tem de vir.
+      if (error && ehFalhaDeRede(error)) {
+        const { data: lida } = await supabase.from('restaurantes').select(FOTO_DA_CONTA).eq('id', r.id);
+        if (lida?.[0] && extrasDe(lida[0]) === extras) { data = extras; error = null; }
+      }
       if (error) { toast('Não confirmou: ' + (ehFalhaDeRede(error) ? 'o banco não respondeu. Espere um minuto e veja se o aparelho entrou.' : error.message), 'erro'); return 'mudou'; }
       trocarAparelhos(r.id, x => ({
         ...x, aparelhos_extras: Number(data) || extras,
@@ -776,16 +793,21 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     if (!faltaDoAparelho(r, [], { primeiroPago })) return;
     const { data, error } = await supabase.rpc('pagamentos_do_restaurante', { p_restaurante: r.id });
     if (error) {
-      toast(`Não li os pagamentos de ${r.nome}. O plano está pago até ${dataBR(r.assinatura_ate)}: veja se falta cobrar o aparelho até lá.`, 'aviso', { duracao: 9000 });
+      toast(`Não li os pagamentos de ${r.nome}. O plano vale até ${dataBR(r.assinatura_ate)}: veja se falta cobrar o aparelho até lá.`, 'aviso', { duracao: 9000 });
       return;
     }
     const falta = faltaDoAparelho(r, data, { primeiroPago });
+    if (!falta) return;
+    const motivos = [falta.desconto ? `os ${Math.round(falta.desconto * 100)}% do plano dele` : '', falta.valor < Math.round(falta.cheio * (1 - falta.desconto) * 100) / 100 ? 'o desconto combinado' : ''].filter(Boolean);
     const ok = await confirm({
       titulo: 'Cobrar o aparelho até o fim do plano?',
-      mensagem: `O plano de "${r.nome}" está pago até ${dataBR(r.assinatura_ate)}, e até lá nenhum Pix inclui este aparelho.\n\n${plural(falta.meses, 'mês', 'meses')} × ${brlAdmin(ADICIONAL_APARELHO)}${falta.desconto ? `, com os ${Math.round(falta.desconto * 100)}% do plano dele` : ''}: ${brlAdmin(falta.valor)}.\n\nLançar como cobrança à parte? O cliente vê na hora, com o Pix.`,
+      mensagem: `O plano de "${r.nome}" vale até ${dataBR(r.assinatura_ate)}, e até lá nenhum Pix inclui este aparelho.\n\n${plural(falta.meses, 'mês', 'meses')} × ${brlAdmin(ADICIONAL_APARELHO)}${motivos.length ? `, com ${listaE(motivos)}` : ''}: ${brlAdmin(falta.valor)}.\n\nLançar como cobrança à parte? O cliente vê na hora, com o Pix.`,
       confirmar: 'Lançar', cancelar: 'Agora não',
     });
-    if (ok) await gravarAvulsa(r, `Aparelho a mais: ${plural(falta.meses, 'mês', 'meses')}, até ${dataBR(r.assinatura_ate)}`, falta.valor);
+    if (!ok) return;
+    const descricao = `Aparelho a mais: ${plural(falta.meses, 'mês', 'meses')}, até ${dataBR(r.assinatura_ate)}`;
+    // não gravou: a conta feita fica no formulário, para tentar de novo
+    if (await gravarAvulsa(r, descricao, falta.valor) === false) setAvulsaForm({ restId: r.id, descricao, valor: fmtPreco(falta.valor) });
   };
   const dispensarAparelho = async (r, a) => {
     const ok = await confirm({
@@ -836,9 +858,20 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
   };
 
   // ── Desconto combinado e cobrança à parte (M54) ─────────────────
+  const relerAvulsas = async (r) => {
+    const { data: avs, error } = await supabase.rpc('cobrancas_avulsas_admin');
+    if (error || !avs) setFaltou(prev => [...new Set([...prev, 'as cobranças à parte'])]);
+    else setAvulsas(prev => ({ ...prev, [r.id]: avs.filter(a => a.restaurante_id === r.id) }));
+  };
   const gravarAvulsa = (r, descricao, valor) => umaPorVez('avulsa', async () => {
     const { data, error } = await supabase.rpc('lancar_cobranca_avulsa', { p_restaurante: r.id, p_descricao: descricao, p_valor: valor });
-    if (error || !data) { toast('Não lançou: ' + (error?.message || 'sem resposta'), 'erro'); return false; }
+    if (error || !data) {
+      if (ehFalhaDeRede(error)) {
+        await relerAvulsas(r);
+        toast('O banco não respondeu. Veja se a cobrança apareceu na lista antes de lançar de novo.', 'erro', { duracao: 9000 });
+      } else toast('Não lançou: ' + (error?.message || 'sem resposta'), 'erro');
+      return false;
+    }
     setAvulsas(prev => ({ ...prev, [r.id]: [...(prev[r.id] || []), data] }));
     toast('Cobrança à parte lançada: o cliente vê em Planos e pagamento, com o Pix.', 'sucesso');
     return true;
@@ -895,6 +928,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
   };
 
   const baixarAvulsa = async (r, a, pago) => {
+    if (!pago && a.avisado_em) { toast(`${a.avisado_por || 'O cliente'} avisou o Pix desta cobrança. Toque em "recebi" ou "não caiu" antes.`, 'aviso', { duracao: 8000 }); return; }
     const ok = await confirm({
       titulo: pago ? 'Cobrança recebida' : 'Dispensar cobrança',
       // ⚠️ O saldo da impressora tirou as parcelas do Pix: dispensar a cobrança
@@ -920,8 +954,27 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
   // ⚠️ PIX PRÓPRIO JÁ VEM MARCADO quando o plano não vai pedir a parcela tão
   // cedo (24/12/2026, regra R11): quem pagou o ano só veria a 1ª parcela no ano
   // seguinte, e a cortesia, que não paga plano, nunca. Com contrato há Pix todo mês.
-  const planoNaoPedeLogo = (r) => !(Number(r.parcela_contrato) > 0)
-    && ((r.regime || 'pagante') !== 'pagante' || (aindaVale(r.assinatura_ate) && diasAte(r.assinatura_ate) > 45));
+  const planoNaoPedeLogo = (r) => (r.regime || 'pagante') !== 'pagante'
+    || (!(Number(r.parcela_contrato) > 0) && aindaVale(r.assinatura_ate) && diasAte(r.assinatura_ate) > 45);
+  // A lista nova na tela E no formulário de pagamento que estiver aberto.
+  const guardarImpressoras = (r, mudar) => {
+    setImpressoras(prev => ({ ...prev, [r.id]: mudar(prev[r.id] || []) }));
+    recalcularCobranca(r, { impressoras: mudar(impressoras[r.id] || []) });
+  };
+  // ⚠️ PIX AVISADO SE RESOLVE ANTES (24/12/2026). Cobrar o saldo, remover ou
+  // trocar a cobrança apagava da fila o Pix que o cliente já tinha feito, e ele
+  // era cobrado de novo. O banco recusa também.
+  const temPixAvisado = (r, i, doPlano = true) => {
+    if (i.pix_proprio && i.avisado_em && impressoraEmPagamento(i)) {
+      toast(`${i.avisado_por || 'O cliente'} avisou o Pix da parcela ${i.parcelas_pagas + 1}. Toque em "recebi a parcela" ou "não caiu" antes.`, 'aviso', { duracao: 8000 });
+      return true;
+    }
+    if (doPlano && r.aviso_pagamento_em && !avisoDe(r).aParte) {
+      toast(`Ele avisou o pagamento do plano, de ${brlAdmin(avisoDe(r).valor)}. Registre ou dispense esse aviso antes: a mudança altera o valor esperado.`, 'aviso', { duracao: 8000 });
+      return true;
+    }
+    return false;
+  };
   const abrirVendaImpressora = (r) => {
     const proprio = planoNaoPedeLogo(r);
     setImpForm({ restId: r.id, ...daForma((!proprio && formaTravada(impressoras[r.id])) || 'mensal'), proprio, inicio: '', unidade: '', obs: '' });
@@ -945,7 +998,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     const pagoAte = aindaVale(r.assinatura_ate) ? r.assinatura_ate : null;
     const nasDatas = `A 1ª parcela vence em ${dataBR(inicio)}${parcelas > 1 ? ` e as outras ${{ mensal: 'de mês em mês', semestral: 'de 6 em 6 meses', anual: 'de ano em ano' }[f.forma]}` : ''}`;
     const quandoEntra = f.proprio ? `${nasDatas}, cada uma com o Pix dela, em Planos e pagamento. O plano dele não muda.`
-      : contrato && f.forma !== 'mensal' ? `${nasDatas}, junto da parcela do contrato daquele mês.`
+      : contrato && f.forma !== 'mensal' ? `${nasDatas}, na parcela do contrato mais perto dessa data.`
       : (parcelas === 1 ? 'A parcela entra no próximo pagamento do cliente' : `Uma parcela entra em cada um dos próximos ${parcelas} pagamentos do cliente`)
         + (f.inicio > hoje() ? `, a partir de ${dataBR(f.inicio)}` : '')
         + (pagoAte ? `. O plano dele está pago até ${dataBR(pagoAte)}` : '') + '.'
@@ -963,18 +1016,18 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
         p_inicio: inicio, p_unidade: f.unidade || null, p_observacao: f.obs || null, p_pix_proprio: !!f.proprio,
       });
       if (error || !data) { toast('Não lançou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
-      setImpressoras(prev => ({ ...prev, [r.id]: [...(prev[r.id] || []), data] }));
+      guardarImpressoras(r, l => [...l, data]);
       setImpForm(null);
       toast(f.proprio ? `Impressora lançada: a 1ª parcela aparece para o cliente ${inicio > hoje() ? `em ${dataBR(inicio)}` : 'agora'}, com o Pix dela.`
         : f.inicio > hoje() ? `Impressora lançada: a parcela entra no Pix a partir de ${dataBR(f.inicio)}.` : 'Impressora lançada: a parcela entra no próximo Pix do cliente.', 'sucesso');
     });
   };
-  const trocarImpressora = (r, data) => setImpressoras(prev => ({ ...prev, [r.id]: (prev[r.id] || []).map(x => (x.id === data.id ? data : x)) }));
+  const trocarImpressora = (r, data) => guardarImpressoras(r, l => l.map(x => (x.id === data.id ? data : x)));
   const receberParcelaImpressora = async (r, i) => {
     const numero = i.parcelas_pagas + 1;
     const ok = await confirm({
       titulo: 'Parcela da impressora recebida',
-      mensagem: `${r.nome}\n\nParcela ${numero} de ${i.parcelas}: ${brlAdmin(i.valor_parcela)}.\n\nEla vai para o histórico de pagamentos${numero === i.parcelas ? ', e a impressora fica quitada: é do cliente' : ''}. A data de acesso não muda.`,
+      mensagem: `${r.nome}\n\nParcela ${numero} de ${i.parcelas}: ${brlAdmin(i.valor_parcela)}.${i.avisado_em && diaDoBanco(i.avisado_em) !== hoje() ? ` Pix de ${dataBR(i.avisado_em)}.` : ''}\n\nEla vai para o histórico de pagamentos${numero === i.parcelas ? ', e a impressora fica quitada: é do cliente' : ''}. A data de acesso não muda.`,
       confirmar: 'Recebi',
     });
     if (!ok) return;
@@ -983,7 +1036,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
       if (error || !data) {
         // a parcela pode já ter entrado (resposta perdida, ou outro aparelho): relê
         const { data: novas } = await supabase.rpc('impressoras_admin');
-        if (novas) setImpressoras(prev => ({ ...prev, [r.id]: novas.filter(x => x.restaurante_id === r.id) }));
+        if (novas) guardarImpressoras(r, () => novas.filter(x => x.restaurante_id === r.id));
         carregarPagamentos(r);
         toast('Não registrou: ' + (ehFalhaDeRede(error) ? 'o banco não respondeu. Confira em Pagamentos se entrou, antes de tentar de novo.' : error?.message || 'sem resposta'), 'erro', { duracao: 8000 });
         return;
@@ -995,10 +1048,12 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
   };
   const mudarPixProprio = async (r, i) => {
     const proprio = !i.pix_proprio;
+    if (temPixAvisado(r, i)) return;
+    const solta = !(Number(r.parcela_contrato) > 0) && !formaTravada((impressoras[r.id] || []).filter(x => x.id !== i.id));
     const ok = await confirm({
       titulo: proprio ? 'Dar Pix próprio à parcela' : 'Pôr a parcela junto do plano',
       mensagem: proprio
-        ? `${r.nome}\n\nA parcela sai do Pix do plano e ganha o dela, com vencimento em ${dataBR(vencimentoDaParcela(i))}. O plano dele deixa de ficar preso no ${ROTULO_FORMA_IMP[i.forma]}.`
+        ? `${r.nome}\n\nA parcela sai do Pix do plano e ganha o dela, com vencimento em ${dataBR(vencimentoDaParcela(i))}.${solta ? ` O plano dele deixa de ficar preso no ${ROTULO_FORMA_IMP[i.forma]}.` : ''}`
         : `${r.nome}\n\nA parcela volta para o Pix do plano${Number(r.parcela_contrato) > 0 ? '' : `, que fica no ${ROTULO_FORMA_IMP[i.forma]} até ela ser quitada`}.${aindaVale(r.assinatura_ate) ? ` O próximo é em ${dataBR(r.assinatura_ate)}.` : ''}`,
       confirmar: proprio ? 'Dar Pix próprio' : 'Pôr no plano',
     });
@@ -1009,6 +1064,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     toast(proprio ? 'A parcela agora tem Pix próprio.' : 'A parcela voltou para o Pix do plano.', 'sucesso');
   };
   const cobrarSaldoImpressora = async (r, i) => {
+    if (temPixAvisado(r, i)) return;
     const saldo = saldoDaImpressora(i);
     const ok = await confirm({
       titulo: 'Cobrar o saldo da impressora',
@@ -1018,14 +1074,13 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     if (!ok) return;
     const { error } = await supabase.rpc('cobrar_saldo_impressora', { p_id: i.id });
     if (error) { toast('Não cobrou: ' + error.message, 'erro'); return; }
-    setImpressoras(prev => ({ ...prev, [r.id]: (prev[r.id] || []).map(x => (x.id === i.id ? { ...x, saldo_cobrado_em: new Date().toISOString() } : x)) }));
+    guardarImpressoras(r, l => l.map(x => (x.id === i.id ? { ...x, saldo_cobrado_em: new Date().toISOString() } : x)));
     // a cobrança à parte nova aparece na lista do cartão
-    const { data: avs, error: eAvs } = await supabase.rpc('cobrancas_avulsas_admin');
-    if (eAvs || !avs) setFaltou(prev => [...new Set([...prev, 'as cobranças à parte'])]);
-    else setAvulsas(prev => ({ ...prev, [r.id]: avs.filter(a => a.restaurante_id === r.id) }));
+    await relerAvulsas(r);
     toast(`Saldo de R$ ${fmtPreco(saldo)} lançado como cobrança à parte.`, 'sucesso');
   };
   const corrigirParcelasImpressora = async (r, i) => {
+    if (temPixAvisado(r, i, false)) return;
     const pagas = parseInt(impCorrige?.pagas, 10);
     if (!(pagas >= 0 && pagas <= i.parcelas)) { toast(`Digite de 0 a ${i.parcelas}.`, 'aviso'); return; }
     const { data, error } = await supabase.rpc('corrigir_parcelas_impressora', { p_id: i.id, p_pagas: pagas });
@@ -1035,6 +1090,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     toast('Parcelas corrigidas.', 'sucesso');
   };
   const removerImpressora = async (r, i) => {
+    if (temPixAvisado(r, i, impressoraEmPagamento(i))) return;
     const ok = await confirm({
       titulo: 'Remover impressora',
       mensagem: `Tirar a impressora de "${r.nome}"? Use só para lançamento feito por engano: a parcela sai do Pix do cliente.`,
@@ -1043,7 +1099,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     if (!ok) return;
     const { error } = await supabase.rpc('remover_impressora', { p_id: i.id });
     if (error) { toast('Não removeu: ' + error.message, 'erro'); return; }
-    setImpressoras(prev => ({ ...prev, [r.id]: (prev[r.id] || []).filter(x => x.id !== i.id) }));
+    guardarImpressoras(r, l => l.filter(x => x.id !== i.id));
     toast('Impressora removida.', 'sucesso');
   };
 
@@ -1312,7 +1368,12 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
   const apagarRestaurante = async (r) => {
     // ⚠️ A DÍVIDA APARECE ANTES (24/12/2026, regra R7): apagada a conta, a
     // cobrança em aberto e o saldo da impressora sumiam junto, sem ninguém ver.
-    const divida = dividaDaConta({ ...contasDe(r), avulsas: avulsas[r.id] });
+    const semVer = faltou.filter(x => [...ENTRAM_NO_VALOR, 'as cobranças à parte'].includes(x));
+    if (semVer.length) {
+      toast(`Não carreguei ${listaE(semVer)}, e não dá para saber o que ele deve. Toque em "Tentar de novo", no alto da tela, antes de apagar.`, 'aviso', { duracao: 9000 });
+      return;
+    }
+    const divida = dividaDaConta({ ...contasDe(r), avulsas: avulsas[r.id], conta: r });
     const digitado = window.prompt(
       `APAGAR DEFINITIVAMENTE "${r.nome}"?\n\n`
       + (divida.total > 0 ? `ATENÇÃO: falta receber ${brlAdmin(divida.total)} (${divida.linhas.map(l => `${l.texto}: ${brlAdmin(l.valor)}`).join('; ')}).\n\n` : '')
@@ -2972,13 +3033,14 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                             </span>
                           </label>
                         )}
-                        {parcelaDasImpressoras(impressoras[r.id]).total > 0 && (
+                        {/* a mesma lista que o valor soma e que o registro avança */}
+                        {cobrancaDe(r, { planoId: cobrando.plano }).impressora.total > 0 && (
                           <label className="flex items-start gap-2 text-xs text-gray-700">
                             <input type="checkbox" checked={!!cobrando.incluiImpressora} className="mt-0.5"
                               onChange={e => mudarCobranca(r, { incluiImpressora: e.target.checked })} />
                             <span>
-                              Este pagamento inclui a parcela da impressora: R$ {fmtPreco(parcelaDasImpressoras(impressoras[r.id]).total)}
-                              {' '}({parcelaDasImpressoras(impressoras[r.id]).linhas.map(l => `${l.numero} de ${l.de}`).join(', ')}).
+                              Este pagamento inclui a parcela da impressora: R$ {fmtPreco(cobrancaDe(r, { planoId: cobrando.plano }).impressora.total)}
+                              {' '}({cobrancaDe(r, { planoId: cobrando.plano }).impressora.linhas.map(l => `${l.numero} de ${l.de}`).join(', ')}).
                               Ao registrar, a parcela avança.
                             </span>
                           </label>

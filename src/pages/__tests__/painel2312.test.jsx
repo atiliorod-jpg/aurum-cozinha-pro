@@ -435,7 +435,7 @@ describe('E — frases do painel que não são verdade', () => {
     await clicar(/^semestral: 2 × 290,00/);
     await clicar('Vender impressora');
     const texto = (await pergunta()).textContent;
-    expect(texto).toMatch(/A 1ª parcela vence em 23\/12\/2026 e as outras de 6 em 6 meses, junto da parcela do contrato/);
+    expect(texto).toMatch(/A 1ª parcela vence em 23\/12\/2026 e as outras de 6 em 6 meses, na parcela do contrato mais perto dessa data/);
     expect(texto).not.toMatch(/próximos 2 pagamentos/);
     expect(texto).not.toMatch(/o plano dele fica no semestral/);
   });

@@ -355,6 +355,8 @@ function usePreviaQueCabe(caixaRef, ativa) {
   return zoom;
 }
 
+const DA_EMBALAGEM = 'validade da embalagem';
+
 export default function EtiquetaPrint() {
   const { etiquetaState, etiquetaOpcoes, fecharEtiquetas, toast } = useUI();
   const { sessao, impersonando } = useAuth();
@@ -843,7 +845,7 @@ export default function EtiquetaPrint() {
     // a sugestão de 3 dias do produto aberto sem prazo (Seco) também se diz
     const sugerido = (it) => {
       const d = prazoInicialDaEtiqueta(it).dias;
-      if (valeAEmbalagem(it)) return 'validade da embalagem';
+      if (valeAEmbalagem(it)) return DA_EMBALAGEM;
       return d > 0 ? `${d} ${d === 1 ? 'dia' : 'dias'}${usandoSugestaoDeAbertura(it, d) ? ' (sugestão)' : ''}` : 'sem validade';
     };
     const m = valor.startsWith('m:') ? metodosLigados(item).find(x => x.id === valor.slice(2)) : null;
@@ -1420,7 +1422,9 @@ export default function EtiquetaPrint() {
                       <div className="border-[3px] border-polo-navy rounded-2xl bg-polo-beige px-3 py-1.5">
                         {opcoes.length <= 1 || reimpressao(item) ? (<>
                           <p className={classeRotulo}>{rotulo}</p>
-                          <p className="text-lg font-black text-polo-navy">{textoDaOpcao(item, atual)}</p>
+                          {/* ⚠️ com a validade da embalagem, o campo logo abaixo já a
+                              pede: repetir aqui custava uma 3ª linha, e a janela rolava */}
+                          <p className="text-lg leading-tight font-black text-polo-navy">{textoDaOpcao(item, atual).replace(` · ${DA_EMBALAGEM}`, '')}</p>
                         </>) : (<>
                           <label htmlFor={`ep-armaz-${idx}`} className={classeRotulo}>{rotulo}</label>
                           {/* ⚠️ Trocar RESEMEIA o prazo (ver escolherConservacao). */}
@@ -1540,14 +1544,15 @@ export default function EtiquetaPrint() {
                       Com a chave desligada, o aviso ocupa a MESMA altura (28 px,
                       48 em tela alta): duas linhas de 14 px no celular estreito. */}
                   {pedeEmbalagem ? (
-                    <div className="rounded-xl alto:rounded-2xl bg-ok-suave text-ok-tinta px-3 py-1.5 alto:py-2">
+                    <div className="rounded-xl alto:rounded-2xl bg-ok-suave text-ok-tinta px-3 py-1 alto:py-2">
                       <div className="flex items-center gap-2">
                         <label htmlFor={`ep-embal-${idx}`} className="flex-1 min-w-0 text-sm font-semibold leading-tight">Validade da embalagem</label>
                         <input id={`ep-embal-${idx}`} type="date" value={item.valOriginal || ''} aria-describedby={`ep-embal-${idx}-d`}
                           onChange={e => setItem(idx, { valOriginal: e.target.value })}
                           className="min-h-11 w-[9.75rem] flex-shrink-0 border-2 border-polo-linha focus:border-polo-navy rounded-xl px-2 text-base font-bold text-polo-navy bg-white" />
                       </div>
-                      <p id={`ep-embal-${idx}-d`} className="text-xs">Em branco, a etiqueta sai com “{VER_EMBALAGEM}”.</p>
+                      {/* só para o leitor de tela: a prévia já mostra o que sai */}
+                      <p id={`ep-embal-${idx}-d`} className="sr-only">Em branco, a etiqueta sai com “{VER_EMBALAGEM}”.</p>
                     </div>
                   ) : campos.validadeFmt && !validadeSai ? (
                     <div className="flex items-center gap-2.5 rounded-xl alto:rounded-2xl bg-amber-100 text-amber-900 px-3 py-1 alto:py-2">

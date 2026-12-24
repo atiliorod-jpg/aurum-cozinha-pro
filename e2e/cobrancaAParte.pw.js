@@ -19,7 +19,7 @@ const IMPRESSORA = {
 };
 const abrir = (page, extra = {}) => abrirComConta(page, {
   restaurante: { assinatura_ate: dias(200) },
-  rpc: { minhas_cobrancas_avulsas: () => [VISITA], minhas_impressoras: () => [IMPRESSORA], ...extra },
+  rpc: { minhas_cobrancas_avulsas: () => [VISITA], minhas_impressoras_todas: () => [IMPRESSORA], ...extra },
 });
 const cartao = (page) => page.getByText('2 cobranças à parte');
 const abrirAdministracao = async (page) => {
@@ -63,7 +63,7 @@ test('o X dispensa por hoje, e recarregar não traz de volta', async ({ page }) 
   await expect(cartao(page)).toBeVisible({ timeout: 20_000 });
   await page.getByRole('button', { name: 'Dispensar aviso' }).click();
   await expect(cartao(page)).toHaveCount(0);
-  const lida = page.waitForResponse(/minhas_impressoras/);
+  const lida = page.waitForResponse(/minhas_impressoras_todas/);
   await page.reload();
   await lida;
   await expect(page.getByRole('navigation').first()).toBeVisible({ timeout: 20_000 });
@@ -72,7 +72,7 @@ test('o X dispensa por hoje, e recarregar não traz de volta', async ({ page }) 
 
 // o canto é um só: perto de vencer, a cobrança à parte espera a vez dela
 test('com a assinatura vencendo, aparece um cartão só', async ({ page }) => {
-  await abrirComConta(page, { restaurante: { assinatura_ate: dias(1) }, rpc: { minhas_cobrancas_avulsas: () => [VISITA], minhas_impressoras: () => [IMPRESSORA] } });
+  await abrirComConta(page, { restaurante: { assinatura_ate: dias(1) }, rpc: { minhas_cobrancas_avulsas: () => [VISITA], minhas_impressoras_todas: () => [IMPRESSORA] } });
   await expect(page.getByText(/Sua assinatura vence amanhã/)).toBeVisible({ timeout: 20_000 });
   await expect(cartao(page)).toHaveCount(0);
   await page.getByRole('button', { name: 'Dispensar aviso' }).click();

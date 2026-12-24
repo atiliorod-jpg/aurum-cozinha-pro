@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import QRCode from 'qrcode';
 import Layout from '../components/Layout';
 import { useAuth } from '../store/AuthContext';
@@ -98,7 +98,12 @@ export default function Pagamento() {
   const { hash } = useLocation();
   useEffect(() => {
     if (!hash) return;
-    requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    requestAnimationFrame(() => {
+      const secao = document.getElementById(hash.slice(1));
+      // ainda não existe (vem do banco): abre no topo, e ela rola quando chegar
+      if (secao) secao.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else window.scrollTo(0, 0);
+    });
   }, [hash]);
 
   // ⚠️ ENCARGO DE ATRASO (M45): só existe para quem tem contrato parcelado e
@@ -123,7 +128,16 @@ export default function Pagamento() {
   // congelada por 12 meses (cl. 5ª § 3º). Mostrar mensal/semestral/anual a
   // quem assinou contrato convidaria a pagar um valor que não é o dele.
   const parcela = Number(sessao?.parcelaContrato) || 0;
-  const impressoras = useMinhasImpressoras();
+  // ⚠️ RELÊ NA VOLTA AO APP (24/12/2026): a pessoa sai para pagar no banco, e a
+  // Aurum pode confirmar antes de ela voltar. A tela velha pedia o mesmo Pix.
+  const [versao, setVersao] = useState(0);
+  const reler = useCallback(() => setVersao(v => v + 1), []);
+  useEffect(() => {
+    const voltou = () => { if (document.visibilityState === 'visible') reler(); };
+    document.addEventListener('visibilitychange', voltou);
+    return () => document.removeEventListener('visibilitychange', voltou);
+  }, [reler]);
+  const impressoras = useMinhasImpressoras(versao);
   const imp = parcelaDasImpressoras(impressoras, undefined, { contrato: parcela > 0 });
 
   const [planoEscolhido, setPlanoId] = useState('mensal');
@@ -245,7 +259,7 @@ export default function Pagamento() {
       </div>
 
       {/* cobrança à parte lançada pela Aurum (M54) — logo no começo: é conta a pagar */}
-      <SecaoCobrancasAvulsas pix={{ chave: PIX_CHAVE, nome: PIX_NOME, cidade: PIX_CIDADE }} whatsapp={WPP_NUMERO} impressoras={impressoras} />
+      <SecaoCobrancasAvulsas pix={{ chave: PIX_CHAVE, nome: PIX_NOME, cidade: PIX_CIDADE }} whatsapp={WPP_NUMERO} impressoras={impressoras} versao={versao} aoReler={reler} />
 
       {/* Aviso de antecedência — a reativação é manual */}
       <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 mb-5 flex items-start gap-2">

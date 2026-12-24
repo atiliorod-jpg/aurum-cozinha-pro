@@ -14,6 +14,7 @@
 --  O que NÃO mudou de nome continua funcionando para o app antigo, que fica
 --  guardado no aparelho até recarregar.
 --
+--  ⚠️ APLICAR ANTES DE PUBLICAR O APP: o painel novo lê a coluna contrato_dia.
 --  Aplicar:   node scripts/rodar-migracao.mjs 71
 --  Conferir:  node scripts/pentest-financeiro.mjs
 --  ⚠️ As provas no fim rodam DENTRO da migração: se uma falha, nada é aplicado.
@@ -90,7 +91,12 @@ revoke all on function _proximo_dia_do_contrato(date, integer) from public, anon
   • ⚠️ QUEM ACABOU DE PAGAR NÃO FICA NA RUA: se a data nova ainda deixaria o
     acesso cortado (mais de 10 dias de atraso, cl. 7ª), pula para o próximo dia
     do contrato. As parcelas puladas o painel mostra, com as datas.
-  • Dia de graça (`p_pagou` false): a data tem de cair no futuro.
+  • ⚠️ A PARCELA PAGA VALE PELO MENOS MEIO MÊS: com dias de graça no meio, o
+    vencimento sai do dia combinado, e o próximo dia do contrato podia ser
+    amanhã. Vai para o dia do contrato mais perto de um mês.
+  • Dia de graça (`p_pagou` false): soma os dias, sempre a partir de hoje ou do
+    que ainda vale. Só conta em meses quando a conta está em dia e no dia
+    combinado. ⚠️ Contar do vencimento velho dava 1 dia a quem ganhou 90.
 */
 create or replace function _acesso_com_mais(r restaurantes, p_dias integer, p_pagou boolean, out ate timestamptz, out dia integer)
 language plpgsql stable set search_path = public as $$
@@ -99,18 +105,18 @@ begin
   dia := r.contrato_dia;
   v_base := greatest(r.assinatura_ate, case when r.teste_ate > now() then r.teste_ate end,
     case when coalesce(r.regime, 'pagante') <> 'pagante' and r.cortesia_ate > now() then r.cortesia_ate end);
-  if r.parcela_contrato is null or coalesce(r.regime, 'pagante') <> 'pagante' or p_dias % 30 <> 0 then
+  v := (v_base at time zone 'America/Recife')::date;
+  if r.parcela_contrato is null or coalesce(r.regime, 'pagante') <> 'pagante' or p_dias % 30 <> 0
+     or (not p_pagou and (dia is null or v_base is null or v_base <= now() or _proximo_dia_do_contrato(v - 1, dia) <> v)) then
     ate := greatest(v_base, now()) + make_interval(days => p_dias);
     return;
   end if;
   if dia is null or v_base is null then
     v := (greatest(v_base, now()) at time zone 'America/Recife')::date;
     dia := coalesce(dia, extract(day from v)::int);
-  else
-    v := (v_base at time zone 'America/Recife')::date;
   end if;
-  for i in 1 .. p_dias / 30 loop v := _proximo_dia_do_contrato(v, dia); end loop;
-  while v + (case when p_pagou then 10 else -1 end) < v_hoje loop v := _proximo_dia_do_contrato(v, dia); end loop;
+  for i in 1 .. p_dias / 30 loop v := _proximo_dia_do_contrato(v + (case when i = 1 then 14 else 0 end), dia); end loop;
+  while p_pagou and v + 10 < v_hoje loop v := _proximo_dia_do_contrato(v, dia); end loop;
   ate := _fim_do_dia((v + time '12:00') at time zone 'America/Recife');
 end $$;
 revoke all on function _acesso_com_mais(restaurantes, integer, boolean) from public, anon, authenticated;
@@ -232,7 +238,7 @@ end $$;
 -- ── 3) O DIA DAQUI NAS OUTRAS FUNÇÕES ─────────────────────────────────
 create or replace function confirmar_aparelho_extra(p_restaurante uuid, p_aparelho uuid default null, p_valor numeric default 20)
 returns integer language plpgsql security definer set search_path = public as $$
-declare v_extras int; v_id uuid; v_produto text;
+declare v_extras int; v_id uuid; v_produto text; v_dia date;
 begin
   if not coalesce(sou_super_admin(), false) then raise exception 'Apenas o administrador do sistema.'; end if;
   if p_valor is null or p_valor < 0 or p_valor > 1000 then raise exception 'Valor inválido.'; end if;
@@ -240,7 +246,7 @@ begin
   if not found then raise exception 'Restaurante não encontrado.'; end if;
   update restaurantes set aparelhos_extras = least(50, coalesce(aparelhos_extras, 0) + 1)
    where id = p_restaurante returning aparelhos_extras into v_extras;
-  select a.id into v_id from aparelhos a
+  select a.id, (a.pedido_em at time zone 'America/Recife')::date into v_id, v_dia from aparelhos a
    where a.restaurante_id = p_restaurante
      and (a.id = p_aparelho or (p_aparelho is null and a.pedido_em is not null))
    order by a.pedido_em nulls last limit 1;
@@ -252,7 +258,7 @@ begin
   if p_valor > 0 then
     insert into pagamentos (restaurante_id, pago_em, valor, plano, produto, dias, meio,
                             contas_extras, valor_extras, observacao, registrado_por)
-      values (p_restaurante, _hoje_recife(), 0, 'aparelho', v_produto, 0, 'pix',
+      values (p_restaurante, coalesce(v_dia, _hoje_recife()), 0, 'aparelho', v_produto, 0, 'pix',
               1, p_valor, 'Aparelho a mais (1º mês)', coalesce(auth.jwt() ->> 'email', 'aurum'));
   end if;
   return v_extras;
@@ -316,13 +322,18 @@ begin
 end $$;
 
 -- ⚠️ A COBRANÇA RECEBIDA VAI PARA O HISTÓRICO: "Pagamentos" e "recebido por
--- mês" não contavam esse dinheiro.
+-- mês" não contavam esse dinheiro. O dia é o do aviso, que é o do Pix.
+-- ⚠️ PIX AVISADO SE RESOLVE ANTES: dispensar a cobrança (ou mexer na impressora,
+-- mais abaixo) tirava da fila um Pix que o cliente disse ter feito.
 create or replace function baixar_cobranca_avulsa(p_id uuid, p_pago boolean)
 returns void language plpgsql security definer set search_path = public as $$
 declare c cobrancas_avulsas%rowtype; v_nome text; v_produto text;
 begin
   if not coalesce(sou_super_admin(), false) then
     raise exception 'Apenas o administrador do sistema dá baixa em cobranças.';
+  end if;
+  if not p_pago and exists (select 1 from cobrancas_avulsas where id = p_id and avisado_em is not null and quitado_em is null and dispensado_em is null) then
+    raise exception 'O cliente avisou o Pix desta cobrança. Marque "recebi" ou "não caiu" antes.';
   end if;
   update cobrancas_avulsas
      set quitado_em    = case when p_pago then now() end,
@@ -334,7 +345,7 @@ begin
   select nome, produto into v_nome, v_produto from restaurantes where id = c.restaurante_id;
   if p_pago then
     insert into pagamentos (restaurante_id, pago_em, valor, plano, produto, dias, meio, observacao, registrado_por)
-      values (c.restaurante_id, _hoje_recife(), c.valor, 'avulsa', v_produto, 0, 'pix', c.descricao, coalesce(auth.jwt() ->> 'email', 'aurum'));
+      values (c.restaurante_id, coalesce((c.avisado_em at time zone 'America/Recife')::date, _hoje_recife()), c.valor, 'avulsa', v_produto, 0, 'pix', c.descricao, coalesce(auth.jwt() ->> 'email', 'aurum'));
   end if;
   insert into admin_log (restaurante_id, restaurante, tabela, acao, mudancas, feito_por)
     values (c.restaurante_id, v_nome, 'cobrancas_avulsas', 'UPDATE',
@@ -351,8 +362,19 @@ alter table impressoras_vendidas add column if not exists pix_proprio boolean no
 alter table impressoras_vendidas add column if not exists avisado_em  timestamptz;
 alter table impressoras_vendidas add column if not exists avisado_por text;
 
-drop function if exists minhas_impressoras();
-create function minhas_impressoras()
+-- ⚠️ O APP ANTIGO, guardado no aparelho, chama esta e soma TUDO no Pix do plano:
+-- aqui só vêm as que vão junto dele. O app novo chama a de baixo.
+create or replace function minhas_impressoras()
+returns table (id uuid, unidade_id uuid, forma text, parcelas integer, valor_parcela numeric,
+               parcelas_pagas integer, inicio date, saldo_cobrado_em timestamptz)
+language sql stable security definer set search_path = public as $$
+  select i.id, i.unidade_id, i.forma, i.parcelas, i.valor_parcela, i.parcelas_pagas, i.inicio, i.saldo_cobrado_em
+    from impressoras_vendidas i
+   where i.restaurante_id = meu_restaurante_id() and i.removida_em is null and not i.pix_proprio
+   order by i.criada_em;
+$$;
+
+create or replace function minhas_impressoras_todas()
 returns table(id uuid, unidade_id uuid, forma text, parcelas integer, valor_parcela numeric, parcelas_pagas integer, inicio date,
               saldo_cobrado_em timestamptz, pix_proprio boolean, avisado_em timestamptz)
 language sql stable security definer set search_path = public as $$
@@ -428,6 +450,7 @@ begin
   end if;
   select * into v from impressoras_vendidas where id = p_id for update;
   if not found or not _impressora_em_pagamento(v) then raise exception 'Esta impressora não está em pagamento.'; end if;
+  if v.avisado_em is not null then raise exception 'O cliente avisou o Pix desta parcela. Marque "recebi a parcela" ou "não caiu" antes.'; end if;
   v_outra := _forma_que_trava(v.restaurante_id, p_id);
   if not coalesce(p_sim, false) and v_outra <> v.forma then
     raise exception 'Esta conta já paga uma impressora no %, junto do plano. Esta continua com Pix próprio.', v_outra;
@@ -469,7 +492,7 @@ begin
   if p_numero is distinct from v.parcelas_pagas + 1 then raise exception 'Esta parcela já foi registrada. Confira em Pagamentos.'; end if;
   select produto into v_produto from restaurantes where id = v.restaurante_id;
   insert into pagamentos (restaurante_id, pago_em, valor, plano, produto, dias, meio, observacao, registrado_por)
-    values (v.restaurante_id, coalesce(p_pago_em, _hoje_recife()), v.valor_parcela, 'impressora', v_produto, 0, 'pix',
+    values (v.restaurante_id, coalesce(p_pago_em, (v.avisado_em at time zone 'America/Recife')::date, _hoje_recife()), v.valor_parcela, 'impressora', v_produto, 0, 'pix',
             'Impressora: parcela ' || (v.parcelas_pagas + 1) || ' de ' || v.parcelas, coalesce(auth.jwt() ->> 'email', 'aurum'));
   update impressoras_vendidas set parcelas_pagas = parcelas_pagas + 1, avisado_em = null, avisado_por = null where id = p_id returning * into v;
   return v;
@@ -491,6 +514,42 @@ begin
   returning * into v;
   if not found then raise exception 'Parcelas fora da faixa, ou impressora não encontrada.'; end if;
   return v;
+end $$;
+
+create or replace function cobrar_saldo_impressora(p_id uuid)
+returns numeric language plpgsql security definer set search_path = public as $$
+declare
+  v impressoras_vendidas%rowtype;
+  v_faltam integer;
+  v_saldo numeric;
+begin
+  if not coalesce(sou_super_admin(), false) then
+    raise exception 'Apenas o administrador do sistema cobra o saldo.';
+  end if;
+  select * into v from impressoras_vendidas where id = p_id for update;
+  if not found or v.removida_em is not null then raise exception 'Impressora não encontrada.'; end if;
+  if not _impressora_em_pagamento(v) then raise exception 'Esta impressora não tem saldo a cobrar.'; end if;
+  if v.avisado_em is not null then raise exception 'O cliente avisou o Pix desta parcela. Marque "recebi a parcela" ou "não caiu" antes.'; end if;
+  v_faltam := v.parcelas - v.parcelas_pagas;
+  v_saldo := round(v_faltam * v.valor_parcela, 2);
+  perform lancar_cobranca_avulsa(v.restaurante_id,
+    'Saldo da impressora: ' || v_faltam || ' parcela(s) de R$ ' || replace(to_char(v.valor_parcela, 'FM999990.00'), '.', ','),
+    v_saldo);
+  update impressoras_vendidas set saldo_cobrado_em = now() where id = p_id;
+  return v_saldo;
+end $$;
+
+create or replace function remover_impressora(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not coalesce(sou_super_admin(), false) then
+    raise exception 'Apenas o administrador do sistema remove impressoras.';
+  end if;
+  if exists (select 1 from impressoras_vendidas i where i.id = p_id and i.avisado_em is not null and _impressora_em_pagamento(i)) then
+    raise exception 'O cliente avisou o Pix desta parcela. Marque "recebi a parcela" ou "não caiu" antes.';
+  end if;
+  update impressoras_vendidas set removida_em = now() where id = p_id and removida_em is null;
+  if not found then raise exception 'Impressora não encontrada.'; end if;
 end $$;
 
 -- O Pix avisado não caiu: a cobrança volta a aparecer em aberto para o cliente.
@@ -515,7 +574,7 @@ alter table admin_exclusoes add column if not exists financeiro jsonb;
 create or replace function _financeiro_da_conta(p_restaurante uuid)
 returns jsonb language sql stable set search_path = public as $$
   select jsonb_build_object(
-    'assinatura_ate', r.assinatura_ate, 'parcela_contrato', r.parcela_contrato, 'aparelhos_extras', r.aparelhos_extras,
+    'assinatura_ate', r.assinatura_ate, 'parcela_contrato', r.parcela_contrato, 'contrato_dia', r.contrato_dia, 'regime', r.regime, 'aparelhos_extras', r.aparelhos_extras,
     'pagamentos', coalesce((select jsonb_agg(jsonb_build_object('pago_em', p.pago_em, 'valor', p.valor, 'valor_extras', p.valor_extras,
         'plano', p.plano, 'produto', p.produto, 'dias', p.dias, 'meio', p.meio) order by p.pago_em, p.criado_em)
         from pagamentos p where p.restaurante_id = r.id), '[]'::jsonb),
@@ -609,7 +668,7 @@ do $$
 declare f text;
 begin
   foreach f in array array[
-    'minhas_cobrancas_avulsas()', 'minhas_impressoras()', 'avisar_cobranca_avulsa(uuid, text)', 'avisar_parcela_impressora(uuid, integer, text)',
+    'minhas_cobrancas_avulsas()', 'minhas_impressoras()', 'minhas_impressoras_todas()', 'cobrar_saldo_impressora(uuid)', 'remover_impressora(uuid)', 'avisar_cobranca_avulsa(uuid, text)', 'avisar_parcela_impressora(uuid, integer, text)',
     'avisar_pagamento(text, text)', 'adicionar_impressora(uuid, text, integer, numeric, date, uuid, text, boolean)', 'definir_pix_proprio(uuid, boolean)',
     'pagar_parcela_impressora(uuid, uuid[])', 'receber_parcela_impressora(uuid, integer, date)', 'corrigir_parcelas_impressora(uuid, integer)', 'limpar_aviso_a_parte(uuid)',
     'registrar_pagamento(uuid, numeric, integer, text, text, integer, numeric, text, date)', 'ativar_assinatura(uuid, integer)',
@@ -687,10 +746,15 @@ begin
     perform definir_assinatura(b, ((v_hoje - 100) + time '23:59:59') at time zone 'America/Recife');
     perform registrar_pagamento(b, 99.90, 30, 'mensal');
     if not restaurante_pode_escrever(b) then raise exception 'M71: pagou a parcela e continuou sem acesso.'; end if;
-    -- dias de graça no contrato: a data tem de ser futura
+    -- dias de graça no contrato vencido: contam de hoje, e o dia combinado fica
     perform definir_assinatura(b, ((v_hoje - 30) + time '23:59:59') at time zone 'America/Recife');
     t := ativar_assinatura(b, 30);
-    if (t at time zone 'America/Recife')::date <= v_hoje then raise exception 'M71: 30 dias de graça terminaram em %.', t; end if;
+    if (t at time zone 'America/Recife')::date <> v_hoje + 30 then raise exception 'M71: 30 dias de graça terminaram em %.', t; end if;
+    select contrato_dia into n from restaurantes where id = b;
+    if n <> extract(day from v_hoje - 30)::int then raise exception 'M71: a graça mudou o dia do contrato.'; end if;
+    -- e a parcela paga depois da graça não acaba no dia seguinte
+    t := registrar_pagamento(b, 99.90, 30, 'mensal');
+    if (t at time zone 'America/Recife')::date < v_hoje + 30 + 15 then raise exception 'M71: a parcela depois da graça só foi até %.', t; end if;
     perform definir_parcela_contrato(b, null);
     if exists (select 1 from restaurantes where id = b and contrato_dia is not null) then raise exception 'M71: contrato encerrado e o dia ficou.'; end if;
 
@@ -716,6 +780,8 @@ begin
     select aviso_pagamento_plano into s from restaurantes where id = a;
     if s is distinct from 'mensal' then raise exception 'M71: o aviso da visita apagou o da mensalidade (%).', s; end if;
     perform set_config('request.jwt.claims', v_aurum, true);
+    begin perform baixar_cobranca_avulsa(c1, false); raise exception 'M71: dispensou cobrança com Pix avisado.';
+    exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
     perform baixar_cobranca_avulsa(c1, true);
     select count(*) into n from pagamentos where restaurante_id = a and plano = 'avulsa' and valor = 80 and dias = 0;
     if n <> 1 then raise exception 'M71: a cobrança recebida não entrou no histórico.'; end if;
@@ -746,8 +812,17 @@ begin
     begin perform avisar_parcela_impressora(i3, 2, 'Ana'); raise exception 'M71: avisou a parcela errada.';
     exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
     perform avisar_parcela_impressora(i3, 1, 'Ana');
+    -- o app antigo não vê a de Pix próprio: somaria no Pix do plano
+    select count(*) into n from minhas_impressoras();
+    if n <> 2 or (select count(*) from minhas_impressoras_todas()) <> 3 then raise exception 'M71: a lista do cliente veio errada (%).', n; end if;
     execute 'reset role';
     perform set_config('request.jwt.claims', v_aurum, true);
+    begin perform cobrar_saldo_impressora(i3); raise exception 'M71: cobrou o saldo com Pix avisado.';
+    exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
+    begin perform remover_impressora(i3); raise exception 'M71: removeu com Pix avisado.';
+    exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
+    begin perform definir_pix_proprio(i3, false); raise exception 'M71: mudou a cobrança com Pix avisado.';
+    exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
     begin perform receber_parcela_impressora(i3, 2); raise exception 'M71: recebeu a parcela errada.';
     exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
     perform receber_parcela_impressora(i3, 1);
@@ -775,7 +850,7 @@ begin
   -- (h) portas
   select string_agg(p.proname, ', ') into s from pg_proc p
    where p.pronamespace = 'public'::regnamespace and has_function_privilege('anon', p.oid, 'execute')
-     and p.proname in ('minhas_cobrancas_avulsas', 'minhas_impressoras', 'avisar_cobranca_avulsa', 'avisar_parcela_impressora', 'adicionar_impressora',
+     and p.proname in ('minhas_cobrancas_avulsas', 'minhas_impressoras', 'minhas_impressoras_todas', 'corrigir_parcelas_impressora', 'cobrar_saldo_impressora', 'remover_impressora', 'avisar_cobranca_avulsa', 'avisar_parcela_impressora', 'adicionar_impressora',
        'definir_pix_proprio', 'pagar_parcela_impressora', 'receber_parcela_impressora', 'limpar_aviso_a_parte', '_acesso_com_mais', '_financeiro_da_conta');
   if s is not null then raise exception 'M71: o visitante alcança: %. Abortando.', s; end if;
   select string_agg(p.proname, ', ') into s from pg_proc p
