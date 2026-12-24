@@ -266,7 +266,7 @@ export function SecaoCobrancasAvulsas({ pix, whatsapp, impressoras }) {
     ...avulsas.map(a => ({ id: a.id, chave: a.id, descricao: a.descricao, valor: Number(a.valor), avisadoEm: a.avisado_em })),
     ...parcelasComPixProprio(impersonando ? [] : impressoras).map(p => ({
       // ⚠️ com o número: a impressora é a mesma, e o aviso é de UMA parcela
-      id: p.id, chave: `${p.id}-${p.numero}`, impressora: true, descricao: `Impressora: parcela ${p.numero} de ${p.de}, vence em ${fmtData(p.vence)}`, valor: p.valor, avisadoEm: p.avisadoEm,
+      id: p.id, numero: p.numero, chave: `${p.id}-${p.numero}`, impressora: true, descricao: `Impressora: parcela ${p.numero} de ${p.de}, vence em ${fmtData(p.vence)}`, valor: p.valor, avisadoEm: p.avisadoEm,
     })),
   ].map(x => ({ ...x, avisadoEm: x.avisadoEm || avisadas[x.chave] || null }));
 
@@ -288,7 +288,7 @@ export function SecaoCobrancasAvulsas({ pix, whatsapp, impressoras }) {
   const jaPaguei = (item) => {
     // abre ANTES de qualquer espera: o celular bloqueia janela aberta depois de um await
     window.open(comprovante(item), '_blank', 'noopener,noreferrer');
-    supabase.rpc(item.impressora ? 'avisar_parcela_impressora' : 'avisar_cobranca_avulsa', { p_id: item.id, p_nome: sessao?.nome || null })
+    supabase.rpc(item.impressora ? 'avisar_parcela_impressora' : 'avisar_cobranca_avulsa', { p_id: item.id, p_nome: sessao?.nome || null, ...(item.impressora ? { p_numero: item.numero } : {}) })
       .then(({ data, error }) => {
         if (error) { toast(`O aviso não foi registrado: ${error.message}`, 'aviso'); return; }
         setAvisadas(v => ({ ...v, [item.chave]: data || new Date().toISOString() }));

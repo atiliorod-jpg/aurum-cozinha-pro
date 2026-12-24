@@ -362,13 +362,16 @@ language sql stable security definer set search_path = public as $$
    order by i.criada_em;
 $$;
 
-create or replace function avisar_parcela_impressora(p_id uuid, p_nome text default null)
+-- ⚠️ COM O NÚMERO DA PARCELA que a tela mostrou: com a tela velha, o aviso (e a
+-- baixa, mais abaixo) caía na parcela seguinte, que ninguém tinha pago.
+create or replace function avisar_parcela_impressora(p_id uuid, p_numero integer, p_nome text default null)
 returns timestamptz language plpgsql security definer set search_path = public as $$
 declare v_em timestamptz;
 begin
   update impressoras_vendidas i
      set avisado_em = coalesce(i.avisado_em, now()), avisado_por = coalesce(i.avisado_por, nullif(left(btrim(p_nome), 80), ''))
    where i.id = p_id and i.restaurante_id = meu_restaurante_id() and i.pix_proprio and _impressora_em_pagamento(i)
+     and i.parcelas_pagas + 1 = p_numero
    returning i.avisado_em into v_em;
   if v_em is null then raise exception 'Esta parcela não está mais em aberto.'; end if;
   return v_em;
@@ -451,7 +454,7 @@ begin
 end $$;
 
 -- Recebida a parcela de Pix próprio: histórico + parcela, de uma vez só.
-create or replace function receber_parcela_impressora(p_id uuid, p_pago_em date default null)
+create or replace function receber_parcela_impressora(p_id uuid, p_numero integer, p_pago_em date default null)
 returns impressoras_vendidas language plpgsql security definer set search_path = public as $$
 declare v impressoras_vendidas%rowtype; v_produto text;
 begin
@@ -463,11 +466,30 @@ begin
   end if;
   select * into v from impressoras_vendidas where id = p_id for update;
   if not found or not _impressora_em_pagamento(v) then raise exception 'Esta impressora não está em pagamento.'; end if;
+  if p_numero is distinct from v.parcelas_pagas + 1 then raise exception 'Esta parcela já foi registrada. Confira em Pagamentos.'; end if;
   select produto into v_produto from restaurantes where id = v.restaurante_id;
   insert into pagamentos (restaurante_id, pago_em, valor, plano, produto, dias, meio, observacao, registrado_por)
     values (v.restaurante_id, coalesce(p_pago_em, _hoje_recife()), v.valor_parcela, 'impressora', v_produto, 0, 'pix',
             'Impressora: parcela ' || (v.parcelas_pagas + 1) || ' de ' || v.parcelas, coalesce(auth.jwt() ->> 'email', 'aurum'));
   update impressoras_vendidas set parcelas_pagas = parcelas_pagas + 1, avisado_em = null, avisado_por = null where id = p_id returning * into v;
+  return v;
+end $$;
+
+-- Corrigir a contagem (M60): o aviso era da parcela de antes, e sai junto.
+create or replace function corrigir_parcelas_impressora(p_id uuid, p_pagas integer)
+returns impressoras_vendidas language plpgsql security definer set search_path = public as $$
+declare v impressoras_vendidas%rowtype;
+begin
+  if not coalesce(sou_super_admin(), false) then
+    raise exception 'Apenas o administrador do sistema corrige parcelas.';
+  end if;
+  update impressoras_vendidas
+     set parcelas_pagas = p_pagas,
+         avisado_em  = case when parcelas_pagas = p_pagas then avisado_em end,
+         avisado_por = case when parcelas_pagas = p_pagas then avisado_por end
+   where id = p_id and removida_em is null and p_pagas between 0 and parcelas
+  returning * into v;
+  if not found then raise exception 'Parcelas fora da faixa, ou impressora não encontrada.'; end if;
   return v;
 end $$;
 
@@ -587,9 +609,9 @@ do $$
 declare f text;
 begin
   foreach f in array array[
-    'minhas_cobrancas_avulsas()', 'minhas_impressoras()', 'avisar_cobranca_avulsa(uuid, text)', 'avisar_parcela_impressora(uuid, text)',
+    'minhas_cobrancas_avulsas()', 'minhas_impressoras()', 'avisar_cobranca_avulsa(uuid, text)', 'avisar_parcela_impressora(uuid, integer, text)',
     'avisar_pagamento(text, text)', 'adicionar_impressora(uuid, text, integer, numeric, date, uuid, text, boolean)', 'definir_pix_proprio(uuid, boolean)',
-    'pagar_parcela_impressora(uuid, uuid[])', 'receber_parcela_impressora(uuid, date)', 'limpar_aviso_a_parte(uuid)',
+    'pagar_parcela_impressora(uuid, uuid[])', 'receber_parcela_impressora(uuid, integer, date)', 'corrigir_parcelas_impressora(uuid, integer)', 'limpar_aviso_a_parte(uuid)',
     'registrar_pagamento(uuid, numeric, integer, text, text, integer, numeric, text, date)', 'ativar_assinatura(uuid, integer)',
     'definir_assinatura(uuid, timestamptz)', 'definir_parcela_contrato(uuid, numeric)', 'definir_teste(uuid, timestamptz)',
     'confirmar_aparelho_extra(uuid, uuid, numeric)', 'baixar_cobranca_avulsa(uuid, boolean)', 'apagar_restaurante(uuid, text)', 'recebido_por_mes(integer)'
@@ -682,7 +704,7 @@ begin
     perform avisar_cobranca_avulsa(c1, 'João');
     begin perform avisar_cobranca_avulsa(c3, 'João'); raise exception 'M71: avisou a cobrança de outra casa.';
     exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
-    begin perform receber_parcela_impressora(c1); raise exception 'M71: o cliente deu baixa.';
+    begin perform receber_parcela_impressora(c1, 1); raise exception 'M71: o cliente deu baixa.';
     exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
     begin perform limpar_aviso_a_parte(c1); raise exception 'M71: o cliente limpou o aviso.';
     exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
@@ -719,12 +741,16 @@ begin
     if exists (select 1 from impressoras_vendidas where id in (i2, i3) and parcelas_pagas > 0) then raise exception 'M71: avançou parcela que ninguém pagou.'; end if;
     perform set_config('request.jwt.claims', v_cliente, true);
     execute 'set local role authenticated';
-    begin perform avisar_parcela_impressora(i1, 'Ana'); raise exception 'M71: avisou parcela que vem no plano.';
+    begin perform avisar_parcela_impressora(i1, 3, 'Ana'); raise exception 'M71: avisou parcela que vem no plano.';
     exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
-    perform avisar_parcela_impressora(i3, 'Ana');
+    begin perform avisar_parcela_impressora(i3, 2, 'Ana'); raise exception 'M71: avisou a parcela errada.';
+    exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
+    perform avisar_parcela_impressora(i3, 1, 'Ana');
     execute 'reset role';
     perform set_config('request.jwt.claims', v_aurum, true);
-    perform receber_parcela_impressora(i3);
+    begin perform receber_parcela_impressora(i3, 2); raise exception 'M71: recebeu a parcela errada.';
+    exception when others then if sqlerrm like 'M71:%' then raise; end if; end;
+    perform receber_parcela_impressora(i3, 1);
     select count(*) into n from pagamentos where restaurante_id = a and plano = 'impressora' and valor = 560 and dias = 0;
     if n <> 1 or exists (select 1 from impressoras_vendidas where id = i3 and (parcelas_pagas <> 1 or avisado_em is not null)) then
       raise exception 'M71: a parcela de Pix próprio não foi baixada.'; end if;

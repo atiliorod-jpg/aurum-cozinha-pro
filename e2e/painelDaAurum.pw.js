@@ -155,7 +155,7 @@ test('Pix da impressora: a fila leva à parcela, e "recebi" registra só ela', a
   await page.getByRole('dialog').getByRole('button', { name: 'Recebi' }).click();
   await expect(page.getByText('Parcela 1 de 1 registrada.')).toBeVisible();
   await expect(page.getByText('10 coisas para hoje')).toBeVisible();
-  expect(chamadas(pedidos, 'receber_parcela_impressora')).toEqual([{ p_id: paga.id }]);
+  expect(chamadas(pedidos, 'receber_parcela_impressora')).toEqual([{ p_id: paga.id, p_numero: paga.parcelas_pagas }]);
   expect(chamadas(pedidos, 'registrar_pagamento')).toEqual([]);
   expect(erros, erros.join('\n')).toEqual([]);
 });

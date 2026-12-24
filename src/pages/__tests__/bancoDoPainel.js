@@ -87,6 +87,7 @@ export function bancoDeMentira(banco) {
     definir_pix_proprio: (p) => Object.assign(daImpressora(p.p_id), { pix_proprio: p.p_sim, avisado_em: null, avisado_por: null }),
     receber_parcela_impressora: (p) => {
       const i = daImpressora(p.p_id);
+      if (p.p_numero !== i.parcelas_pagas + 1) throw new Error('Esta parcela já foi registrada. Confira em Pagamentos.');
       pagamento(i.restaurante_id, { valor: i.valor_parcela, plano: 'impressora' });
       return avancar(i);
     },
@@ -109,7 +110,7 @@ export function bancoDeMentira(banco) {
       return a.avisado_em;
     },
     avisar_parcela_impressora: (p) => {
-      const i = daConta(banco.impressoras).find(x => x.id === p.p_id && x.pix_proprio && impressoraEmPagamento(x));
+      const i = daConta(banco.impressoras).find(x => x.id === p.p_id && x.pix_proprio && impressoraEmPagamento(x) && x.parcelas_pagas + 1 === p.p_numero);
       if (!i) throw new Error('Esta parcela não está mais em aberto.');
       Object.assign(i, { avisado_em: i.avisado_em || agora(), avisado_por: i.avisado_por || p.p_nome });
       return i.avisado_em;

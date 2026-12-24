@@ -979,8 +979,15 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     });
     if (!ok) return;
     await umaPorVez('impressora', async () => {
-      const { data, error } = await supabase.rpc('receber_parcela_impressora', { p_id: i.id });
-      if (error || !data) { toast('Não registrou: ' + (ehFalhaDeRede(error) ? 'o banco não respondeu. Confira em Pagamentos se entrou, antes de tentar de novo.' : error?.message || 'sem resposta'), 'erro', { duracao: 8000 }); return; }
+      const { data, error } = await supabase.rpc('receber_parcela_impressora', { p_id: i.id, p_numero: numero });
+      if (error || !data) {
+        // a parcela pode já ter entrado (resposta perdida, ou outro aparelho): relê
+        const { data: novas } = await supabase.rpc('impressoras_admin');
+        if (novas) setImpressoras(prev => ({ ...prev, [r.id]: novas.filter(x => x.restaurante_id === r.id) }));
+        carregarPagamentos(r);
+        toast('Não registrou: ' + (ehFalhaDeRede(error) ? 'o banco não respondeu. Confira em Pagamentos se entrou, antes de tentar de novo.' : error?.message || 'sem resposta'), 'erro', { duracao: 8000 });
+        return;
+      }
       trocarImpressora(r, data);
       if (pagamentos?.id === r.id) carregarPagamentos(r);
       toast(`Parcela ${numero} de ${i.parcelas} registrada.`, 'sucesso');
