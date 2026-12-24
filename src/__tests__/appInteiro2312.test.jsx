@@ -219,9 +219,32 @@ describe('a sessão acabou', () => {
   });
 });
 
+describe('o código do painel da Aurum vale 12 horas (M68)', () => {
+  const abrirPainel = async (codigoHa) => {
+    const { SUPER_ADMIN_ID } = await import('../lib/superAdmin');
+    s.usuarios.push({ id: SUPER_ADMIN_ID, email: 'aurum@teste.invalid', senha: 'da-aurum', factors: [{ id: 'f1', factor_type: 'totp', status: 'verified' }] });
+    guardarLogin(s.abrirSessao(SUPER_ADMIN_ID, { aal: 'aal2', codigoHa }));
+    return abrirSoOLogin();
+  };
+
+  it('digitado há 2 horas: entra direto, mesmo com o relógio do aparelho 3 dias adiantado', async () => {
+    s.desvio = -3 * DIA;
+    const app = await abrirPainel(2 * H);
+    await waitFor(() => expect(app.atual.nivelLogin).toBe('aal2'), { timeout: 10_000 });
+  });
+
+  it('digitado há 13 horas: pede de novo, e o código novo abre o painel', async () => {
+    const app = await abrirPainel(13 * H);
+    await waitFor(() => expect(app.atual.nivelLogin).toBe('vencido'), { timeout: 10_000 });
+    await act(async () => { await palco.cliente.auth.mfa.challengeAndVerify({ factorId: 'f1', code: '123456' }); await app.atual.verificarNivel(); });
+    expect(app.atual.nivelLogin).toBe('aal2');
+  });
+});
+
 describe('a senha do login', () => {
-  const pedirATroca = async (u) => {
+  const pedirATroca = async (u, atual = 'login-certo') => {
     await u.click(await screen.findByRole('button', { name: 'Trocar senha' }, { timeout: 15_000 }));
+    await u.type(screen.getByLabelText('Senha atual'), atual);
     await u.type(screen.getByLabelText('Nova senha'), 'senha-nova-1');
     await u.type(screen.getByLabelText('Repita a nova senha'), 'senha-nova-1');
     await u.click(screen.getByRole('button', { name: 'Salvar senha' }));
@@ -238,12 +261,22 @@ describe('a senha do login', () => {
     await digitar(u, '4321', 'Entrar');
     const campo = await screen.findByLabelText('Código que chegou no e-mail', {}, { timeout: 5000 });
     // o código que ela tem na mão ainda vale: nenhum outro foi mandado
+    await u.type(screen.getByLabelText('Senha atual'), 'login-certo');
     await u.type(screen.getByLabelText('Nova senha'), 'senha-nova-1');
     await u.type(screen.getByLabelText('Repita a nova senha'), 'senha-nova-1');
     await u.type(campo, '123456');
     await u.click(screen.getByRole('button', { name: 'Confirmar' }));
     await waitFor(() => expect(s.usuarios[0].senha).toBe('senha-nova-1'));
     expect(s.quantos('/reauthenticate')).toBe(1);
+  });
+
+  it('quem não sabe a senha atual não troca, nem logo depois de entrar', async () => {
+    const u = userEvent.setup();
+    casaA(s); guardarLogin(s.abrirSessao('u1'));
+    await abrirAdministracao(u, '/administracao/conta');
+    await pedirATroca(u, 'chute');
+    await waitFor(() => expect(tela()).toMatch(/A senha atual não confere/), { timeout: 10_000 });
+    expect(s.usuarios[0].senha).toBe('login-certo');
   });
 
   it('trocada: os outros aparelhos entram com a nova, sem "Limite de aparelhos"', async () => {
@@ -272,6 +305,7 @@ describe('a senha do login', () => {
     await abrirAdministracao(u, '/administracao/conta');
     await u.click(await screen.findByRole('button', { name: 'Trocar senha' }, { timeout: 15_000 }));
     s.rede = false;
+    await u.type(screen.getByLabelText('Senha atual'), 'login-certo');
     await u.type(screen.getByLabelText('Nova senha'), 'senha-nova-1');
     await u.type(screen.getByLabelText('Repita a nova senha'), 'senha-nova-1');
     await u.click(screen.getByRole('button', { name: 'Salvar senha' }));

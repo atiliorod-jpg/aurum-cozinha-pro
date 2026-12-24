@@ -75,8 +75,9 @@ else { fs.writeFileSync(wf, depois); console.log('3) VITE_BASE -> /'); }
 //    ⚠️ O ANTIGO CONTINUA NA LISTA de propósito: enquanto o DNS propaga, gente
 //    pode cair no endereço velho, e link de recuperação recusado é pior que
 //    link feio.
-const PERMITIDOS = [`${NOVO}**`, NOVO, `${ANTIGO}**`, ANTIGO,
-  'http://localhost:5173/**', 'http://localhost:5173/'].join(',');
+//    ⚠️ SEM O localhost (23/12/2026): o endereço de teste na lista fazia o link
+//    de recuperação de um cliente poder abrir num programa do computador dele.
+const PERMITIDOS = [`${NOVO}**`, NOVO, `${ANTIGO}**`, ANTIGO].join(',');
 const r = await fetch(`https://api.supabase.com/v1/projects/${REF}/config/auth`, {
   method: 'PATCH',
   headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },

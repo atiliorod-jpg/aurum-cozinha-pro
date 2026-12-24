@@ -3,7 +3,7 @@
 // =====================================================================
 
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const ler = (caminho) => readFileSync(new URL(caminho, import.meta.url), 'utf8');
 
@@ -28,24 +28,18 @@ describe('catálogo só com a permissão (M56)', () => {
 });
 
 describe('funções do servidor', () => {
-  const contas = ler('../../../supabase/functions/contas/index.ts');
   const restaurante = ler('../../../supabase/functions/restaurante/index.ts');
   const stripe = ler('../../../supabase/functions/stripe-webhook/index.ts');
 
   it('só o endereço do app chama pelo navegador (não mais "*")', () => {
-    for (const f of [contas, restaurante]) {
-      expect(f).not.toMatch(/'Access-Control-Allow-Origin': '\*'/);
-      expect(f).toMatch(/'https:\/\/app\.aurumcozinha\.com\.br'/);
-      expect(f).toMatch(/corsPara\(req\);/);
-    }
+    expect(restaurante).not.toMatch(/'Access-Control-Allow-Origin': '\*'/);
+    expect(restaurante).toMatch(/'https:\/\/app\.aurumcozinha\.com\.br'/);
+    expect(restaurante).toMatch(/corsPara\(req\);/);
   });
 
-  it('senha da equipe com 8 caracteres, e conta bloqueada não cria nem troca senha', () => {
-    expect(contas).not.toMatch(/senha\.length < 6/);
-    expect((contas.match(/senha\.length < 8/g) || []).length).toBe(2);
-    expect(contas).toMatch(/admin\.rpc\('restaurante_pode_escrever', \{ rid \}\)/);
-    expect(contas).toMatch(/\(acao === 'criar' \|\| acao === 'senha'\) && podeEscrever !== true/);
-    // (o cartão das contas da equipe saiu do app em 24/11/2026: login da casa)
+  it('a função das contas de equipe saiu, e nada no app a chama (login da casa)', () => {
+    expect(existsSync(new URL('../../../supabase/functions/contas', import.meta.url))).toBe(false);
+    expect(ler('../../store/AuthContext.jsx')).not.toMatch(/functions\/v1/);
   });
 
   it('Stripe: só libera pago, confere o valor e ignora evento repetido', () => {

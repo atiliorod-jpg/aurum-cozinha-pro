@@ -58,9 +58,11 @@ export function textoDaRecusa(r) {
   if (r.motivo === 'senha') {
     const n = Number(r.restantes);
     return Number.isFinite(n) && n > 0
-      ? `Senha errada. ${n === 1 ? 'Resta 1 tentativa' : `Restam ${n} tentativas`} antes de esperar.`
+      ? `Senha errada. ${n === 1 ? 'Resta 1 tentativa' : `Restam ${n} tentativas`} antes de ${r.trava ? 'travar' : 'esperar'}.`
       : 'Senha errada.';
   }
+  // 20 erros seguidos (M68): nem a senha certa abre mais, só criando outra
+  if (r.motivo === 'travada') return 'Foram muitas tentativas erradas, e a senha travou. Crie outra com a senha do login.';
   if (r.motivo === 'sem_senha') return 'Esta conta ainda não tem senha da Administração. Crie a primeira.';
   if (r.motivo === 'rede') return 'Sem internet: a senha da Administração é conferida no servidor. Confira a conexão.';
   if (r.motivo === 'sem_servidor') return 'A senha da Administração ainda não foi ligada no servidor desta conta. Fale com a Aurum.';

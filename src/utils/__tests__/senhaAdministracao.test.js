@@ -24,6 +24,9 @@ describe('a senha', () => {
   it('o que a tela diz para cada recusa', () => {
     expect(textoDaRecusa({ ok: false, motivo: 'senha', restantes: 4 })).toBe('Senha errada. Restam 4 tentativas antes de esperar.');
     expect(textoDaRecusa({ ok: false, motivo: 'senha', restantes: 1 })).toBe('Senha errada. Resta 1 tentativa antes de esperar.');
+    // M68: 20 erros travam. No último bloco, a tela já avisa
+    expect(textoDaRecusa({ ok: false, motivo: 'senha', restantes: 2, trava: true })).toBe('Senha errada. Restam 2 tentativas antes de travar.');
+    expect(textoDaRecusa({ ok: false, motivo: 'travada', mensagem: 'x' })).toMatch(/travou\. Crie outra com a senha do login/);
     expect(textoDaRecusa({ ok: false, motivo: 'espera', segundos: 30 })).toBe('Muitas tentativas erradas. Espere 30 segundos e tente de novo.');
     expect(textoDaRecusa({ ok: false, motivo: 'sem_senha' })).toMatch(/ainda não tem senha da Administração/);
     expect(textoDaRecusa({ ok: false, motivo: 'rede' })).toMatch(/Sem internet/);

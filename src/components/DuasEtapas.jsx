@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { ehFalhaDeRede, textoDaFalhaDeRede } from '../utils/conexao';
+import { HORAS_DO_CODIGO } from '../utils/duasEtapas';
 
 // sem rede o Supabase devolve 'Failed to fetch' — a tela fala a língua de quem
 // lê, e diz se é a internet ou o servidor fora do ar (utils/conexao.js)
@@ -21,9 +22,9 @@ const textoDoErro = async (e, padrao) => (ehFalhaDeRede(e)
  * ela, o painel simplesmente viria vazio.
  *
  * Primeira vez: mostra o QR para cadastrar no aplicativo e pede o código.
- * Das outras: só o código.
+ * Das outras: só o código. Ele vale 12 horas (M68); depois, `venceu`.
  */
-export default function DuasEtapas({ aoConcluir, aoSair }) {
+export default function DuasEtapas({ venceu = false, aoConcluir, aoSair }) {
   const [etapa, setEtapa] = useState('carregando'); // 'cadastrar' | 'codigo' | 'erro'
   const [fator, setFator] = useState(null);          // { id, qr, secret }
   const [codigo, setCodigo] = useState('');
@@ -108,7 +109,10 @@ export default function DuasEtapas({ aoConcluir, aoSair }) {
       {(etapa === 'cadastrar' || etapa === 'codigo') && (
         <form onSubmit={confirmar} className="max-w-xs w-full space-y-3">
           {etapa === 'codigo' && (
-            <p className="text-white/85 text-sm">Digite o código de 6 números do seu aplicativo autenticador.</p>
+            <p className="text-white/85 text-sm">
+              {venceu && `O painel pede o código de novo a cada ${HORAS_DO_CODIGO} horas. `}
+              Digite o código de 6 números do seu aplicativo autenticador.
+            </p>
           )}
           <input value={codigo} onChange={e => setCodigo(e.target.value)} inputMode="numeric" autoComplete="one-time-code"
             maxLength={7} placeholder="000000" aria-label="Código de 6 números"

@@ -819,13 +819,15 @@ export function AppProvider({ children }) {
     const n = (nome || '').trim();
     if (!n) return;
     if (dadosRef.current.pessoas.some(p => p.toLowerCase() === n.toLowerCase())) return;
-    persistCatalogo('pessoas', setPessoasRaw, [...dadosRef.current.pessoas, n]);
     // ⚠️ NOME QUE VOLTA NÃO HERDA SENHA ANTIGA: se sobrou uma senha com este
     // nome (removido em outro aparelho sem internet, cópia importada), a
     // pessoa nova com o mesmo nome não pode cair na senha de quem saiu.
+    // ⚠️ E ANTES DE O NOME VOLTAR (M68): a senha de quem não está na equipe
+    // qualquer um tira; a de quem está, o banco só aceita da Administração.
     if (temSenha(dadosRef.current.senhasEquipe, n)) {
       persistCatalogo('senhasEquipe', setSenhasEquipeRaw, comSenha(dadosRef.current.senhasEquipe, n, null));
     }
+    persistCatalogo('pessoas', setPessoasRaw, [...dadosRef.current.pessoas, n]);
     // o prazo de 60 dias de uso começa no cadastro
     salvarMesclando('usoEquipe', setUsoEquipeRaw, (doc) => marcarUso(doc, n, diaDeUso(desvioRef.current))).catch(() => {});
   }, [persistCatalogo, salvarMesclando]);

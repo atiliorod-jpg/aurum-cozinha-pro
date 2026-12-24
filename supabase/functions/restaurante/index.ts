@@ -138,13 +138,23 @@ Deno.serve(async (req) => {
   }
 
   // ── 2b. com a verificação em duas etapas (M51, 24/09/2026) ────
-  // ⚠️ A mesma régua do banco (`sou_super_admin()` exige aal2): só a senha
-  // não abre conta de cliente. O token já foi validado acima pelo getUser;
-  // aqui só se lê o nível que ele carrega.
+  // ⚠️ A mesma régua do banco (`sou_super_admin()`): login em duas etapas, com
+  // o código digitado há menos de 12 horas (M68). O token já foi validado acima
+  // pelo getUser; aqui só se lê o que ele carrega.
   let aal = 'aal1';
-  try { aal = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).aal || 'aal1'; } catch { /* token sem nível */ }
+  let codigoEm = 0;
+  try {
+    const t = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    aal = t.aal || 'aal1';
+    for (const m of Array.isArray(t.amr) ? t.amr : []) {
+      if (m?.method === 'totp') codigoEm = Math.max(codigoEm, Number(m.timestamp) || 0);
+    }
+  } catch { /* token sem nível */ }
   if (aal !== 'aal2') {
     return json({ erro: 'Confirme a verificação em duas etapas (código do aplicativo) para usar o painel.' }, 403);
+  }
+  if (codigoEm <= Date.now() / 1000 - 12 * 3600) {
+    return json({ erro: 'O código do aplicativo passou das 12 horas. Saia do painel e entre de novo.' }, 403);
   }
 
   let corpo: Record<string, unknown> = {};
@@ -192,7 +202,7 @@ Deno.serve(async (req) => {
   //  principal, e a Aurum troca pelo painel.
   //
   //  ⚠️ POR QUE AQUI E NÃO EM SQL: o e-mail mora em `auth.users`, esquema do
-  //  Supabase — mesmo motivo da senha (ver functions/contas). A API de
+  //  Supabase — mesmo motivo da senha (ver o topo deste arquivo). A API de
   //  administração troca com contrato estável.
   //
   //  ⚠️ O QUE MUDA JUNTO, SEM MAIS NADA: o login, a recuperação de senha

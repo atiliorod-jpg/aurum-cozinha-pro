@@ -1239,7 +1239,7 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
     if (!jwt) { toast('Sua sessão expirou. Entre de novo.', 'erro'); return; }
 
     setCriandoConta(true);
-    // Mesmo desenho de chamarContas (AuthContext): a função relê no banco quem
+    // Quem abre a conta é a função do servidor: ela relê no banco quem
     // está chamando e não confia em nada daqui. Tela não é trava.
     let resp;
     try {

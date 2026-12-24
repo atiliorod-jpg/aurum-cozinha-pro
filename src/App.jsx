@@ -210,7 +210,7 @@ function Rotas() {
     if (nivelLogin === null) return <Splash />;
     // não deu para ler o nível (token vencido, internet voltando): pede internet
     if (nivelLogin === 'sem-rede') return <ConecteInternet motivo="painel" aoTentar={verificarNivel} aoSair={logout} />;
-    if (nivelLogin !== 'aal2') return <DuasEtapas aoConcluir={verificarNivel} aoSair={logout} />;
+    if (nivelLogin !== 'aal2') return <DuasEtapas venceu={nivelLogin === 'vencido'} aoConcluir={verificarNivel} aoSair={logout} />;
   }
 
   // Acesso revogado: some do app com explicação, em vez de deixar a pessoa

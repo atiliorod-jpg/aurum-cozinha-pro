@@ -29,11 +29,12 @@ const DIA = 24 * 60 * 60 * 1000;
 export const dias = (n) => new Date(Date.now() + n * DIA).toISOString();
 const usuarioDe = (id) => ({ id, aud: 'authenticated', role: 'authenticated', email: 'robo@teste.invalid', user_metadata: {}, app_metadata: {} });
 
-// O login da Aurum, com o código das duas etapas. O app lê o nível de dentro
-// do token; a assinatura dele quem confere é o banco, que aqui não existe.
+// O login da Aurum, com o código das duas etapas digitado há um minuto (ele vale
+// 12 horas). O app lê isso de dentro do token; a assinatura dele quem confere é o banco, que aqui não existe.
 const parte = (dados) => Buffer.from(JSON.stringify(dados)).toString('base64url');
+const AGORA = Math.floor(Date.now() / 1000);
 const TOKEN_DA_AURUM = [
-  { alg: 'HS256', typ: 'JWT' }, { sub: SUPER_ADMIN_ID, aal: 'aal2', amr: [] }, { robo: true },
+  { alg: 'HS256', typ: 'JWT' }, { sub: SUPER_ADMIN_ID, aal: 'aal2', iat: AGORA, amr: [{ method: 'totp', timestamp: AGORA - 60 }] }, { robo: true },
 ].map(parte).join('.');
 
 const sessaoDe = (usuario) => (token) => ({

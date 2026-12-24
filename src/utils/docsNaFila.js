@@ -65,3 +65,11 @@ export const opcoesDaDiferenca = (chave) => ({ inteiras: CHAVES_INTEIRAS.include
  * contar como erro, e sobe na próxima vez que a Administração abrir.
  */
 export const esperaAAdministracao = (chave) => ['precos', 'estoques', 'permissoes'].includes(String(chave || '').split('::').pop());
+
+/**
+ * ⚠️ OS AJUSTES TAMBÉM (M68, 23/12/2026): o banco confere os ajustes da casa e a
+ * equipe, mas só o que é da Administração — acrescentar um nome continua livre.
+ * Como o documento é o mesmo, quem diz é a RESPOSTA dele, e não a chave: as
+ * recusas da M68 começam com "Abra a Administração".
+ */
+export const recusouPelaAdministracao = (erro) => /^abra a administração/i.test(String(erro?.message || '').trim());

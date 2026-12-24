@@ -14,6 +14,7 @@ export function erroDaTrocaDeSenha(error) {
   const codigo = error?.code;
   if (codigo === 'reauthentication_needed' || codigo === 'reauth_nonce_missing') return SENHA_PRECISA_CODIGO;
   if (codigo === 'reauthentication_not_valid') return 'Código errado ou vencido. Peça outro.';
+  if (codigo === 'current_password_required' || codigo === 'current_password_invalid') return 'A senha atual não confere. Se não lembra dela, saia da conta e toque em "Esqueci minha senha".';
   if (codigo === 'same_password') return 'A nova senha é igual à atual.';
   return null;
 }

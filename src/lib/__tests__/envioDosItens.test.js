@@ -13,7 +13,7 @@ import { criarServidor } from '../../store/__tests__/servidorDeMentira';
 
 vi.mock('../supabase', () => ({ supabase: {} }));
 
-let s, desfeito, enviar;
+let s, desfeito, enviar, recusa;
 const CONTA = { rid: 'casa-a', dono: 'u1' };
 beforeEach(() => {
   const guardado = {};
@@ -23,10 +23,11 @@ beforeEach(() => {
   vi.stubGlobal('window', new EventTarget());
   s = criarServidor({ rid: 'casa-a' });
   desfeito = [];
+  recusa = 'Sem permissão';
   enviar = criarEnvio({
     supabase: s.supabase,
     administracaoAberta: () => s.admAberta,
-    subirDocumento: async () => ({ fim: 'falhou', error: { message: 'Sem permissão', code: 'P0001' } }),
+    subirDocumento: async () => ({ fim: 'falhou', error: { message: recusa, code: 'P0001' } }),
     recusarBaixa: (_r, _b, motivo) => { desfeito.push(motivo); return `desfeita: ${motivo}`; },
     refazerBaixa: () => desfeito.push('refeita'),
     recusarRegistro: (_r, linha) => desfeito.push(linha.id),
@@ -94,6 +95,21 @@ describe('o resto', () => {
     expect(await enviar(agoraMesmo(doc('produtos')), CONTA)).toMatchObject({ fim: 'falhou' });
     s.admAberta = true;
     expect(await enviar(agoraMesmo(doc('precos')), CONTA)).toMatchObject({ fim: 'falhou' });
+  });
+
+  it('ajuste da casa e equipe: a recusa "Abra a Administração" espera na fila; outra recusa é falha', async () => {
+    const mudancas = [
+      { kind: 'prefs', op: 'mesclar', payload: { patch: { etiquetaConfig: {} } } },
+      { kind: 'doc', op: 'mesclar', payload: { chave: 'pessoas', dif: {} } },
+      { kind: 'doc', op: 'mesclar', payload: { chave: 'senhasEquipe', dif: {} } },
+    ];
+    recusa = 'Abra a Administração para mudar os ajustes da casa.';
+    for (const m of mudancas) expect(await enviar(deOntem(m), CONTA)).toMatchObject({ fim: 'espera' });
+    s.admAberta = true;
+    for (const m of mudancas) expect(await enviar(deOntem(m), CONTA)).toMatchObject({ fim: 'falhou' });
+    s.admAberta = false;
+    recusa = 'Sem permissão';
+    for (const m of mudancas) expect(await enviar(deOntem(m), CONTA)).toMatchObject({ fim: 'falhou' });
   });
 
   it('a lista de impressas do formato antigo vira linhas, na cozinha dela', async () => {

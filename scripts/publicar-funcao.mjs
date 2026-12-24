@@ -1,13 +1,13 @@
 // Publica uma edge function no Supabase pela Management API, sem CLI.
 //
-// Por que existe: a função `contas` guarda a chave de administrador do projeto
-// e é o único lugar de onde se cria conta de outra pessoa. Depender do
+// Por que existe: a função `restaurante` guarda a chave de administrador do
+// projeto e é o único lugar de onde se abre a conta de outra pessoa. Depender do
 // `supabase` CLI instalado na máquina certa é como as migrações 17 e 18
 // ficaram semanas paradas — melhor um script que roda de qualquer lugar com o
 // mesmo token que já usamos para as migrações.
 //
 // Uso:
-//   node scripts/publicar-funcao.mjs contas
+//   node scripts/publicar-funcao.mjs restaurante
 //   node scripts/publicar-funcao.mjs --lista
 
 import fs from 'node:fs';
@@ -31,7 +31,7 @@ const existentes = fs.existsSync(DIR) ? fs.readdirSync(DIR) : [];
 if (!alvo || alvo === '--lista') {
   console.log('\nFunções no repositório:\n');
   existentes.forEach(f => console.log(`  ${f}`));
-  console.log('\nUso: node scripts/publicar-funcao.mjs contas\n');
+  console.log('\nUso: node scripts/publicar-funcao.mjs restaurante\n');
   process.exit(alvo ? 0 : 1);
 }
 if (!TOKEN) { console.error('❌ Falta SUPABASE_ACCESS_TOKEN em .env.local.'); process.exit(1); }

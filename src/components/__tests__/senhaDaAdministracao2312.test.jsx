@@ -70,3 +70,18 @@ it('a senha foi criada noutro aparelho: a tela pergunta de novo e passa a pedir 
   expect(screen.getByRole('heading').textContent).toBe('Senha da Administração');
   expect(screen.getByRole('button', { name: 'Entrar' })).toBeTruthy();
 });
+
+it('a senha travou (20 erros): a tela explica e já leva a criar outra com a senha do login', async () => {
+  const u = userEvent.setup();
+  estado.auth = {
+    sessao: { usuarioId: 'u1' }, temSenhaAdministracao: true, abrirAdministracao: vi.fn(async () => ({ ok: false, motivo: 'travada' })),
+    confirmarSenhaDoLogin: vi.fn(async () => null), definirSenhaAdministracao: vi.fn(async () => null),
+  };
+  render(<SenhaDaAdministracao />);
+  await digitar(u, '1234', 'Entrar');
+  expect(screen.getByRole('heading').textContent).toBe('Esqueci a senha da Administração');
+  expect(screen.getByRole('alert').textContent).toMatch(/a senha travou/);
+  await u.type(screen.getByLabelText('Senha do login'), 'x');
+  await u.click(screen.getByRole('button', { name: 'Confirmar' }));
+  expect(screen.getByRole('heading').textContent).toBe('Crie a senha da Administração');
+});

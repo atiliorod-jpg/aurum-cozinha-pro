@@ -1,7 +1,7 @@
 // O servidor de mentira do teste do APP INTEIRO (App.jsx com a biblioteca de
 // verdade do Supabase, falando HTTP). Regras que ele imita:
 //  • login (GoTrue): cada entrada é uma sessão; renovar troca o refresh token;
-//    trocar a senha encerra as OUTRAS sessões da conta;
+//    trocar a senha pede a atual e encerra as OUTRAS sessões da conta;
 //  • banco (PostgREST): só olha a assinatura e a validade do token (a sessão
 //    encerrada continua valendo até o token vencer, como no de verdade);
 //  • aparelhos e Administração: as regras das migrações 62 e 64.
@@ -26,7 +26,7 @@ export function criarServidorHttp() {
     const x = s.sessoes.get(sid);
     const seg = Math.floor(s.agora() / 1000);
     n += 1;
-    return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: x.uid, session_id: sid, iat: seg, exp: seg + 3600, aal: x.aal, amr: [{ method: 'password', timestamp: Math.floor(x.entrouEm / 1000) }], role: 'authenticated', n })}.assinatura`;
+    return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: x.uid, session_id: sid, iat: seg, exp: seg + 3600, aal: x.aal, amr: [...(x.codigoEm ? [{ method: 'totp', timestamp: Math.floor(x.codigoEm / 1000) }] : []), { method: 'password', timestamp: Math.floor(x.entrouEm / 1000) }], role: 'authenticated', n })}.assinatura`;
   };
   const publico = (u) => ({ id: u.id, aud: 'authenticated', role: 'authenticated', email: u.email, user_metadata: u.user_metadata || {}, app_metadata: {}, factors: u.factors || [] });
   s.corpoDaSessao = (sid) => {
@@ -34,9 +34,9 @@ export function criarServidorHttp() {
     x.refresh = `r-${sid}-${++n}`;
     return { access_token: s.token(sid), refresh_token: x.refresh, token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(s.agora() / 1000) + 3600, user: publico(s.usuarios.find(u => u.id === x.uid)) };
   };
-  s.abrirSessao = (uid, { aal = 'aal1', dias = 0 } = {}) => {
+  s.abrirSessao = (uid, { aal = 'aal1', dias = 0, codigoHa = 0 } = {}) => {
     const sid = `sessao-${++n}`;
-    s.sessoes.set(sid, { uid, aal, entrouEm: s.agora() - dias * DIA, refresh: '' });
+    s.sessoes.set(sid, { uid, aal, entrouEm: s.agora() - dias * DIA, codigoEm: aal === 'aal2' ? s.agora() - codigoHa : 0, refresh: '' });
     return sid;
   };
   s.trocarSenha = (uid, nova, fica) => {
@@ -125,6 +125,7 @@ export function criarServidorHttp() {
       const usuario = s.usuarios.find(x => x.id === claims.sub);
       if (pathname === '/auth/v1/user' && p.metodo === 'PUT') {
         if (corpo.password) {
+          if (corpo.current_password !== usuario.senha) return R(400, { code: corpo.current_password ? 'current_password_invalid' : 'current_password_required', message: 'Current password required when setting new password.' });
           if (s.agora() - viva.entrouEm > DIA && (!corpo.nonce || corpo.nonce !== s.codigo)) return R(corpo.nonce ? 422 : 400, corpo.nonce ? { code: 'reauthentication_not_valid', message: 'Verify the nonce provided is valid' } : { code: 'reauthentication_needed', message: 'Password update requires reauthentication' });
           s.trocarSenha(usuario.id, corpo.password, claims.session_id);
         }
@@ -132,6 +133,13 @@ export function criarServidorHttp() {
       }
       if (pathname === '/auth/v1/user') return R(200, publico(usuario));
       if (pathname === '/auth/v1/logout') { s.sessoes.delete(claims.session_id); return R(204, null); }
+      // o código do aplicativo: '000000' é errado, qualquer outro serve
+      if (pathname.endsWith('/challenge')) return R(200, { id: 'desafio', type: 'totp', expires_at: Math.floor(s.agora() / 1000) + 300 });
+      if (pathname.endsWith('/verify') && pathname.includes('/factors/')) {
+        if (corpo.code === '000000') return R(422, { code: 'mfa_verification_failed', message: 'Invalid TOTP code entered' });
+        viva.aal = 'aal2'; viva.codigoEm = s.agora();
+        return R(200, s.corpoDaSessao(claims.session_id));
+      }
       if (pathname === '/auth/v1/reauthenticate') { s.codigo = '123456'; return R(200, {}); }
       return R(200, {});
     }

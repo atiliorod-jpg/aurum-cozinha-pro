@@ -36,11 +36,15 @@ const codigoPedido = (uid) => {
  * ⚠️ CÓDIGO DO E-MAIL (21/12/2026). Com o login aberto há mais de 24 h, o
  * Supabase só troca a senha com um código mandado ao e-mail da conta (a
  * "troca segura" está ligada). O cartão pede o código na mesma tela e
- * guarda as duas senhas digitadas: a pessoa só digita o código e confirma.
+ * guarda as senhas digitadas: a pessoa só digita o código e confirma.
+ *
+ * ⚠️ E A SENHA ATUAL (23/12/2026), sempre: antes das 24 h o código não é pedido,
+ * e quem estivesse com o aparelho na mão trocava a senha do dono.
  */
 export default function CartaoMinhaSenha({ toast }) {
   const { sessao, atualizarSenha, pedirCodigoDaSenha, soltarOutrosAparelhos } = useAuth();
   const [aberto, setAberto] = useState(() => codigoPedido(sessao?.usuarioId));
+  const [atual, setAtual] = useState('');
   const [senha, setSenha] = useState('');
   const [repetir, setRepetir] = useState('');
   const [ver, setVer] = useState(false);
@@ -52,7 +56,7 @@ export default function CartaoMinhaSenha({ toast }) {
   if (!sessao || sessao.demo || sessao.eSuperAdmin || sessao.cargo !== 'diretoria') return null;
 
   const fechar = () => {
-    setAberto(false); setSenha(''); setRepetir(''); setVer(false);
+    setAberto(false); setAtual(''); setSenha(''); setRepetir(''); setVer(false);
     setPediuCodigo(false); setCodigo('');
     cacheSet('_senha', 'codigo', null);
   };
@@ -68,15 +72,16 @@ export default function CartaoMinhaSenha({ toast }) {
   };
 
   const salvar = async () => {
+    if (!atual) { toast('Digite a senha atual do login.', 'aviso'); return; }
     if (senha.length < MIN) { toast(`A senha precisa de ao menos ${MIN} caracteres.`, 'aviso'); return; }
-    // ⚠️ DIGITADA DUAS VEZES: não existe "senha antiga" para conferir depois.
-    // Um erro de digitação aqui tranca o dono fora da própria conta.
+    // ⚠️ DIGITADA DUAS VEZES: um erro de digitação na nova tranca o dono fora
+    // da própria conta.
     if (senha !== repetir) { toast('As duas senhas não são iguais.', 'aviso'); return; }
     if (pediuCodigo && !/^\d{6,10}$/.test(codigo.trim())) {
       toast('Digite o código de números que chegou no e-mail.', 'aviso'); return;
     }
     setOcupado(true);
-    const erro = await atualizarSenha(senha, pediuCodigo ? codigo : undefined);
+    const erro = await atualizarSenha(senha, { codigo: pediuCodigo ? codigo : undefined, atual });
     if (erro) setOcupado(false);
     if (erro === SENHA_PRECISA_CODIGO) { await mandarCodigo(); return; }
     if (erro) { toast(`A senha não foi trocada: ${await explicarErroAuth(erro)}`, 'erro'); return; }
@@ -105,6 +110,9 @@ export default function CartaoMinhaSenha({ toast }) {
         </Botao>
       ) : (
         <div className="space-y-2">
+          <input type={ver ? 'text' : 'password'} autoComplete="current-password" value={atual}
+            onChange={e => setAtual(e.target.value)} placeholder="Senha atual"
+            aria-label="Senha atual" className={inputCls} />
           <input type={ver ? 'text' : 'password'} autoComplete="new-password" value={senha}
             onChange={e => setSenha(e.target.value)} placeholder={`Nova senha (mínimo ${MIN})`}
             aria-label="Nova senha" className={inputCls} />

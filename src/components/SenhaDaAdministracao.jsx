@@ -146,6 +146,8 @@ export default function SenhaDaAdministracao({ comecarPeloLogin = false, aoAbrir
     const r = await abrirAdministracao(pin);
     if (r?.ok) { aoAbrir?.(); return ''; }
     if (r?.motivo === 'sem_senha') { setFase('login'); return ''; }
+    // travou (M68): a única saída é criar outra, e a tela já leva até lá
+    if (r?.motivo === 'travada') { setErroLogin(textoDaRecusa(r)); setFase('login'); return ''; }
     return textoDaRecusa(r);
   };
 

@@ -33,20 +33,26 @@ if (!TOKEN || !REF) {
 
 // ── O que muda, e o motivo de cada um ────────────────────────────────
 const MUDANCAS = [
-  // ⚠️ O C1 SÓ ENTRA COM `--c1`, e a razão está aqui para não se perder:
-  // `security_update_password_require_reauthentication` faz o Supabase exigir
-  // um código de confirmação em `updateUser({password})` — e o app chama
-  // EXATAMENTE essa função nos dois caminhos: na troca comum e na tela de nova
-  // senha de quem chegou pelo link do e-mail (AuthContext.jsx:708). Ligar sem
-  // testar arrisca quebrar a recuperação, que é a única forma de o dono voltar
-  // à conta dele. Ligar numa hora em que dê para testar o link e desligar.
-  ...(process.argv.includes('--c1') ? [{
+  // ⚠️ OS DOIS DO C1 MEXEM NO CAMINHO DA RECUPERAÇÃO. O app chama
+  // `updateUser({password})` nas duas telas: "Trocar senha" (Administração) e
+  // "Criar nova senha" (o link do e-mail). Ligados com a prova feita:
+  //  • o código do e-mail só é cobrado depois de 24 h de login, e o link cria
+  //    uma sessão nova: a recuperação nunca cai nele (21/12/2026);
+  //  • a senha atual não é cobrada de quem entrou pelo link (23/12/2026: está no
+  //    código do Supabase, `session.IsRecovery()`, e no pentest-senha.mjs).
+  {
     chave: 'security_update_password_require_reauthentication',
     valor: true,
-    titulo: 'C1 · trocar senha passa a exigir confirmação',
-    porque: 'O tablet fica logado em cima da bancada o dia inteiro. Sem isto, '
+    titulo: 'C1 · trocar a senha pede um código do e-mail (login com mais de 24 h)',
+    porque: 'O aparelho fica logado em cima da bancada o dia inteiro. Sem isto, '
       + 'qualquer um que passe por ele troca a senha do dono.',
-  }] : []),
+  },
+  {
+    chave: 'security_update_password_require_current_password',
+    valor: true,
+    titulo: 'C1 · trocar a senha pede a senha atual',
+    porque: 'Nas primeiras 24 horas do login o código do e-mail não é cobrado.',
+  },
   {
     chave: 'mailer_notifications_password_changed_enabled',
     valor: true,
@@ -163,12 +169,6 @@ for (const m of MUDANCAS) {
 const textosDiferentes = Object.entries(TEXTOS).filter(([k, v]) => atual[k] !== v);
 if (textosDiferentes.length) {
   console.log(`  → ${textosDiferentes.length} texto(s) de e-mail passam de inglês para português\n`);
-}
-
-if (!process.argv.includes('--c1')) {
-  console.log('  ⏳ C1 (exigir confirmação para trocar senha) NÃO está incluído.');
-  console.log('     Ele mexe no mesmo caminho da recuperação por e-mail — ligue com');
-  console.log('     --c1 numa hora em que dê para testar o link e desligar se quebrar.\n');
 }
 
 if (!aplicar) {

@@ -4,6 +4,7 @@ import { eContaDaAurum } from '../lib/superAdmin';
 import { erroDaTrocaDeSenha, erroDoPedidoDeCodigo } from '../utils/erroDaSenha';
 import { nomeDoAparelho, decidirAparelho, lerAparelhoGuardado, guardarAparelho, INTERVALO_APARELHO_MS, INTERVALO_ESPERANDO_MS } from '../lib/aparelhos';
 import { emailDeLogin } from '../utils/contas';
+import { codigoVenceu } from '../utils/duasEtapas';
 import { limparCacheLocal, limparCacheDaConta, cacheGet, cacheSet } from '../lib/cache';
 import { desvioDoRelogio, horaConfiavel } from '../utils/semInternet';
 import { unidadeFixaDe } from '../utils/unidades';
@@ -120,12 +121,16 @@ const usuarioGuardadoNoAparelho = () => {
   } catch { return { id: null, email: '' }; }
 };
 
-// Nível do login (M51): 'aal1' | 'aal2' | 'sem-rede' (não deu para ler).
+// Nível do login (M51): 'aal1' | 'aal2' | 'vencido' (o código passou das 12
+// horas, M68) | 'sem-rede' (não deu para ler).
 const lerNivelDoLogin = async () => {
   try {
     const { data, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
     if (error || !data) return 'sem-rede';
-    return data.currentLevel || 'aal1';
+    if (data.currentLevel !== 'aal2') return data.currentLevel || 'aal1';
+    const { data: s } = await supabase.auth.getSession();
+    if (!s?.session) return 'sem-rede';
+    return codigoVenceu(s.session.access_token) ? 'vencido' : 'aal2';
   } catch { return 'sem-rede'; }
 };
 
@@ -780,55 +785,6 @@ export function AuthProvider({ children }) {
     setNivelLogin(null);
   }, [sessao]);
 
-  // ── Contas da equipe: criar, trocar senha, remover ───────────
-  //
-  // ⚠️ ISTO NÃO ACONTECE AQUI. Criar a conta de outra pessoa e trocar a senha
-  // dela exigem a chave de administrador do Supabase, que abre o banco inteiro
-  // de TODOS os restaurantes, sem RLS. No app ela estaria no aparelho de cada
-  // cliente, legível pelo navegador. Quem faz é a função `contas`, hospedada
-  // no próprio Supabase, com a chave nos segredos do projeto.
-  //
-  // ⚠️ E a função NÃO confia no que mandamos daqui: ela relê no banco quem
-  // está chamando e de quem é a conta alvo. Tela não é trava.
-  const chamarContas = useCallback(async (corpo) => {
-    const { data: s } = await supabase.auth.getSession();
-    const jwt = s?.session?.access_token;
-    if (!jwt) return { erro: 'Sua sessão expirou. Entre de novo.' };
-    try {
-      const r = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/contas`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(corpo),
-      });
-      const dados = await r.json().catch(() => ({}));
-      if (!r.ok) return { erro: dados?.erro || 'Não consegui falar com o servidor.' };
-      return dados;
-    } catch {
-      // ⚠️ Sem internet a mensagem tem que dizer isso. "Falha ao criar conta"
-      // manda o dono procurar erro no nome, na senha, no cargo — e o problema
-      // era o wi-fi da cozinha. E se a internet está boa, é o servidor.
-      return { erro: await textoDaFalhaDeRede() };
-    }
-  }, []);
-
-  const criarConta = useCallback(async ({ nome, usuario, senha, cargo, cargoRotulo }) => {
-    const r = await chamarContas({ acao: 'criar', nome, usuario, senha, cargo, cargoRotulo });
-    if (r.erro) return r;
-    // Entra na lista sem esperar recarregar do servidor: o dono acabou de
-    // criar e precisa ver a conta ali para anotar o login.
-    setUsuarios(prev => [...prev, { id: r.id, nome, cargo, usuario, cargo_rotulo: cargoRotulo, ativo: true }]);
-    return r;
-  }, [chamarContas]);
-
-  const trocarSenhaDe = useCallback(
-    (id, senha) => chamarContas({ acao: 'senha', id, senha }), [chamarContas]);
-
-  const removerConta = useCallback(async (id) => {
-    const r = await chamarContas({ acao: 'remover', id });
-    if (!r.erro) setUsuarios(prev => prev.filter(u => u.id !== id));
-    return r;
-  }, [chamarContas]);
-
   // Apelido da casa — a segunda metade do login de todo mundo.
   const definirApelido = useCallback(async (apelido) => {
     const { data, error } = await supabase.rpc('definir_apelido', { p_apelido: apelido });
@@ -1230,10 +1186,16 @@ export function AuthProvider({ children }) {
   // inglês. A trava é boa (quem pega o aparelho da cozinha não troca a senha
   // do dono): o app só precisava pedir o código. Ver pedirCodigoDaSenha.
   // A recuperação por e-mail nunca cai aqui: o link cria uma sessão nova.
-  const atualizarSenha = useCallback(async (novaSenha, codigo) => {
+  // ⚠️ E COM A SENHA ATUAL (23/12/2026): nas primeiras 24 h do login o código não
+  // é pedido, e quem estivesse com o aparelho trocava a senha do dono. A tela da
+  // recuperação não manda `atual`: quem entra pelo link do e-mail não a tem, e o
+  // Supabase não a cobra dessa sessão.
+  const atualizarSenha = useCallback(async (novaSenha, { codigo, atual } = {}) => {
     if (sessao?.demo) return 'Indisponível na demonstração.';
     const nonce = String(codigo ?? '').trim();
-    const { error } = await supabase.auth.updateUser(nonce ? { password: novaSenha, nonce } : { password: novaSenha });
+    const { error } = await supabase.auth.updateUser({
+      password: novaSenha, ...(nonce ? { nonce } : {}), ...(atual ? { current_password: atual } : {}),
+    });
     if (error) return erroDaTrocaDeSenha(error) || mensagemDoErroAuth(error);
     setRecuperando(false);
     // ⚠️ AVISA AS OUTRAS ABAS. O app é instalável, então o link do e-mail abre
@@ -1469,7 +1431,7 @@ export function AuthProvider({ children }) {
       criarPrimeiroAdmin, reenviarConfirmacao, cadastroPendenteErro,
       criarConvite, usarConvite, alterarCargo,
       desativarUsuario, reativarUsuario, avisarPagamento,
-      criarConta, trocarSenhaDe, removerConta, definirApelido,
+      definirApelido,
       temPermissao,
       impersonando, verComoRestaurante, sairImpersonacao,
       derrubado, limparDerrubado,
@@ -1485,7 +1447,7 @@ export function AuthProvider({ children }) {
     convites, carregarConvites, revogarConvite, login, logout,
     entrarDemo, esqueceuSenha, atualizarSenha, pedirCodigoDaSenha, criarPrimeiroAdmin, reenviarConfirmacao,
     cadastroPendenteErro, criarConvite, usarConvite, alterarCargo, desativarUsuario,
-    reativarUsuario, avisarPagamento, criarConta, trocarSenhaDe, removerConta,
+    reativarUsuario, avisarPagamento,
     definirApelido, temPermissao, impersonando, verComoRestaurante, sairImpersonacao,
     derrubado, limparDerrubado, confirmacao, reconfirmar, definirUnidadeDaConta, nivelLogin, verificarNivel,
     aparelho, conferirAparelho, listarAparelhos, removerAparelho, soltarOutrosAparelhos, pedirAparelhoExtra,

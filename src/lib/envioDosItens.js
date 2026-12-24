@@ -15,7 +15,7 @@ import { doServidor } from './filaDeEnvio';
 import { outboxGet } from './cache';
 import { ehErroDefinitivo, tropecou } from '../utils/outbox';
 import { ehMudancaDePrefs } from '../utils/prefsDaConta';
-import { ehMudancaDeDoc, esperaAAdministracao } from '../utils/docsNaFila';
+import { ehMudancaDeDoc, esperaAAdministracao, recusouPelaAdministracao } from '../utils/docsNaFila';
 import { horaDaLimpeza } from '../utils/registrosNaTela';
 import { ehChaveImpressas, cozinhaDaChaveImpressas, emLotes } from '../utils/etiquetasLinhas';
 
@@ -170,9 +170,10 @@ export function criarEnvio({
     if (prefs || ehMudancaDeDoc(item)) {
       const chave = prefs ? 'prefs' : item.payload.chave;
       const res = await subirDocumento(conta.rid, chave);
-      // custos, estoques e permissões: o banco só aceita com a Administração
-      // aberta. Fechou antes de subir → espera ela abrir de novo.
-      return res.fim === 'falhou' && esperaAAdministracao(chave) && !administracaoAberta() ? { ...res, fim: 'espera' } : res;
+      // custos, estoques, permissões e os ajustes da casa: o banco só aceita com
+      // a Administração aberta. Fechou antes de subir → espera ela abrir de novo.
+      const daAdm = esperaAAdministracao(chave) || recusouPelaAdministracao(res.error);
+      return res.fim === 'falhou' && daAdm && !administracaoAberta() ? { ...res, fim: 'espera' } : res;
     }
     const mandar = item.kind === 'doc' && ehChaveImpressas(item.payload?.chave) ? absorverImpressas : POR_TIPO[`${item.kind}/${item.op}`];
     // item que esta versão não conhece: fica (não some calado)
