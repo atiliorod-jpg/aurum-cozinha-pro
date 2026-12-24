@@ -103,6 +103,10 @@ const daquiADias = (n) => new Date(Date.now() + n * 86400000).toISOString();
 // Aparelhos a mais PAGOS da conta (M64, 24/11/2026): R$ 20 cada, por mês.
 // (Substituiu as unidades extras da M46: "outro CNPJ" saiu do app.)
 const extrasDe = (r) => Math.max(0, Number(r?.aparelhos_extras) || 0);
+// "versão 1.4, em 24/12/2026" — e se a senha que a Aurum criou ainda vale (M69)
+const textoDoAceite = (a) => (!a ? '—'
+  : (a.versao ? `versão ${a.versao}, em ${dataBR(a.aceito_em)}` : 'ainda não aceitos')
+    + (a.senha_inicial ? ' · ainda com a senha inicial' : ''));
 // Desconto combinado que vale hoje (M54), ou null
 const descontoDe = (r) => descontoAtivo(descontoDaLinha(r));
 const aindaVale = (iso, agora = Date.now()) => !!iso && new Date(iso).getTime() > agora;
@@ -114,7 +118,7 @@ const fotoDaConta = (r) => ({ aviso_pagamento_em: r.aviso_pagamento_em, assinatu
 // Quantas vezes o cliente falou neste recado: se aumentou, ele escreveu de novo
 const falasDoCliente = (fb) => (Array.isArray(fb?.mensagens) ? fb.mensagens.filter(m => m?.de !== 'aurum').length : 0);
 
-const COLUNAS_DO_PAINEL = 'id, nome, created_at, assinatura_ate, max_usuarios, bloqueado, aviso_pagamento_em, aviso_pagamento_plano, aviso_pagamento_nome, produto, cnpj, whatsapp, cidade, uf, teste_ate, produto_teste, produto_teste_ate, regime, regime_motivo, cortesia_ate, parcela_contrato, desconto_tipo, desconto_valor, desconto_ate, desconto_motivo, aparelhos_extras';
+const COLUNAS_DO_PAINEL = 'id, nome, created_at, assinatura_ate, max_usuarios, bloqueado, aviso_pagamento_em, aviso_pagamento_plano, aviso_pagamento_nome, produto, cnpj, whatsapp, cidade, uf, teste_ate, produto_teste, produto_teste_ate, regime, cortesia_ate, parcela_contrato, desconto_tipo, desconto_valor, desconto_ate, aparelhos_extras';
 const agrupar = (linhas) => {
   const por = {};
   (linhas || []).forEach(l => { (por[l.restaurante_id] ||= []).push(l); });
@@ -135,14 +139,14 @@ const agrupar = (linhas) => {
 async function lerContas() {
   const { data: rests, error } = await supabase.from('restaurantes').select(COLUNAS_DO_PAINEL).order('created_at', { ascending: false });
   if (error || !rests) return { erro: error || { message: 'sem resposta' } };
-  const ids = rests.map(r => r.id);
-  const [enc, avs, imps, aps, docs] = await Promise.all([
+  const [enc, avs, imps, aps, sups] = await Promise.all([
     supabase.rpc('encargos_pendentes_admin'),    // juros lançados e não pagos (M45)
     supabase.rpc('cobrancas_avulsas_admin'),     // cobranças à parte abertas (M54)
     supabase.rpc('impressoras_admin'),           // impressoras em parcelas (M60)
     supabase.rpc('aparelhos_admin'),             // aparelhos conectados (M64)
-    // a autorização de suporte mora em documentos.chave = 'prefs'
-    ids.length ? supabase.from('documentos').select('restaurante_id, chave, dados').in('restaurante_id', ids).eq('chave', 'prefs') : { data: [] },
+    // quem autorizou o suporte, e até quando (M69). ⚠️ Antes o painel lia os
+    // ajustes inteiros de todas as casas só para achar essa data.
+    supabase.rpc('suportes_abertos'),
   ]);
   const faltou = [];
   const util = (resposta, nome, montar) => {
@@ -155,11 +159,13 @@ async function lerContas() {
     avulsas: util(avs, 'as cobranças à parte', agrupar),
     impressoras: util(imps, 'as impressoras', agrupar),
     aparelhos: util(aps, 'os aparelhos', agrupar),
-    prefs: util(docs, 'as autorizações de suporte', d => Object.fromEntries(d.map(x => [x.restaurante_id, x.dados || {}]))),
+    suportes: util(sups, 'as autorizações de suporte', d => Object.fromEntries(d.map(x => [x.restaurante_id, x]))),
   };
 }
 // Sem estas listas o valor a conferir sai errado: não dá para registrar.
 const ENTRAM_NO_VALOR = ['os juros de atraso', 'as impressoras'];
+// Lidos só ao abrir o painel: a releitura de cada minuto não mexe neles.
+const SO_AO_ABRIR = ['os logins', 'as notas internas', 'os aceites dos Termos'];
 
 const dataHoraBR = (iso) => {
   try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); }
@@ -223,6 +229,10 @@ export default function Admin() {
   const [faltou,       setFaltou]       = useState([]); // o que não carregou, com nome
   const [diasCustom,   setDiasCustom]   = useState({}); // rid -> string
   const [notasLocal,   setNotasLocal]   = useState({}); // rid -> string
+  // Por que o desconto, por que a cortesia: notas da Aurum, que o cliente não
+  // recebe (M69). rid -> { desconto, regime }
+  const [motivos,      setMotivos]      = useState({});
+  const [aceites,      setAceites]      = useState({}); // rid -> { versao, aceito_em, nome, origem, senha_inicial }
   const [feedbacks,    setFeedbacks]    = useState([]);
   // Erro do feedback é SEPARADO do erro dos restaurantes: são duas consultas
   // independentes, e juntar os dois fazia a falha de uma sumir com a outra.
@@ -273,15 +283,14 @@ export default function Admin() {
     if (lido.impressoras) setImpressoras(lido.impressoras);
     setRestaurantes(prev => lido.rests.map(r => {
       const antes = prev.find(x => x.id === r.id);
-      const conf = lido.prefs?.[r.id] || {};
-      const suporteAtivo = conf.suporteAtivo && conf.suporteAtivo > Date.now();
+      const suporte = lido.suportes?.[r.id];
       return {
         ...r,
         usuarios: perfis ? perfis.filter(p => p.restaurante_id === r.id) : antes?.usuarios || [],
-        ...(lido.prefs ? {
-          suporteAtivo,
-          suporteAte: suporteAtivo ? conf.suporteAtivo : null,
-          podeMexer: suporteAtivo && conf.suportePermissao === 'mexer',
+        ...(lido.suportes ? {
+          suporteAtivo: !!suporte,
+          suporteAte: suporte ? new Date(suporte.ate).getTime() : null,
+          podeMexer: !!suporte?.pode_mexer,
         } : { suporteAtivo: antes?.suporteAtivo, suporteAte: antes?.suporteAte, podeMexer: antes?.podeMexer }),
         aparelhos: lido.aparelhos ? lido.aparelhos[r.id] || [] : antes?.aparelhos || [],
       };
@@ -300,10 +309,11 @@ export default function Admin() {
     // ⚠️ UMA CONSULTA SÓ (M57, 28/09/2026). Antes era uma por cliente, em fila
     // (o "N+1"): com 50 clientes, 50 idas ao banco antes de a lista aparecer.
     // Em páginas, porque o banco entrega no máximo 1.000 linhas por vez.
-    const [logins, notas] = await Promise.all([
+    const [logins, notas, termos] = await Promise.all([
       buscarTodas(() => supabase.rpc('usuarios_de_todos_restaurantes')),
       // Notas internas: tabela admin_notas (migração 10) — o cliente não lê.
       supabase.rpc('notas_admin_todas'),
+      supabase.rpc('aceites_admin'), // quem aceitou os Termos, e qual versão (M69)
     ]);
     if (logins.error || !logins.data) nao.push('os logins');
     mostrarContas(lido, logins.error ? null : logins.data || []);
@@ -311,9 +321,12 @@ export default function Admin() {
     // branco, a nota nova apagava a antiga, que ninguém tinha visto.
     if (notas.error || !notas.data) nao.push('as notas internas');
     else {
-      const por = Object.fromEntries(notas.data.map(n => [n.restaurante_id, n.notas || '']));
-      setNotasLocal(Object.fromEntries(lido.rests.map(r => [r.id, por[r.id] || ''])));
+      const por = Object.fromEntries(notas.data.map(n => [n.restaurante_id, n]));
+      setNotasLocal(Object.fromEntries(lido.rests.map(r => [r.id, por[r.id]?.notas || ''])));
+      setMotivos(Object.fromEntries(notas.data.map(n => [n.restaurante_id, { desconto: n.desconto_motivo || '', regime: n.regime_motivo || '' }])));
     }
+    if (termos.error || !termos.data) nao.push('os aceites dos Termos');
+    else setAceites(Object.fromEntries(termos.data.map(a => [a.restaurante_id, a])));
     setErro(null);
     setFaltou(nao);
     setCarregando(false);
@@ -336,7 +349,7 @@ export default function Admin() {
     if (!lido.erro) {
       mostrarContas(lido);
       setErro(null);
-      setFaltou(prev => [...lido.faltou, ...prev.filter(x => x === 'os logins' || x === 'as notas internas')]);
+      setFaltou(prev => [...lido.faltou, ...prev.filter(x => SO_AO_ABRIR.includes(x))]);
     }
     if (!fbs.error && fbs.data) { setFeedbacks(fbs.data); setErroFeedback(null); }
   };
@@ -922,6 +935,8 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
       if (lido.erro) { toast(lido.erro, 'aviso'); return; }
       valor = lido.valor;
       if (percentual && valor > 90) { toast('O desconto em percentual vai até 90%.', 'aviso'); return; }
+      // o motivo guardado não veio: salvar agora apagaria (como nas notas)
+      if (faltou.includes('as notas internas')) { toast('O motivo guardado não carregou. Toque em "Tentar de novo", no alto da tela, antes de salvar o desconto.', 'aviso', { duracao: 8000 }); return; }
       // ⚠️ PERGUNTA ANTES (22/12/2026), já com o mês calculado: "30.00" lido
       // como R$ 3.000 zerava todos os planos na tela do cliente.
       const novo = { tipo: f.tipo, valor, ate: f.ate || null };
@@ -943,7 +958,8 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
       if (error || !data) { toast('Não salvou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
       setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x,
         desconto_tipo: data.desconto_tipo, desconto_valor: data.desconto_valor,
-        desconto_ate: data.desconto_ate, desconto_motivo: data.desconto_motivo } : x)));
+        desconto_ate: data.desconto_ate } : x)));
+      setMotivos(prev => ({ ...prev, [r.id]: { ...prev[r.id], desconto: remover ? '' : (f.motivo || '').trim() } }));
       recalcularCobranca({ ...r, ...data });
       setDescontoForm(null);
       toast(remover ? 'Desconto removido.' : 'Desconto salvo: o cliente já vê os preços com ele.', 'sucesso');
@@ -973,9 +989,9 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     if (error) { toast('Erro: ' + error.message, 'erro'); return; }
     setRestaurantes(prev => prev.map(x => x.id === r.id ? {
       ...x, regime: e.regime,
-      regime_motivo: e.regime === 'pagante' ? null : e.motivo.trim(),
       cortesia_ate: e.regime === 'pagante' || !e.ate ? null : new Date(`${e.ate}T23:59:59`).toISOString(),
     } : x));
+    setMotivos(prev => ({ ...prev, [r.id]: { ...prev[r.id], regime: e.regime === 'pagante' ? '' : e.motivo.trim() } }));
     setRegimeEdit(null);
     toast(e.regime === 'pagante' ? 'Voltou a ser conta paga.' : `Agora é conta de ${e.regime}.`, 'sucesso');
   };
@@ -1188,7 +1204,7 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
 
     // A cópia primeiro. Se não der para baixar, não apaga: sair sem cópia é o
     // único erro desta tela que não tem conserto.
-    const copiaOk = await baixarCopiaDoCliente(r);
+    const copiaOk = await baixarCopiaDoCliente(r, digitado);
     if (!copiaOk) { toast('Não consegui baixar a cópia. Nada foi apagado.', 'erro'); return; }
 
     const resp = await chamarRestaurante({ acao: 'apagar', id: r.id, confirmacao: digitado });
@@ -1204,8 +1220,13 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
   };
 
   // Baixa TUDO que o banco tem daquele restaurante, num arquivo só.
-  const baixarCopiaDoCliente = async (r) => {
+  // ⚠️ Sem a autorização de suporte, de propósito: quem pediu para sair não vai
+  // autorizar nada. O banco confere o nome digitado, abre a leitura por 15
+  // minutos e grava a cópia no histórico do cliente e no nosso (M69).
+  const baixarCopiaDoCliente = async (r, digitado) => {
     try {
+      const { error: recusa } = await supabase.rpc('abrir_copia_para_apagar', { p_restaurante: r.id, p_confirmacao: digitado });
+      if (recusa) throw recusa;
       // ⚠️ EM PÁGINAS: sem isto a cópia parava nos 1.000 primeiros lançamentos
       // (limite do Supabase) — e é a cópia que se guarda ANTES DE APAGAR a
       // conta. Meia cópia não pode passar por inteira: erro em qualquer página
@@ -1218,6 +1239,7 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
       const pacote = {
         aviso: 'Cópia gerada pela Aurum antes de apagar a conta. Guarde este arquivo.',
         restaurante: r, geradoEm: new Date().toISOString(),
+        aceiteDosTermos: aceites[r.id] || null,
         documentos: docs.data || [], registros: regs.data || [],
       };
       const blob = new Blob([JSON.stringify(pacote, null, 2)], { type: 'application/json' });
@@ -1229,6 +1251,7 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
       URL.revokeObjectURL(url);
       return true;
     } catch { return false; }
+    finally { supabase.rpc('sair_do_suporte', { p_restaurante: r.id }).then(() => {}, () => {}); }
   };
 
   const abrirConta = async () => {
@@ -1282,7 +1305,7 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
       `Endereço: ${window.location.origin}${import.meta.env.BASE_URL}`,
       `E-mail: ${contaCriada.email}`,
       `Senha: ${contaCriada.senha}`,
-      'Troque a senha em Administração → Conta → Trocar minha senha.',
+      'No primeiro acesso, o app pede para você criar a sua senha.',
     ].join('\n');
     try {
       await navigator.clipboard.writeText(texto);
@@ -1403,6 +1426,16 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
     navigate('/');
   };
 
+  // O banco confere a autorização de novo e grava a entrada antes de abrir
+  const [entrando, setEntrando] = useState('');
+  const entrarNaCasa = async (r) => {
+    setEntrando(r.id);
+    const recusa = await verComoRestaurante(r.id, r.nome, r.produto);
+    setEntrando('');
+    if (recusa) { toast(`Não entrou: ${recusa}`, 'erro', { duracao: 8000 }); atualizarRef.current?.(); return; }
+    navigate('/');
+  };
+
   const carregarHistorico = async (r) => {
     setHistorico({ id: r.id, itens: [], carregando: true, erro: '' });
     const { data, error } = await supabase.rpc('historico_restaurante', { p_restaurante: r.id });
@@ -1462,6 +1495,8 @@ A senha atual continua valendo até ele usar o link. Você não vê nem escolhe 
   // o que o cliente tem AGORA; a versão atual vai para o histórico antes (a
   // função no banco garante isso), mas quem clica precisa saber o que está
   // trocando por quê. "Tem certeza?" sozinho não informa nada.
+  // ⚠️ É MEXER NA CONTA DELE: pede a autorização de "Ver e editar" (M69), e o
+  // cliente vê a devolução no histórico. Quem barra é o banco.
   const restaurar = async (r, h) => {
     const ok = await confirm({
       titulo: 'Devolver esta versão?',
@@ -2131,9 +2166,10 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                     <span>Assinatura até: <strong>{dataBR(r.assinatura_ate)}</strong></span>
                     <span>Aparelhos: <strong>{inclusos == null ? `${conectados}, sem limite` : `${conectados}/${inclusos + extras}`}</strong></span>
                     <span>Suporte: <strong>{r.suporteAtivo ? `ativo ~${restanteH}h${r.podeMexer ? ' (editar)' : ' (ver)'}` : '—'}</strong></span>
-                    {r.regime_motivo && (
+                    <span className="col-span-2">Termos: <strong>{textoDoAceite(aceites[r.id])}</strong></span>
+                    {motivos[r.id]?.regime && (
                       <span className="col-span-2 text-polo-navy">
-                        {rotuloRegime(r.regime)}: {r.regime_motivo}
+                        {rotuloRegime(r.regime)}: {motivos[r.id].regime}
                         {r.cortesia_ate ? ` — até ${dataBR(r.cortesia_ate)}` : ' — sem prazo'}
                       </span>
                     )}
@@ -2244,13 +2280,13 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                           {descontoDe(r)
                             ? <>Desconto: <strong>{rotuloDesconto(descontoDe(r))}</strong>{r.desconto_ate ? ` até ${dataBR(r.desconto_ate)}` : ' sem prazo'}
                                 {' '}· mês de R$ {fmtPreco(mensalComAparelhos(r.produto, extrasDe(r)))} por <strong>R$ {fmtPreco(precoPlano(planoPorId('mensal'), r.produto, extrasDe(r), descontoDe(r)))}</strong>
-                                {r.desconto_motivo ? ` · ${r.desconto_motivo}` : ''}</>
+                                {motivos[r.id]?.desconto ? ` · ${motivos[r.id].desconto}` : ''}</>
                             : r.desconto_tipo ? 'Desconto vencido (não vale mais).' : 'Sem desconto.'}
                         </p>
                         <span className="flex items-center gap-2 flex-shrink-0">
                           <button onClick={() => setDescontoForm({
                             restId: r.id, tipo: r.desconto_tipo || 'percentual',
-                            valor: r.desconto_valor ? fmtPreco(r.desconto_valor) : '', ate: r.desconto_ate || '', motivo: r.desconto_motivo || '',
+                            valor: r.desconto_valor ? fmtPreco(r.desconto_valor) : '', ate: r.desconto_ate || '', motivo: motivos[r.id]?.desconto || '',
                           })} className="text-xs font-semibold text-polo-navy underline underline-offset-2 min-h-11">
                             {r.desconto_tipo ? 'mudar' : 'dar desconto'}
                           </button>
@@ -2701,7 +2737,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                       {regimeEdit?.id !== r.id && (
                         <button onClick={() => setRegimeEdit({
                           id: r.id, regime: r.regime || 'pagante',
-                          motivo: r.regime_motivo || '',
+                          motivo: motivos[r.id]?.regime || '',
                           ate: diaDoBanco(r.cortesia_ate),
                         })}
                           className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-2.5 min-h-11">
@@ -2955,6 +2991,11 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                             alterar algo do cadastro ou das configurações.
                           </p>
                         )}
+                        {historico.itens.length > 0 && !r.podeMexer && (
+                          <p className="text-xs text-gray-600 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
+                            Para devolver uma versão, peça que o cliente autorize &ldquo;Ver e editar&rdquo; em Administração → Conta → Suporte remoto.
+                          </p>
+                        )}
                         <div className="max-h-64 overflow-y-auto divide-y divide-gray-50">
                           {historico.itens.map(h => (
                             <div key={h.id} className="flex items-center justify-between gap-2 py-1.5">
@@ -2965,8 +3006,8 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                                   {h.itens != null ? ` · ${plural(h.itens, 'item', 'itens')}` : ''}
                                 </p>
                               </div>
-                              <button onClick={() => restaurar(r, h)}
-                                className="text-xs font-bold text-polo-navy border border-gray-300 rounded-lg px-2 min-h-11 flex-shrink-0">
+                              <button onClick={() => restaurar(r, h)} disabled={!r.podeMexer}
+                                className="text-xs font-bold text-polo-navy border border-gray-300 rounded-lg px-2 min-h-11 flex-shrink-0 disabled:opacity-40">
                                 Restaurar
                               </button>
                             </div>
@@ -3168,9 +3209,9 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                   <div className="px-4 py-3">
                     {r.suporteAtivo ? (
                       <button
-                        onClick={() => { verComoRestaurante(r.id, r.nome, r.podeMexer, r.produto); navigate('/'); }}
-                        className={`w-full font-bold text-xs min-h-11 rounded-lg ${r.podeMexer ? 'bg-red-600 text-white' : 'bg-polo-navy text-polo-gold'}`}>
-                        {r.podeMexer ? 'Entrar como este restaurante (pode EDITAR)' : 'Ver como este restaurante (somente leitura)'}
+                        onClick={() => entrarNaCasa(r)} disabled={entrando === r.id}
+                        className={`w-full disabled:opacity-60 font-bold text-xs min-h-11 rounded-lg ${r.podeMexer ? 'bg-red-600 text-white' : 'bg-polo-navy text-polo-gold'}`}>
+                        {entrando === r.id ? 'Abrindo…' : r.podeMexer ? 'Entrar como este restaurante (pode EDITAR)' : 'Ver como este restaurante (somente leitura)'}
                       </button>
                     ) : (
                       <p className="text-xs text-gray-600 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">

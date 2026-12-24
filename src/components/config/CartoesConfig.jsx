@@ -17,6 +17,7 @@ import Icon from '../Icons';
 import { useUI } from '../../store/UIContext';
 import { PILULA } from '../QuemImprime';
 import PreviaEtiquetaItem from '../PreviaEtiquetaItem';
+import AcessosDaAurum from './AcessosDaAurum';
 
 // a opção marcada fica desligada para o toque (já é a que vale), mas com a
 // cor dela — não o bege de botão desligado
@@ -91,6 +92,7 @@ export function CartaoSuporteRemoto({ prefs, setPrefs, toast }) {
       ) : (
         <p className="text-xs text-polo-tinta">Vale por 24 h e depois fecha sozinho.</p>
       )}
+      <AcessosDaAurum />
     </div>
   );
 }

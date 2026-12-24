@@ -337,7 +337,7 @@ const COISAS = {
   restaurantes: 'conta', documentos: 'dados do cliente', feedback: 'mensagem', impressoras_vendidas: 'impressora',
   encargos: 'juros de atraso', cobrancas_avulsas: 'cobrança à parte', unidades: 'unidade', 'auth.users': 'login',
 };
-const VERBOS = { INSERT: 'Lançou', UPDATE: 'Mudou', DELETE: 'Apagou' };
+const VERBOS = { INSERT: 'Lançou', UPDATE: 'Mudou', DELETE: 'Apagou', COPIA: 'Baixou a cópia' };
 const CAMPOS = {
   assinatura_ate: 'assinatura até', teste_ate: 'teste até', cortesia_ate: 'cortesia até', regime: 'cobrança', regime_motivo: 'motivo',
   produto: 'plano', produto_teste: 'plano emprestado', produto_teste_ate: 'emprestado até', bloqueado: 'suspensa', ativo: 'ativa',

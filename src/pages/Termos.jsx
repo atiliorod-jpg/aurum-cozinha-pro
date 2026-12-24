@@ -15,16 +15,18 @@ import { useNavigate } from 'react-router-dom';
  * a mais no bundle do tablet.
  */
 
-// ⚠️ VERSÃO E DATA. O aceite é gravado junto com a versão (`termosVersao` no
-// cadastro): aceite sem versão registrada não vale nada no dia em que o texto
-// mudar, porque não há como dizer o que a pessoa aceitou.
+// ⚠️ VERSÃO E DATA. O aceite é gravado junto com a versão: sem ela, não há como
+// dizer o que a pessoa aceitou no dia em que o texto mudar. Desde a M69
+// (24/12/2026) ele mora na tabela `aceites_termos`, com a hora do servidor, e o
+// app PEDE DE NOVO quando este número muda: na Administração, nunca na frente
+// de imprimir (components/AceiteDosTermos.jsx). Só suba o número quando o texto
+// mudar para o cliente.
 //
 // 1.2 (10/09/2026) — o texto voltou a descrever o que o app faz: o teste
 // deixou de ser automático (M41) e é liberado pela Aurum; a Aurum pode abrir a
 // conta com senha inicial que ela conhece e trocar o e-mail a pedido; os
 // nomes dos responsáveis e o registro de cada impressão (relatório, M43)
-// entraram nos dados tratados. O aceite só é gravado no CADASTRO — contas
-// antigas seguem com a 1.1 registrada, e o app não pede novo aceite.
+// entraram nos dados tratados.
 // Complemento no mesmo dia, AINDA na 1.2, a pedido do dono: o contrato anual
 // com impressora (prevalência do contrato, encargos de atraso, impressora em
 // comodato, uma por grupo econômico, e a exceção de fidelidade na cl. 10),

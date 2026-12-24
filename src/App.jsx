@@ -26,6 +26,7 @@ const NovaSenha = lazy(() => import('./pages/NovaSenha'));
 const Pagamento = lazy(() => import('./pages/Pagamento'));
 // o 4º aparelho (M64): só carrega quando a conta passa do limite
 const AparelhoAMais = lazy(() => import('./components/AparelhoAMais'));
+const PrimeiroAcesso = lazy(() => import('./components/PrimeiroAcesso'));
 import Etiquetas from './pages/Etiquetas';
 const Novidades = lazy(() => import('./pages/Novidades'));
 const Termos = lazy(() => import('./pages/Termos'));
@@ -115,11 +116,13 @@ function BannerSuporte({ nome, podeMexer, onSair }) {
 
 function Rotas() {
   const { sessao, carregando, logout, recuperando, impersonando, sairImpersonacao, derrubado, limparDerrubado, temPermissao, cadastroPendenteErro,
-          confirmacao, reconfirmar, nivelLogin, verificarNivel, administracaoComSenha, aparelho } = useAuth();
+          confirmacao, reconfirmar, nivelLogin, verificarNivel, administracaoComSenha, aparelho, aceite, visitaContinua } = useAuth();
   // marca de que este aparelho já escolheu o estoque de trabalho
   const [escolheuModulo, setEscolheuModulo] = useState(() => {
     try { return !!localStorage.getItem('pe::modulo'); } catch { return true; }
   });
+  // "Fazer depois" no primeiro acesso: vale até fechar o app
+  const [pulouPrimeiro, setPulouPrimeiro] = useState(false);
   const { toast } = useUI();
   const { pathname } = useLocation();
   const { modulo, permissoes, esvaziarFila } = useApp();
@@ -134,6 +137,19 @@ function Rotas() {
     if (falta.vivos || falta.mortos) toast('Nem tudo o que você mudou nesta casa subiu. Entre nela de novo, com internet, para terminar.', 'erro');
     sairImpersonacao();
   };
+  // ⚠️ A AUTORIZAÇÃO ACABOU (ou o cliente cancelou) COM O SUPORTE LÁ DENTRO: o
+  // banco para de responder na hora (M69), e a conta parecia ter perdido tudo.
+  // Confere a cada minuto e sai dizendo por quê.
+  const casaDaVisita = impersonando?.restauranteId || null;
+  useEffect(() => {
+    if (!casaDaVisita) return undefined;
+    const relogio = setInterval(async () => {
+      if (await visitaContinua(casaDaVisita)) return;
+      sairImpersonacao();
+      toast('A autorização do cliente acabou. Você saiu da conta dele.', 'aviso', { duracao: 8000 });
+    }, 60 * 1000);
+    return () => clearInterval(relogio);
+  }, [casaDaVisita, visitaContinua, sairImpersonacao, toast]);
   // Capacidade configurável (matriz de permissões da diretoria) — diretoria e
   // super-admin sempre podem; cozinha/gerência seguem permissoes.
   const can = (cap) => pode(sessao, permissoes, cap);
@@ -279,6 +295,12 @@ function Rotas() {
   // modo suporte e a demonstração nem perguntam.
   if (aparelho?.situacao === 'aguardando' && !impersonando && !sessao?.demo) {
     return <Suspense fallback={<Splash />}><AparelhoAMais aoSair={logout} /></Suspense>;
+  }
+
+  // Conta aberta pela Aurum, ainda com a senha inicial: Termos, senha da
+  // Administração e senha nova, de uma vez (M69).
+  if (aceite?.senha_inicial && !pulouPrimeiro && !impersonando) {
+    return <Suspense fallback={<Splash />}><PrimeiroAcesso aoPular={() => setPulouPrimeiro(true)} aoSair={logout} /></Suspense>;
   }
 
   // Primeiro acesso NESTE aparelho: pergunta em qual estoque a pessoa trabalha.

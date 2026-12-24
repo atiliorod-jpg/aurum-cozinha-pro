@@ -15,8 +15,8 @@ const cliente = (n, nome, extra) => ({
   id: id(n), nome, created_at: dias(-120 + n), assinatura_ate: null, max_usuarios: 3, bloqueado: false,
   aviso_pagamento_em: null, aviso_pagamento_plano: null, aviso_pagamento_nome: null, produto: 'etiquetas',
   cnpj: `11.222.333/0001-${10 + n}`, whatsapp: '(81) 90000-0000', cidade: 'Recife', uf: 'PE',
-  teste_ate: null, produto_teste: null, produto_teste_ate: null, regime: 'pagante', regime_motivo: null, cortesia_ate: null,
-  parcela_contrato: null, desconto_tipo: null, desconto_valor: null, desconto_ate: null, desconto_motivo: null, aparelhos_extras: 0,
+  teste_ate: null, produto_teste: null, produto_teste_ate: null, regime: 'pagante', cortesia_ate: null,
+  parcela_contrato: null, desconto_tipo: null, desconto_valor: null, desconto_ate: null, aparelhos_extras: 0,
   ...extra,
 });
 
@@ -30,7 +30,7 @@ export const RESTAURANTES = [
   cliente(3, 'Café Aurora', { teste_ate: dias(2) }),
   cliente(4, 'Cantina Velha', { assinatura_ate: dias(-20) }),
   cliente(5, 'Hotel Beira-Mar', { assinatura_ate: dias(40), bloqueado: true, produto: 'completo' }),
-  cliente(6, 'Escola de Gastronomia', { regime: 'cortesia', regime_motivo: 'parceria', cortesia_ate: dias(200) }),
+  cliente(6, 'Escola de Gastronomia', { regime: 'cortesia', cortesia_ate: dias(200) }),
   cliente(7, 'Padaria Nova', { created_at: dias(-0.5) }),
 ];
 
@@ -43,10 +43,6 @@ const recado = (n, rest, tipo, dados, extra) => ({
 export const PAINEL = {
   tabelas: {
     restaurantes: RESTAURANTES,
-    documentos: [
-      { restaurante_id: PAGOU, chave: 'prefs', dados: { suporteAtivo: Date.now() + 5 * 3600 * 1000, suportePermissao: 'mexer' } },
-      { restaurante_id: CONTRATO, chave: 'prefs', dados: { suporteAtivo: Date.now() + 2 * 3600 * 1000, suportePermissao: 'ver' } },
-    ],
     erros_app: [
       { id: 1, criado_em: dias(-1), visto_em: dias(-0.2), restaurante_id: PAGOU, tipo: 'tela', mensagem: 'Erro inventado pelo robô', onde: 'Etiquetas', tela: '/', versao: 'abc1234', vezes: 3 },
     ],
@@ -76,7 +72,20 @@ export const PAINEL = {
       { id: id(90), restaurante_id: PAGOU, nome: 'Android · Chrome', situacao: 'ativo', criado_em: dias(-30), visto_em: dias(0), pedido_em: null, pagador: null },
       { id: id(91), restaurante_id: PAGOU, nome: 'iPhone · Safari', situacao: 'aguardando', criado_em: dias(-1), visto_em: dias(0), pedido_em: dias(-0.3), pagador: 'Ana Souza' },
     ],
-    notas_admin_todas: () => [{ restaurante_id: PAGOU, notas: 'Cliente antigo' }],
+    notas_admin_todas: () => [
+      { restaurante_id: PAGOU, notas: 'Cliente antigo', desconto_motivo: null, regime_motivo: null },
+      { restaurante_id: id(6), notas: null, desconto_motivo: null, regime_motivo: 'parceria' },
+    ],
+    // quem autorizou o suporte (M69): o banco responde só as que valem agora
+    suportes_abertos: () => [
+      { restaurante_id: PAGOU, ate: new Date(Date.now() + 5 * 3600 * 1000).toISOString(), pode_mexer: true },
+      { restaurante_id: CONTRATO, ate: new Date(Date.now() + 2 * 3600 * 1000).toISOString(), pode_mexer: false },
+    ],
+    entrar_como_suporte: ({ p_restaurante }) => ({ ok: true, pode_mexer: p_restaurante === PAGOU }),
+    casas_em_suporte: () => [PAGOU, CONTRATO],
+    aceites_admin: () => RESTAURANTES.map((r, i) => ({
+      restaurante_id: r.id, versao: i % 2 ? null : '1.4', aceito_em: i % 2 ? null : dias(-10), nome: r.nome, origem: 'cadastro', senha_inicial: i === 6,
+    })),
     pagamentos_do_restaurante: () => [
       { id: id(95), pago_em: dia(-27), valor: 99.9, plano: 'mensal', produto: 'etiquetas', dias: 30, meio: 'pix', contas_extras: 1, valor_extras: 20, observacao: 'Pix conferido', registrado_por: 'robo@teste.invalid' },
     ],

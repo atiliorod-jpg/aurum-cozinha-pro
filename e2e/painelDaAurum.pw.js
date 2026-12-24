@@ -156,17 +156,33 @@ test('modo suporte: só com autorização, e no celular dá para ler se está ed
   await expect(editando).toBeVisible();
   expect(await editando.evaluate(cabe)).toBe(true);
   await expect(page.getByText(nome(PAGOU)).first()).toBeVisible();
-  // a entrada fica no histórico do cliente, com o que a Aurum podia fazer
-  await expect.poll(() => chamadas(pedidos, 'registrar_acesso_suporte')).toEqual([
-    { p_restaurante: PAGOU, p_motivo: 'Acesso com edição autorizada pelo cliente.' },
-  ]);
+  // quem abre a porta é o banco, que grava a entrada no histórico do cliente
+  expect(chamadas(pedidos, 'entrar_como_suporte')).toEqual([{ p_restaurante: PAGOU }]);
   await page.getByRole('button', { name: 'Sair do modo suporte' }).click();
   await expect(page.getByText(/coisas? para hoje/)).toBeVisible();
+  await expect.poll(() => chamadas(pedidos, 'sair_do_suporte')).toEqual([{ p_restaurante: PAGOU }]);
   c = await abrirCliente(page, CONTRATO);
   await c.getByRole('button', { name: 'Ver como este restaurante (somente leitura)' }).click();
   const lendo = page.getByText('Suporte: só leitura');
   await expect(lendo).toBeVisible();
   expect(await lendo.evaluate(cabe)).toBe(true);
+});
+
+// ⚠️ O cliente cancela com o suporte lá dentro: o banco para de responder na
+// hora, e a conta dele parecia ter perdido tudo.
+test('a autorização acabou com o suporte dentro: sai e diz por quê', async ({ page }) => {
+  await page.clock.install();
+  let vale = true;
+  await abrirPainel(page, { rpc: { casas_em_suporte: () => (vale ? [CONTRATO] : []) } });
+  const c = await abrirCliente(page, CONTRATO);
+  await c.getByRole('button', { name: 'Ver como este restaurante (somente leitura)' }).click();
+  await expect(page.getByText('Suporte: só leitura')).toBeVisible();
+  await page.clock.runFor(61_000);
+  await expect(page.getByText('Suporte: só leitura')).toBeVisible(); // continua valendo
+  vale = false;
+  await page.clock.runFor(61_000);
+  await expect(page.getByText('A autorização do cliente acabou. Você saiu da conta dele.')).toBeVisible();
+  await expect(page.getByText(/coisas? para hoje/)).toBeVisible();
 });
 
 test('"O que fizemos aqui" fala português, com a data daqui', async ({ page }) => {

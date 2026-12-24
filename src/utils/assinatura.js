@@ -145,7 +145,7 @@ export function descontoAtivo(desconto, agora = Date.now()) {
   const valor = Number(desconto?.valor) || 0;
   if (!['valor', 'percentual'].includes(tipo) || valor <= 0) return null;
   if (desconto.ate && String(desconto.ate).slice(0, 10) < diaLocalISO(agora)) return null;
-  return { tipo, valor, ate: desconto.ate || null, motivo: desconto.motivo || '' };
+  return { tipo, valor, ate: desconto.ate || null };
 }
 /** O mês com o desconto combinado (nunca abaixo de zero). */
 export function aplicarDesconto(mensal, desconto, agora = Date.now()) {
@@ -159,7 +159,7 @@ export const mensalCombinado = (produto, extras = 0, desconto = null, agora = Da
   aplicarDesconto(mensalComAparelhos(produto, extras), desconto, agora);
 /** O desconto a partir da linha crua de `restaurantes` (painel). */
 export const descontoDaLinha = (r) => (r?.desconto_tipo
-  ? { tipo: r.desconto_tipo, valor: Number(r.desconto_valor) || 0, ate: r.desconto_ate || null, motivo: r.desconto_motivo || '' }
+  ? { tipo: r.desconto_tipo, valor: Number(r.desconto_valor) || 0, ate: r.desconto_ate || null }
   : null);
 /** Texto curto do desconto: "R$ 30,00/mês" ou "15%". */
 export const rotuloDesconto = (d) => (!d ? '' : d.tipo === 'percentual'

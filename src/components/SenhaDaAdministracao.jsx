@@ -4,6 +4,9 @@ import Layout from './Layout';
 import Aviso from './Aviso';
 import Icon from './Icons';
 import Dialogo from './Dialogo';
+import AceiteDosTermos from './AceiteDosTermos';
+import { faltaAceitar } from '../utils/termos';
+import { TERMOS_VERSAO } from '../pages/Termos';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
 import {
@@ -112,7 +115,7 @@ export function TecladoVariavel({
  * A tela travada: pede a senha da Administração. Também cria a primeira senha
  * e resolve o "esqueci" — os dois pela senha do LOGIN da conta dona.
  */
-export default function SenhaDaAdministracao({ comecarPeloLogin = false, aoAbrir = null }) {
+export default function SenhaDaAdministracao({ comecarPeloLogin = false, aoAbrir = null, aoConfirmarLogin = null }) {
   const {
     sessao, abrirAdministracao, temSenhaAdministracao, confirmarSenhaDoLogin, definirSenhaAdministracao,
     conferirSenhaDaAdministracao,
@@ -160,6 +163,7 @@ export default function SenhaDaAdministracao({ comecarPeloLogin = false, aoAbrir
     setSenhaLogin('');
     if (erro) { setErroLogin(erro); return; }
     setErroLogin('');
+    aoConfirmarLogin?.(senhaLogin);
     setFase('criar1');
   };
 
@@ -245,9 +249,14 @@ export default function SenhaDaAdministracao({ comecarPeloLogin = false, aoAbrir
  * Para as rotas da Administração: com a senha dada (`liberado`), a tela; sem
  * ela, a senha. Banco sem a M62 (sem senha nenhuma): volta ao início, como
  * a trava antiga fazia.
+ * ⚠️ Com a Administração aberta e os Termos por aceitar, o aceite vem antes
+ * (M69): quem tem a senha dela é quem responde pela casa.
  */
 export function ComSenha({ liberado, titulo = 'Administração', children }) {
-  const { administracaoComSenha } = useAuth();
+  const { administracaoComSenha, administracaoAberta, aceite } = useAuth();
+  if (liberado && administracaoAberta && faltaAceitar(aceite, TERMOS_VERSAO)) {
+    return <Layout title={titulo}><AceiteDosTermos /></Layout>;
+  }
   if (liberado) return children;
   if (!administracaoComSenha) return <Navigate to="/" replace />;
   return (

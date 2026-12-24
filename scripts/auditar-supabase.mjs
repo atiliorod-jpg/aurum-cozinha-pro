@@ -39,6 +39,8 @@ const TABELAS = ['admin_notas', 'admin_exclusoes', 'admin_log', 'convites', 'doc
   'aparelhos',
   // M65 (24/11/2026): o registro de desperdício
   'descartes',
+  // M69 (24/12/2026): o aceite dos Termos, a senha inicial e as visitas do suporte
+  'aceites_termos', 'contas_abertas', 'suporte_visitas',
   // ⚠️ AUDITORIA 10/12/2026: estas 12 existiam no banco, apareciam na lista de
   // "expostas que o código não usa" e NUNCA passavam pelo teste anônimo —
   // entre elas quanto cada cliente deve (encargos, cobranças, impressora
@@ -66,6 +68,9 @@ const RPCS = [
   'apagar_descarte', 'apagar_descartes_periodo',
   // M66: o "Alterar" de quem registrou (o banco confere aparelho e prazo)
   'alterar_meu_descarte',
+  // M69: a Aurum só entra com a autorização do cliente; o aceite dos Termos
+  'entrar_como_suporte', 'sair_do_suporte', 'suportes_abertos', 'casas_em_suporte', 'abrir_copia_para_apagar',
+  'meu_aceite', 'aceitar_termos', 'aceites_admin',
 ];
 
 const req = (caminho, chave, opts = {}) =>
@@ -168,6 +173,9 @@ const SENSIVEIS = [
   ['desativar_usuario',     { p_usuario: uuidFake }, 'derrubar usuário'],
   ['feedback_todos',        {}, 'ler feedback de todos os clientes'],
   ['notas_admin_todas',     {}, 'ler notas internas do admin'],
+  ['suportes_abertos',      {}, 'ver quem autorizou o suporte'],
+  ['aceites_admin',         {}, 'ver quem aceitou os Termos'],
+  ['entrar_como_suporte',   { p_restaurante: uuidFake }, 'entrar na conta de um cliente'],
   ['usuarios_do_restaurante', { p_restaurante: uuidFake }, 'listar equipe alheia'],
   ['uso_do_restaurante',    { p_restaurante: uuidFake }, 'espiar o uso de conta alheia'],
   ['apagar_restaurante',    { p_restaurante: uuidFake, p_confirmacao: 'x' }, 'APAGAR restaurante alheio'],

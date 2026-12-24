@@ -42,9 +42,39 @@ const codigoPedido = (uid) => {
  * e quem estivesse com o aparelho na mão trocava a senha do dono.
  */
 export default function CartaoMinhaSenha({ toast }) {
-  const { sessao, atualizarSenha, pedirCodigoDaSenha, soltarOutrosAparelhos } = useAuth();
+  const { sessao } = useAuth();
   const [aberto, setAberto] = useState(() => codigoPedido(sessao?.usuarioId));
-  const [atual, setAtual] = useState('');
+
+  if (!sessao || sessao.demo || sessao.eSuperAdmin || sessao.cargo !== 'diretoria') return null;
+
+  return (
+    <div className="cartao space-y-3">
+      <div>
+        <h2 className="titulo-secao">Minha senha</h2>
+        <p className="text-sm text-polo-tinta mt-0.5">
+          A senha do login da casa, a que entra com o e-mail.
+        </p>
+      </div>
+      {!aberto ? (
+        <Botao variante="contorno" tamanho="sm" onClick={() => setAberto(true)}>
+          Trocar senha
+        </Botao>
+      ) : (
+        <FormularioDaSenha toast={toast} aoTrocar={trocada => { setAberto(false); toast(trocada, 'sucesso', { duracao: 7000 }); }}
+          aoCancelar={() => setAberto(false)} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * O formulário da troca, usado no cartão acima e no primeiro acesso
+ * (components/PrimeiroAcesso.jsx, que já sabe a `senhaAtual`).
+ * `aoTrocar` recebe a frase do que aconteceu.
+ */
+export function FormularioDaSenha({ toast, senhaAtual = '', aoTrocar, aoCancelar = null }) {
+  const { sessao, atualizarSenha, pedirCodigoDaSenha, soltarOutrosAparelhos } = useAuth();
+  const [atual, setAtual] = useState(senhaAtual);
   const [senha, setSenha] = useState('');
   const [repetir, setRepetir] = useState('');
   const [ver, setVer] = useState(false);
@@ -53,13 +83,8 @@ export default function CartaoMinhaSenha({ toast }) {
   const [pediuCodigo, setPediuCodigo] = useState(() => codigoPedido(sessao?.usuarioId));
   const [codigo, setCodigo] = useState('');
 
-  if (!sessao || sessao.demo || sessao.eSuperAdmin || sessao.cargo !== 'diretoria') return null;
-
-  const fechar = () => {
-    setAberto(false); setAtual(''); setSenha(''); setRepetir(''); setVer(false);
-    setPediuCodigo(false); setCodigo('');
-    cacheSet('_senha', 'codigo', null);
-  };
+  // as senhas digitadas somem com o formulário; o pedido do código é guardado
+  const esquecerCodigo = () => cacheSet('_senha', 'codigo', null);
 
   const mandarCodigo = async () => {
     setOcupado(true);
@@ -88,58 +113,44 @@ export default function CartaoMinhaSenha({ toast }) {
     // os outros aparelhos saem da conta com a senha velha: a vaga deles também
     const outros = await soltarOutrosAparelhos();
     setOcupado(false);
-    fechar();
-    toast(outros
+    esquecerCodigo();
+    aoTrocar(outros
       ? 'Senha trocada. Os outros aparelhos vão pedir a senha nova.'
-      : 'Senha trocada. Use a nova no próximo acesso.', 'sucesso', { duracao: 7000 });
+      : 'Senha trocada. Use a nova no próximo acesso.');
   };
 
   const inputCls = 'campo';
 
   return (
-    <div className="cartao space-y-3">
-      <div>
-        <h2 className="titulo-secao">Minha senha</h2>
-        <p className="text-sm text-polo-tinta mt-0.5">
-          A senha do login da casa, a que entra com o e-mail.
-        </p>
-      </div>
-      {!aberto ? (
-        <Botao variante="contorno" tamanho="sm" onClick={() => setAberto(true)}>
-          Trocar senha
-        </Botao>
-      ) : (
-        <div className="space-y-2">
-          <input type={ver ? 'text' : 'password'} autoComplete="current-password" value={atual}
-            onChange={e => setAtual(e.target.value)} placeholder="Senha atual"
-            aria-label="Senha atual" className={inputCls} />
-          <input type={ver ? 'text' : 'password'} autoComplete="new-password" value={senha}
-            onChange={e => setSenha(e.target.value)} placeholder={`Nova senha (mínimo ${MIN})`}
-            aria-label="Nova senha" className={inputCls} />
-          <input type={ver ? 'text' : 'password'} autoComplete="new-password" value={repetir}
-            onChange={e => setRepetir(e.target.value)} placeholder="Repita a nova senha"
-            aria-label="Repita a nova senha" className={inputCls} />
-          {pediuCodigo && (
-            <div className="space-y-1">
-              <input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={10}
-                value={codigo} onChange={e => setCodigo(e.target.value.replace(/\D/g, ''))}
-                placeholder="Código do e-mail" aria-label="Código que chegou no e-mail" className={inputCls} />
-              <button type="button" onClick={mandarCodigo} disabled={ocupado}
-                className="text-sm font-semibold text-polo-navy underline min-h-11">
-                Mandar outro código
-              </button>
-            </div>
-          )}
-          <label className="flex items-center gap-2 text-sm text-polo-tinta min-h-12">
-            <input type="checkbox" checked={ver} onChange={e => setVer(e.target.checked)} />
-            Mostrar o que estou digitando
-          </label>
-          <div className="flex gap-2">
-            <Botao variante="secundario" tamanho="sm" onClick={fechar} disabled={ocupado}>Cancelar</Botao>
-            <Botao tamanho="sm" onClick={salvar} disabled={ocupado}>{ocupado ? 'Salvando…' : pediuCodigo ? 'Confirmar' : 'Salvar senha'}</Botao>
-          </div>
+    <div className="space-y-2">
+      <input type={ver ? 'text' : 'password'} autoComplete="current-password" value={atual}
+        onChange={e => setAtual(e.target.value)} placeholder="Senha atual"
+        aria-label="Senha atual" className={inputCls} />
+      <input type={ver ? 'text' : 'password'} autoComplete="new-password" value={senha}
+        onChange={e => setSenha(e.target.value)} placeholder={`Nova senha (mínimo ${MIN})`}
+        aria-label="Nova senha" className={inputCls} />
+      <input type={ver ? 'text' : 'password'} autoComplete="new-password" value={repetir}
+        onChange={e => setRepetir(e.target.value)} placeholder="Repita a nova senha"
+        aria-label="Repita a nova senha" className={inputCls} />
+      {pediuCodigo && (
+        <div className="space-y-1">
+          <input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={10}
+            value={codigo} onChange={e => setCodigo(e.target.value.replace(/\D/g, ''))}
+            placeholder="Código do e-mail" aria-label="Código que chegou no e-mail" className={inputCls} />
+          <button type="button" onClick={mandarCodigo} disabled={ocupado}
+            className="text-sm font-semibold text-polo-navy underline min-h-11">
+            Mandar outro código
+          </button>
         </div>
       )}
+      <label className="flex items-center gap-2 text-sm text-polo-tinta min-h-12">
+        <input type="checkbox" checked={ver} onChange={e => setVer(e.target.checked)} />
+        Mostrar o que estou digitando
+      </label>
+      <div className="flex gap-2">
+        {aoCancelar && <Botao variante="secundario" tamanho="sm" onClick={() => { esquecerCodigo(); aoCancelar(); }} disabled={ocupado}>Cancelar</Botao>}
+        <Botao tamanho="sm" onClick={salvar} disabled={ocupado}>{ocupado ? 'Salvando…' : pediuCodigo ? 'Confirmar' : 'Salvar senha'}</Botao>
+      </div>
     </div>
   );
 }

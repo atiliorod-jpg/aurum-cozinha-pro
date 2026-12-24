@@ -336,6 +336,11 @@ Deno.serve(async (req) => {
       return json({ erro: ePerfil.message }, 400);
     }
 
+    // Guarda que esta é a senha INICIAL: no primeiro acesso o app pede para
+    // trocar (M69). Falhou, a conta vale do mesmo jeito; só não pede sozinha.
+    const { error: eMarca } = await admin.rpc('marcar_conta_aberta', { p_restaurante: casa.id, p_usuario: novo.user.id });
+    if (eMarca) console.error('marcar_conta_aberta:', eMarca.message);
+
     // A senha só sai daqui, nesta resposta, para o super-admin que pediu.
     return json({ ok: true, id: casa.id, usuarioId: novo.user.id, senha });
   } catch (e) {

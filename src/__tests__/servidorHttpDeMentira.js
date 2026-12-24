@@ -18,7 +18,7 @@ export function criarServidorHttp() {
     // o relógio do servidor em relação ao do aparelho (ms)
     desvio: 0, agora: () => Date.now() + s.desvio,
     usuarios: [], perfis: [], restaurantes: [], sessoes: new Map(), aparelhos: [], senhaAdm: {}, admAberta: new Map(),
-    documentos: [], avisos: [], pedidos: [],
+    documentos: [], avisos: [], pedidos: [], autorizadas: {}, visitas: new Set(),
     // botões
     rede: true, lento: 5, interceptar: null, avisosDePagamento: [],
   };
@@ -88,7 +88,16 @@ export function criarServidorHttp() {
       s.documentos.push({ por: c.sid, casa: p_restaurante, chave: p_chave, dados: p_dados });
       return { ok: true, versao: (p_versao || 0) + 1 };
     },
-    registrar_acesso_suporte: (a, c) => { s.avisos.push({ suporte: a.p_restaurante, por: c.uid }); return null; },
+    // a M69: o banco confere a autorização, grava a entrada e só então abre
+    entrar_como_suporte: ({ p_restaurante }, c) => {
+      const permissao = s.autorizadas[p_restaurante];
+      if (c.rid || !permissao) throw new Error('Esta casa não autorizou o suporte, ou a autorização acabou.');
+      s.avisos.push({ suporte: p_restaurante, por: c.uid });
+      s.visitas.add(p_restaurante);
+      return { ok: true, pode_mexer: permissao === 'mexer' };
+    },
+    sair_do_suporte: ({ p_restaurante }) => { s.visitas.delete(p_restaurante); return null; },
+    casas_em_suporte: () => [...s.visitas].filter(id => s.autorizadas[id]),
     meu_encargo_pendente: () => [], minhas_impressoras: () => [], minhas_cobrancas_avulsas: () => [], marcar_presenca: () => null,
   };
   s.rpc = rpc;

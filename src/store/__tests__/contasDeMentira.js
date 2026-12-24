@@ -26,7 +26,7 @@ export function criarContas({ perfil = {}, restaurante = {}, semPerfil = false, 
       created_at: new Date(Date.now() - 90 * DIA).toISOString(), assinatura_ate: new Date(Date.now() + 20 * DIA).toISOString(),
       ...restaurante,
     }],
-    senhaAdm,
+    senhaAdm, aceites: [], senhaInicial: false,
     admAberta: new Set(), // as sessões com a Administração aberta
     aparelhos: [],        // { sessao, situacao }
     sessoes: new Map(),   // id → { uid, entrouEm }
@@ -80,6 +80,17 @@ export function criarContas({ perfil = {}, restaurante = {}, semPerfil = false, 
       return id;
     },
     salvar_documento: () => ({ ok: true, versao: 1 }),
+    // o aceite dos Termos (M69): a caixa do cadastro só vale se confere com os
+    // dados do login; depois dela, só com a Administração aberta ou a senha inicial
+    meu_aceite: (_a, _s, perfilDeQuem) => (perfilDeQuem ? { versao: null, aceito_em: null, senha_inicial: bd.senhaInicial, montagem: bd.senhaInicial, ...bd.aceites.at(-1) } : null),
+    aceitar_termos: ({ p_versao }, sessao, perfilDeQuem, uid) => {
+      if (perfilDeQuem?.cargo !== 'diretoria') throw new Error('Só a conta dona aceita os Termos.');
+      const marcada = bd.usuarios.find(u => u.id === uid).user_metadata?.aurum_cadastro?.termosVersao;
+      const doCadastro = marcada === p_versao && !bd.aceites.length;
+      if (!doCadastro && !bd.senhaInicial && !bd.admAberta.has(sessao)) throw new Error('Abra a Administração para aceitar os Termos.');
+      bd.aceites.push({ versao: p_versao, aceito_em: new Date(s.agora()).toISOString() });
+      return funcoes.meu_aceite(null, sessao, perfilDeQuem);
+    },
   };
 
   s.criarCliente = ({ sessao = null, principal = false } = {}) => {

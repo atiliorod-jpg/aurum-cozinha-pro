@@ -92,9 +92,10 @@ function camposDoRestaurante(rest) {
     // Contrato parcelado (M45): valor da parcela congelado no contrato.
     // Liga os 10 dias de tolerância e mostra a parcela na tela de pagar.
     parcelaContrato:  rest?.parcela_contrato ? Number(rest.parcela_contrato) : null,
-    // Desconto combinado com a Aurum (M54): { tipo, valor, ate, motivo } ou null
+    // Desconto combinado com a Aurum (M54): { tipo, valor, ate } ou null. O
+    // motivo é nota interna da Aurum e não desce para cá (M69).
     desconto:         rest?.desconto_tipo
-      ? { tipo: rest.desconto_tipo, valor: Number(rest.desconto_valor) || 0, ate: rest.desconto_ate || null, motivo: rest.desconto_motivo || '' }
+      ? { tipo: rest.desconto_tipo, valor: Number(rest.desconto_valor) || 0, ate: rest.desconto_ate || null }
       : null,
     // Teste escolhido pela Aurum e plano emprestado (M41).
     testeAte:         rest?.teste_ate || null,
@@ -164,7 +165,7 @@ async function sairDoSupabase() {
   });
 }
 
-const COLUNAS_RESTAURANTE ='nome, created_at, assinatura_ate, max_usuarios, bloqueado, produto, apelido, cnpj, regime, cortesia_ate, teste_ate, produto_teste, produto_teste_ate, parcela_contrato, desconto_tipo, desconto_valor, desconto_ate, desconto_motivo';
+const COLUNAS_RESTAURANTE ='nome, created_at, assinatura_ate, max_usuarios, bloqueado, produto, apelido, cnpj, regime, cortesia_ate, teste_ate, produto_teste, produto_teste_ate, parcela_contrato, desconto_tipo, desconto_valor, desconto_ate';
 
 // Banco sem as migrações 9 e 27: a mesma linha, com o que existir.
 const COLUNAS_DE_BANCO_ANTIGO = [
@@ -291,11 +292,8 @@ export function AuthProvider({ children }) {
       await supabase.rpc('salvar_documento', {
         p_restaurante: perfilNovo.restaurante_id,
         p_chave: 'prefs',
-        p_dados: {
-          estabelecimento: est,
-          termosVersao: c.termosVersao || null,
-          termosAceitosEm: new Date().toISOString(),
-        },
+        // o aceite dos Termos não mora mais aqui: ver conferirAceite (M69)
+        p_dados: { estabelecimento: est },
         p_versao: 0,
       });
     } catch { /* etiqueta sai sem o rodapé; o cliente completa em Ajustes */ }
@@ -794,41 +792,46 @@ export function AuthProvider({ children }) {
   }, []);
 
   // ── Modo suporte (super-admin vê outro restaurante) ──
-  // podeMexer=true só quando o CLIENTE autorizou "ver e editar" (24h) — a
-  // escrita real depende das policies do migration7 (suporte_pode_editar).
   // ⚠️ `produto` entra aqui porque a sessão do suporte continua sendo a do
   // super-admin, que não tem restauranteId nem produto — sem isto o produto
   // efetivo cairia em 'completo' e o suporte abriria estoque, compras e
   // relatórios DENTRO de uma conta que só comprou etiquetas. Como aquele
   // cliente nunca lançou nada, tudo apareceria zerado e o suporte sairia
   // investigando um problema que não existe. Ver produtoAtivo() em utils/produto.js.
-  const verComoRestaurante = useCallback((restauranteId, restauranteNome, podeMexer = false, produto = null) => {
-    if (!sessao?.eSuperAdmin || !restauranteId) return;
-    // ⚠️ O acesso do suporte DEIXA RASTRO na trilha do cliente (migração 25).
-    // Antes, o super-admin lia os dados de qualquer restaurante sem o cliente
-    // autorizar e sem registrar nada — e o app mostra a ele um texto de
-    // privacidade que, por isso, não era verdade. `registrar_auditoria` não
-    // servia aqui: ela exige perfil ativo, e o super-admin não tem perfil.
-    //
-    // Não bloqueia a entrada se a gravação falhar: ficar sem suporte por causa
-    // de uma falha de rede seria pior que o registro atrasado. Mas o erro vai
-    // para o console em vez de sumir.
-    supabase.rpc('registrar_acesso_suporte', {
-      p_restaurante: restauranteId,
-      p_motivo: podeMexer ? 'Acesso com edição autorizada pelo cliente.' : 'Acesso somente leitura.',
-    }).then(({ error }) => {
-      if (error) console.error('Falha ao registrar o acesso de suporte:', error.message);
-    });
+  // ⚠️ QUEM ABRE A PORTA É O BANCO (M69, 24/12/2026): ele confere a autorização
+  // do cliente e grava a entrada no histórico dele ANTES de liberar a leitura.
+  // Por isso aqui se espera a resposta: entrar sem ela dava telas vazias.
+  // Devolve o erro, ou null. O que pode (ver ou editar) também vem de lá: o
+  // painel pode estar aberto desde antes de o cliente mudar a permissão.
+  const verComoRestaurante = useCallback(async (restauranteId, restauranteNome, produto = null) => {
+    if (!sessao?.eSuperAdmin || !restauranteId) return 'Só a Aurum entra como suporte.';
+    let resposta;
+    try { resposta = await supabase.rpc('entrar_como_suporte', { p_restaurante: restauranteId }); }
+    catch (e) { resposta = { error: e }; }
+    const { data, error } = resposta;
+    if (error || !data?.ok) return ehFalhaDeRede(error) ? textoDaFalhaDeRede() : (error?.message || 'O banco não liberou a entrada.');
     setImpersonando({
-      restauranteId, restauranteNome: restauranteNome || '', podeMexer: !!podeMexer,
+      restauranteId, restauranteNome: restauranteNome || '', podeMexer: !!data.pode_mexer,
       produto: produto || 'completo',
     });
+    return null;
   }, [sessao]);
-  const sairImpersonacao = useCallback(() => setImpersonando(null), []);
+  // sair fecha a visita no banco: a próxima leitura precisa de outra entrada
+  const casaVisitadaRef = useRef(null);
+  const sairImpersonacao = useCallback(() => {
+    if (casaVisitadaRef.current) supabase.rpc('sair_do_suporte', { p_restaurante: casaVisitadaRef.current }).then(() => {}, () => {});
+    setImpersonando(null);
+  }, []);
+  // A visita ainda vale? Só responde "não" quando o banco disse que não.
+  const visitaContinua = useCallback(async (restauranteId) => {
+    try {
+      const { data, error } = await supabase.rpc('casas_em_suporte');
+      return !!error || !Array.isArray(data) || data.includes(restauranteId);
+    } catch { return true; }
+  }, []);
   // ⚠️ SAIU DA CASA DO CLIENTE (22/12/2026, auditoria: sync-10): itens, custos,
   // endereço e senhas da equipe dele não ficam no computador do suporte. Num
   // efeito, e não no botão: o último desenho da tela ainda grava o cache.
-  const casaVisitadaRef = useRef(null);
   useEffect(() => {
     const antes = casaVisitadaRef.current;
     casaVisitadaRef.current = impersonando?.restauranteId || null;
@@ -1255,6 +1258,44 @@ export function AuthProvider({ children }) {
   // eslint-disable-next-line react-hooks/set-state-in-effect -- pergunta ao servidor; o estado muda quando ele responde
   useEffect(() => { conferirSenhaDaAdministracao(); }, [conferirSenhaDaAdministracao, confirmacao.confirmadoEm]);
 
+  // ── O ACEITE DOS TERMOS e a senha inicial (M69, 24/12/2026) ────────────
+  // O que o banco sabe desta conta: { versao, aceito_em, senha_inicial,
+  // montagem }, ou null enquanto ele não respondeu (sem internet, banco sem a
+  // M69): aí nenhuma tela é cobrada. ⚠️ Só a conta dona, que assina o contrato.
+  const [aceiteLido, setAceiteLido] = useState(null);
+  const uidDona = sessao?.cargo === 'diretoria' ? uidAdm : null;
+  const aceite = uidDona && aceiteLido?.uid === uidDona ? aceiteLido : null;
+  const conferirAceite = useCallback(async () => {
+    if (!uidDona) return;
+    try {
+      const lido = await supabase.rpc('meu_aceite');
+      let data = lido.data;
+      if (lido.error || !data) return;
+      // ⚠️ A CAIXA MARCADA NO CADASTRO vira aceite aqui, e não na hora de criar
+      // a conta: com o e-mail por confirmar ainda não há sessão, e uma falha de
+      // rede perdia o registro. A data gravada é a do cadastro (quem põe é o banco).
+      if (!data.versao) {
+        const versao = (await supabase.auth.getSession()).data?.session?.user?.user_metadata?.aurum_cadastro?.termosVersao;
+        const doCadastro = versao ? await supabase.rpc('aceitar_termos', { p_versao: versao }) : null;
+        if (doCadastro?.data) data = doCadastro.data; // recusou: a tela pede, como em qualquer conta
+      }
+      if (uidAdmRef.current !== uidDona) return;
+      setAceiteLido({ ...data, uid: uidDona });
+    } catch { /* sem internet: pergunta de novo na próxima confirmação */ }
+  }, [uidDona]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- pergunta ao servidor; o estado muda quando ele responde
+  useEffect(() => { conferirAceite(); }, [conferirAceite, confirmacao.confirmadoEm]);
+  // Devolve o erro, ou null
+  const aceitarTermos = useCallback(async (versao) => {
+    if (!uidDona) return 'Só a conta dona aceita os Termos.';
+    try {
+      const { data, error } = await supabase.rpc('aceitar_termos', { p_versao: versao });
+      if (error) return ehFalhaDeRede(error) ? await textoDaFalhaDeRede() : (error.message || 'Não gravou.');
+      if (data) setAceiteLido({ ...data, uid: uidDona });
+      return null;
+    } catch { return textoDaFalhaDeRede(); }
+  }, [uidDona]);
+
   const abrirAdministracao = useCallback(async (senha) => {
     if (!sessao) return { ok: false, motivo: 'erro' };
     if (sessao.demo) {
@@ -1433,7 +1474,7 @@ export function AuthProvider({ children }) {
       desativarUsuario, reativarUsuario, avisarPagamento,
       definirApelido,
       temPermissao,
-      impersonando, verComoRestaurante, sairImpersonacao,
+      impersonando, verComoRestaurante, sairImpersonacao, visitaContinua,
       derrubado, limparDerrubado,
       confirmacao, reconfirmar, definirUnidadeDaConta, nivelLogin, verificarNivel,
       // aparelhos conectados (M64)
@@ -1442,17 +1483,19 @@ export function AuthProvider({ children }) {
       administracaoComSenha: comSenhaAdm, administracaoAberta: admAberta, temSenhaAdministracao: temSenhaAdm,
       abrirAdministracao, fecharAdministracao, confirmarSenhaDoLogin, definirSenhaAdministracao, admFechaEm,
       conferirSenhaDaAdministracao,
+      // o aceite dos Termos e a senha inicial (M69)
+      aceite, aceitarTermos, conferirAceite,
     }), [
     sessaoEfetiva, carregando, usuarios, recuperando, sairDaRecuperacao, erroDoLink,
     convites, carregarConvites, revogarConvite, login, logout,
     entrarDemo, esqueceuSenha, atualizarSenha, pedirCodigoDaSenha, criarPrimeiroAdmin, reenviarConfirmacao,
     cadastroPendenteErro, criarConvite, usarConvite, alterarCargo, desativarUsuario,
     reativarUsuario, avisarPagamento,
-    definirApelido, temPermissao, impersonando, verComoRestaurante, sairImpersonacao,
+    definirApelido, temPermissao, impersonando, verComoRestaurante, sairImpersonacao, visitaContinua,
     derrubado, limparDerrubado, confirmacao, reconfirmar, definirUnidadeDaConta, nivelLogin, verificarNivel,
     aparelho, conferirAparelho, listarAparelhos, removerAparelho, soltarOutrosAparelhos, pedirAparelhoExtra,
     comSenhaAdm, admAberta, temSenhaAdm, abrirAdministracao, fecharAdministracao, admFechaEm, confirmarSenhaDoLogin, definirSenhaAdministracao,
-    conferirSenhaDaAdministracao,
+    conferirSenhaDaAdministracao, aceite, aceitarTermos, conferirAceite,
   ]);
 
   return (

@@ -209,7 +209,8 @@ describe('a sessão acabou', () => {
     s.usuarios.push({ id: SUPER_ADMIN_ID, email: 'aurum@teste.invalid', senha: 'da-aurum', factors: [{ id: 'f1', factor_type: 'totp', status: 'verified' }] });
     const sid = s.abrirSessao(SUPER_ADMIN_ID, { aal: 'aal2' }); guardarLogin(sid);
     const app = await abrirSoOLogin();
-    await act(async () => { app.atual.verComoRestaurante('casa-z', 'Restaurante Z', false, 'etiquetas'); });
+    s.autorizadas['casa-z'] = 'ver';
+    await act(async () => { expect(await app.atual.verComoRestaurante('casa-z', 'Restaurante Z', 'etiquetas')).toBeNull(); });
     expect(app.atual.impersonando).toMatchObject({ restauranteId: 'casa-z' });
     s.sessoes.delete(sid);
     await act(async () => { await palco.cliente.auth.refreshSession(); }); await esperar(200);
