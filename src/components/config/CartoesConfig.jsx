@@ -4,6 +4,7 @@
 // internas, e o plano Etiquetas tinha outra tela (Ajustes) com os mesmos
 // cartões. Desde o Lote 4 (14/10/2026) as duas viraram a Administração em
 // grupos (pages/AdministracaoGrupo.jsx), que usa estes cartões nos dois planos.
+import { avisarDaCopia } from '../../utils/copiaDeSeguranca';
 import Chave from '../ui/Chave';
 import { useState } from 'react';
 import Botao from '../Botao';
@@ -603,6 +604,13 @@ function DadosDoEstabelecimento({ prefs, setPref, toast, nomeRestaurante, cnpjDa
 // =====================================================================
 export function CartaoMeusDados({ exportarBackup, importarBackup, toast, confirm }) {
   const [restaurando, setRestaurando] = useState(false);
+  const [baixando, setBaixando] = useState(false);
+  const baixar = async () => {
+    setBaixando(true);
+    try { avisarDaCopia(toast, await exportarBackup()); }
+    catch { toast('Não deu para gerar a cópia. Tente de novo.', 'erro'); }
+    finally { setBaixando(false); }
+  };
   const aoEscolherArquivo = (e) => {
     const arquivo = e.target.files?.[0];
     if (!arquivo) return;
@@ -615,7 +623,7 @@ export function CartaoMeusDados({ exportarBackup, importarBackup, toast, confirm
           // ⚠️ SUBSTITUI, e o aviso dizia o contrário ("o que não está no
           // arquivo continua onde está") — 22/12/2026, auditoria: banco-4
           mensagem: 'O que está no arquivo entra no lugar dos itens, da equipe, das configurações e dos registros de agora. '
-            + 'O que foi criado depois da cópia sai.\n\nNa dúvida, baixe antes uma cópia de como está hoje.',
+            + 'O que foi criado depois da cópia sai. As etiquetas impressas, o desperdício e as outras cozinhas ficam como estão.\n\nNa dúvida, baixe antes uma cópia de como está hoje.',
           perigo: true,
           confirmar: 'Restaurar',
         });
@@ -637,16 +645,16 @@ export function CartaoMeusDados({ exportarBackup, importarBackup, toast, confirm
       <div>
         <h2 className="titulo-secao">Meus dados</h2>
         <p className="text-sm text-polo-tinta mt-0.5">
-          Itens, prazos, equipe e configurações num arquivo só, que fica com você.
+          Itens, prazos, equipe, configurações, registros, etiquetas impressas e desperdício num arquivo só, que fica com você.
         </p>
       </div>
 
       {/* redesign (26/11/2026): baixar em azul-marinho, restaurar em contorno,
           lado a lado */}
       <div className="grid gap-2 sm:grid-cols-2">
-        <button type="button" onClick={() => { exportarBackup(); toast('Cópia baixada.', 'sucesso'); }}
+        <button type="button" onClick={baixar} disabled={baixando}
           className="w-full min-h-12 rounded-xl bg-polo-navy text-polo-gold font-bold text-sm inline-flex items-center justify-center gap-2">
-          <Icon name="entradas" size={18} />Baixar uma cópia
+          <Icon name="entradas" size={18} />{baixando ? 'Baixando…' : 'Baixar uma cópia'}
         </button>
 
         {/* ⚠️ O input fica escondido atrás do label porque input de arquivo não

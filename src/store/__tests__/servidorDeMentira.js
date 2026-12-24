@@ -110,6 +110,10 @@ export function criarServidor({ rid = 'casa-a' } = {}) {
     enviar_etiquetas: ({ p_itens }) => receber(bd.etiquetas, p_itens, s.gravarEtiqueta),
     enviar_impressoes: ({ p_itens }) => receber(bd.impressoes, p_itens, i => bd.impressoes.push(i)),
     enviar_descartes: ({ p_itens }) => receber(bd.descartes, p_itens, i => bd.descartes.push(i)),
+    descartes_do_periodo: ({ p_de, p_ate }) => {
+      if (!s.admAberta) throw recusa('Abra a Administração para ver o desperdício.');
+      return bd.descartes.filter(d => d.dia >= p_de && d.dia <= p_ate);
+    },
     alterar_meu_descarte: ({ p_id, p_item_nome, p_quantidade }) => {
       const d = bd.descartes.find(x => x.id === p_id);
       if (!d) throw recusa('Registro não encontrado.');
@@ -213,10 +217,15 @@ export function criarServidor({ rid = 'casa-a' } = {}) {
   s.supabase = {
     auth: { getSession: async () => ({ data: { session: s.usuario ? { user: { id: s.usuario } } : null }, error: null }) },
     from: consulta,
-    rpc: (nome, args = {}) => atender({ nome, args }, () => {
-      if (!RPC[nome]) throw new Error(`o servidor de mentira não conhece ${nome}`);
-      return { data: RPC[nome](args) };
-    }),
+    rpc: (nome, args = {}) => {
+      const pedir = (fatia) => atender({ nome, args }, () => {
+        if (!RPC[nome]) throw new Error(`o servidor de mentira não conhece ${nome}`);
+        const data = RPC[nome](args);
+        return { data: fatia ? data.slice(fatia[0], fatia[1] + 1) : data };
+      });
+      // só pede quando alguém espera a resposta, como o de verdade
+      return { range: (de, ate) => pedir([de, ate]), then: (sim, nao) => pedir().then(sim, nao), catch: (nao) => pedir().catch(nao) };
+    },
     channel: (nome) => {
       const c = { nome, escutas: [], ouvindo: false, aoSituacao: null };
       const elo = {

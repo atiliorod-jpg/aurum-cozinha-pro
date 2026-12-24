@@ -215,7 +215,7 @@ export default function Layout({ title, children, actions, area = 'estoque', vol
                   <span className="hidden sm:inline">Fechar</span>
                 </button>
               )}
-              <BotaoFeedback />
+              <BotaoFeedback soIcone={!soEtiq} />
               {/* A Auditoria saiu daqui: virou cartão dentro de Administração,
                   junto do resto que é da CONTA (equipe, assinatura, relatórios).
                   No cabeçalho ela competia por espaço com o seletor de estoque e

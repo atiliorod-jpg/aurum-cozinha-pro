@@ -57,3 +57,9 @@ export function prefsDaCopia(dados, contaAberta) {
   }
   return { patch, enderecoFicou: temEndereco && !mesmaConta };
 }
+
+/** O aviso depois de baixar: o que não veio na cópia, dito na hora. */
+export function avisarDaCopia(toast, { faltou = [] } = {}) {
+  if (!faltou.length) { toast('Cópia baixada.', 'sucesso'); return; }
+  toast(`Cópia baixada sem ${faltou.join(' e ')}. Para levar tudo, baixe em Administração, com internet.`, 'aviso', { duracao: 10000 });
+}

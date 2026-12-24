@@ -19,7 +19,7 @@ vi.mock('../../lib/registrosLocais', () => ({
 import { AppProvider, useApp } from '../AppContext';
 import { criarServidor } from './servidorDeMentira';
 import { outboxGet } from '../../lib/cache';
-import { prefsDaCopia } from '../../utils/copiaDeSeguranca';
+import { prefsDaCopia, avisarDaCopia } from '../../utils/copiaDeSeguranca';
 
 vi.setConfig({ testTimeout: 30_000 });
 let app;
@@ -101,6 +101,49 @@ describe('baixar e restaurar', () => {
     expect(r).toEqual({ enderecoFicou: true });
     expect(app.produtos.map(p => p.nome)).toEqual(['Molho']);
     expect(palco.servidor.doc('prefs').dados).toMatchObject({ ...DA_CASA, estabelecimento: { endereco: 'Rua da casa B' } });
+  });
+});
+
+describe('a cópia leva tudo o que é da casa', () => {
+  const comTudo = async () => {
+    await abrir('casa-a', DA_CASA);
+    const s = palco.servidor;
+    for (let i = 0; i < 1005; i++) s.gravarEtiqueta({ id: `e${String(i).padStart(4, '0')}`, nome: 'Molho', copias: 1, cozinha: 'producao', fabricacao: '2026-10-01', validade: '2026-10-04' });
+    s.bd.descartes.push({ id: 'd1', dia: '2026-11-30', quando: '2026-11-30T15:00:00Z', item_nome: 'Arroz', quantidade: 2, unidade: 'kg', motivo: 'Queimou' });
+    s.gravarRegistro({ id: 'r1', restaurante_id: 'casa-a', tipo: 'compra_seco', ts: 1, dados: { produtoId: 'seco_sal', quantidade: 3 } });
+  };
+
+  it('etiquetas impressas (mais de mil), desperdício e as outras cozinhas', async () => {
+    await comTudo();
+    const { soParaLeitura: so } = await baixar();
+    expect(so.faltou).toEqual([]);
+    expect(so.etiquetasImpressas).toHaveLength(1005);
+    expect(so.etiquetasImpressas[0]).toMatchObject({ codigo: 'e0000', nome: 'Molho', validade: '2026-10-04', cozinha: 'producao' });
+    expect(so.desperdicioRegistrado).toMatchObject([{ item_nome: 'Arroz', quantidade: 2 }]);
+    expect(so.outrasCozinhas.map(c => c.id)).toContain('seco');
+    expect(so.outrasCozinhas.map(c => c.id)).not.toContain(app.modulo);
+  });
+
+  it('o que o banco não mostrou é dito, no arquivo e na resposta', async () => {
+    await comTudo();
+    palco.servidor.admAberta = false;
+    const arquivo = await baixar();
+    expect(arquivo.soParaLeitura.faltou).toEqual(['o desperdício']);
+    expect(arquivo.soParaLeitura.etiquetasImpressas).toHaveLength(1005);
+    palco.servidor.modo = 'semRede';
+    expect((await baixar()).soParaLeitura.faltou).toEqual(['as etiquetas impressas', 'o desperdício']);
+    const toast = vi.fn();
+    avisarDaCopia(toast, { faltou: ['as etiquetas impressas', 'o desperdício'] });
+    expect(toast.mock.calls[0][0]).toMatch(/^Cópia baixada sem as etiquetas impressas e o desperdício\./);
+  });
+
+  it('restaurar não devolve etiqueta nem desperdício: contaria duas vezes', async () => {
+    await comTudo();
+    const arquivo = await baixar();
+    const antes = [palco.servidor.bd.etiquetas.length, palco.servidor.bd.descartes.length];
+    await fazer(() => app.importarBackup(arquivo));
+    await semFila('casa-a');
+    expect([palco.servidor.bd.etiquetas.length, palco.servidor.bd.descartes.length]).toEqual(antes);
   });
 });
 

@@ -12,6 +12,7 @@ import { MemoryRouter } from 'react-router-dom';
 const estado = vi.hoisted(() => ({ app: {}, auth: {} }));
 vi.mock('../../store/AppContext', () => ({ useApp: () => estado.app }));
 vi.mock('../../store/AuthContext', () => ({ useAuth: () => estado.auth }));
+vi.mock('../../store/UIContext', () => ({ useUI: () => ({ toast: estado.toast }) }));
 vi.mock('../../utils/conexao', () => ({ textoDaFalhaDeRede: async () => 'SEM INTERNET AQUI.', explicarErroAuth: async (e) => `Erro: ${e}` }));
 
 import BloqueioAssinatura from '../BloqueioAssinatura';
@@ -22,7 +23,8 @@ import NovaSenha from '../../pages/NovaSenha';
 const zap = () => decodeURIComponent(screen.getByRole('link', { name: 'Falar com a Aurum no WhatsApp' }).getAttribute('href'));
 
 beforeEach(() => {
-  estado.app = { exportarBackup: vi.fn() };
+  estado.app = { exportarBackup: vi.fn(async () => ({ faltou: ['o desperdício'] })) };
+  estado.toast = vi.fn();
   estado.auth = {};
 });
 afterEach(cleanup);
@@ -64,6 +66,8 @@ describe('conta que não abre', () => {
     await u.click(screen.getByRole('button', { name: /Baixar meus dados/ }));
     await u.click(screen.getByRole('button', { name: 'Sair da conta' }));
     expect(estado.app.exportarBackup).toHaveBeenCalledTimes(1);
+    // vencida, o banco não mostra tudo: a pessoa fica sabendo
+    expect(estado.toast.mock.calls[0][0]).toMatch(/sem o desperdício/);
     expect(sair).toHaveBeenCalledTimes(1);
   });
 });

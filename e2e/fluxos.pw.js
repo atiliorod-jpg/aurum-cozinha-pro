@@ -1,3 +1,4 @@
+import { readFileSync } from 'fs';
 import { test, expect } from '@playwright/test';
 import { entrarNaDemo, abrir, entrarComo, fecharJanelaDeImprimir, saldoDe } from './apoio';
 
@@ -178,5 +179,8 @@ test('Etiquetas: a cópia de segurança baixa um arquivo da conta', async ({ pag
   await page.getByRole('button', { name: /Baixar uma cópia/ }).click();
   const arquivo = await baixando;
   expect(arquivo.suggestedFilename()).toMatch(/^aurum-backup-\d{4}-\d{2}-\d{2}\.json$/);
+  const { soParaLeitura } = JSON.parse(readFileSync(await arquivo.path(), 'utf8'));
+  expect(soParaLeitura.faltou).toEqual([]);
+  await expect(page.getByText('Cópia baixada.')).toBeVisible();
   expect(erros, erros.join('\n')).toEqual([]);
 });

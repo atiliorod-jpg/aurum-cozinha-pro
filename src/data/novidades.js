@@ -7,9 +7,23 @@
 // sempre: a de julho prometia o anual com 20% quando ele já era 10%, e quem lê
 // um preço no app pode cobrar por ele. O preço mora só na tela Pagamento.
 
-export const APP_VERSAO = '2026.07.18';
+export const APP_VERSAO = '2026.12.24';
 
 export const NOVIDADES = [
+  {
+    versao: '2026.12.24',
+    data: '24/12/2026',
+    titulo: 'Etiqueta mais rápida e acessos mais simples',
+    itens: [
+      'Cada pessoa toca no nome e digita a própria senha de 2 números, criada por ela na primeira vez.',
+      'A Administração tem uma senha só dela.',
+      'Busca por voz: diga o item, a quantidade e como vai guardar.',
+      'Prazo em horas e minutos, e métodos de conservação criados por você, como "pista fria".',
+      'Sal, açúcar e farinha: ligue "Não vence depois de aberto" no item, e a etiqueta usa a data da embalagem.',
+      'Em Planos e pagamento, você vê cada cobrança e avisa ali mesmo que pagou.',
+      'A cópia dos seus dados agora leva também as etiquetas impressas e o desperdício.',
+    ],
+  },
   {
     versao: '2026.07.18',
     data: '18/07/2026',

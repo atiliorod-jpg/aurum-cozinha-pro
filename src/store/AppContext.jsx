@@ -23,6 +23,7 @@ import { diferenca, aplicarDiferenca, igual } from '../utils/diferencaDeDoc';
 import { ehMudancaDeDoc, itensDoDoc, comMudancas, vistasDosDocs, opcoesDaDiferenca, esperaAAdministracao } from '../utils/docsNaFila';
 import { itensDePrefs, comMudancasDePrefs, mudancaDePrefs, subirPatches } from '../utils/prefsDaConta';
 import { prefsDaCopia } from '../utils/copiaDeSeguranca';
+import { lerParaACopia, outrasCozinhas } from '../lib/copiaCompleta';
 import { juntarRegistros, criarRecentes, linhaDaBaixa } from '../utils/registrosNaTela';
 import { juntarEtiquetas, temEstaEtiqueta, semEstaEtiqueta } from '../utils/etiquetasNaTela';
 import { MODULO_PADRAO, moduloValido, chaveModulo, tipoModulo, lerTipo, ehTipoGlobal, catalogoDe, mesclarFixos, tipoBase, temRecurso, ehIdInstancia } from '../utils/modulos';
@@ -2074,8 +2075,12 @@ export function AppProvider({ children }) {
     // render, e ler ref durante o render devolveria valor defasado.
   }, [estoques, brutos, soEtiq, unidades]);
 
-  const exportarBackup = useCallback(() => {
+  // Baixa o arquivo e devolve { faltou }: o que o banco não deixou ler agora.
+  const exportarBackup = useCallback(async () => {
     const d = dadosRef.current;
+    const { faltou, ...doBanco } = await lerParaACopia({
+      rid: ridRef.current, demo: !nuvemDe(ridRef.current), emSuporte: !!emSuporteRef.current, impressasAqui: etiquetasImpressas,
+    });
     const dados = {
       versao: 3, exportadoEm: new Date().toISOString(),
       // de que conta é: o endereço só volta na mesma (utils/copiaDeSeguranca.js)
@@ -2090,6 +2095,8 @@ export function AppProvider({ children }) {
       // Termos prometem a íntegra dos dados, mas a importação NÃO as recria —
       // unidade e CNPJ passam pela Aurum.
       unidades: d.unidades,
+      // idem: "Restaurar" não usa nada daqui (ver lib/copiaCompleta.js)
+      soParaLeitura: { ...doBanco, outrasCozinhas: outrasCozinhas(estoques, visoesPorEstoque, moduloRef.current), faltou },
       // ⚠️ AS SENHAS DA EQUIPE NÃO ENTRAM. A cópia sai do aparelho num arquivo
       // que circula (WhatsApp, e-mail); mesmo codificadas, 4 números se
       // descobrem fora do app. Importar a cópia não as traz de volta: o dono
@@ -2103,7 +2110,8 @@ export function AppProvider({ children }) {
     a.download = `aurum-backup-${hoje()}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  }, []);
+    return { faltou };
+  }, [estoques, visoesPorEstoque, etiquetasImpressas]);
 
   // ⚠️ NA NUVEM, PRIMEIRO O BANCO, DEPOIS A TELA (22/12/2026, ver
   // lib/restaurarCopia.js): falhou no meio, vira exceção com a frase para a

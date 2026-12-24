@@ -343,7 +343,7 @@ function Rotas() {
       {/* Faixa do modo demonstração — lembra o visitante que nada é salvo */}
       {sessao?.demo && (
         <FaixaTopo className="px-4 py-0.5 flex items-center justify-between gap-3 shadow-md bg-polo-gold text-polo-navy">
-          <p className="text-xs font-semibold min-w-0 truncate">Demonstração — dados de exemplo, nada é salvo</p>
+          <p className="text-xs font-semibold min-w-0 truncate">Demonstração: nada é salvo</p>
           {/* ⚠️ RECARREGA quando a demonstração foi aberta pelo painel. O
               logout do modo demonstração zera a sessão em memória, mas a do
               Supabase continua viva — sem o reload o super-admin caía na tela

@@ -14,7 +14,8 @@ import { plural } from '../utils/formatters';
 // isto os campos herdam cor branca — o texto digitado fica invisível no fundo branco.
 const campo = 'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-900';
 
-export default function BotaoFeedback() {
+/** `soIcone`: no celular, sem a palavra embaixo (o cabeçalho do Pro tem mais botões). */
+export default function BotaoFeedback({ soIcone = false }) {
   const { sessao } = useAuth();
   const { toast, confirm, ajudaPedida, abrirAjuda, fecharAjuda } = useUI();
   const [enviando, setEnviando] = useState(false);
@@ -181,7 +182,7 @@ export default function BotaoFeedback() {
       <button onClick={abrir}
         aria-label={naoLidas > 0 ? `Ajuda: ${plural(naoLidas, 'resposta nova', 'respostas novas')}` : 'Enviar problema ou sugestão'}
         title="Relatar problema ou sugerir melhoria"
-        className="flex flex-col items-center gap-0.5 min-w-11 text-polo-gold active:scale-90 transition-transform
+        className="flex flex-col items-center justify-center gap-0.5 min-w-11 min-h-11 text-polo-gold active:scale-90 transition-transform
                    focus-visible:outline focus-visible:outline-2 focus-visible:outline-polo-gold rounded-lg">
         <span className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center relative">
           <Icon name="suporte" size={18} />
@@ -192,7 +193,7 @@ export default function BotaoFeedback() {
             </span>
           )}
         </span>
-        <span className="text-xs leading-none font-semibold text-white/80">Ajuda</span>
+        <span className={`text-xs leading-none font-semibold text-white/80 ${soIcone ? 'hidden sm:block' : ''}`}>Ajuda</span>
       </button>
 
       {aberto && (

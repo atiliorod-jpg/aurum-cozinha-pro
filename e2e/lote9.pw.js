@@ -23,7 +23,7 @@ test('demonstração: ao rolar, a faixa amarela não cobre o cabeçalho', async 
   await abrir(page, '/estoque');
   await page.mouse.wheel(0, 1500);
   await page.waitForTimeout(300);
-  const faixa = await page.getByText('Demonstração — dados de exemplo').boundingBox();
+  const faixa = await page.getByText('Demonstração: nada é salvo').boundingBox();
   const titulo = await page.getByRole('heading', { name: 'Estoque', level: 1 }).boundingBox();
   // o título continua visível, logo abaixo da faixa
   expect(titulo.y).toBeGreaterThanOrEqual(faixa.y + faixa.height - 1);

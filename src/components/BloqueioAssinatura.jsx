@@ -1,3 +1,5 @@
+import { useUI } from '../store/UIContext';
+import { avisarDaCopia } from '../utils/copiaDeSeguranca';
 import { Link } from 'react-router-dom';
 import Icon from './Icons';
 import { useApp } from '../store/AppContext';
@@ -27,6 +29,11 @@ export default function BloqueioAssinatura({ bloqueado, aguardando, eraAssinante
   // ⚠️ E ela funciona mesmo bloqueado porque o corte é de ESCRITA: os dados
   // continuam no aparelho e o banco continua deixando ler.
   const { exportarBackup } = useApp();
+  const { toast } = useUI();
+  const baixar = async () => {
+    try { avisarDaCopia(toast, await exportarBackup()); }
+    catch { toast('Não deu para gerar a cópia. Tente de novo.', 'erro'); }
+  };
   const podePagar = !bloqueado && !aguardando;
   return (
     <div className="min-h-screen bg-polo-navy flex flex-col items-center justify-center gap-4 p-6 text-center">
@@ -77,7 +84,7 @@ export default function BloqueioAssinatura({ bloqueado, aguardando, eraAssinante
         <p className="text-white/70 text-xs">
           Seus dados continuam seus. Baixe uma cópia quando quiser.
         </p>
-        <button onClick={exportarBackup}
+        <button onClick={baixar}
           className="border border-white/40 text-white font-semibold text-xs px-5 py-2.5 rounded-xl min-h-11">
           ↓ Baixar meus dados
         </button>
