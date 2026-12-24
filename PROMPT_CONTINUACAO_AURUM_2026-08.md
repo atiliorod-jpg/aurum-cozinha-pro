@@ -184,6 +184,52 @@ O nome impresso vem do **estoque** (opcional) com queda para o da conta.
 
 ---
 
+## Onde paramos (24/12/2026) — PACOTES 1 E 5: TRAVAS NO BANCO (M67 e M68) E LIMPEZA
+
+O dono aprovou os Pacotes 1 e 5 em 23/12. Os outros (2, 3, 4, 6, 7) e as decisões A–E
+continuam esperando a resposta dele.
+
+**No banco (M68, com provas dentro da própria migração):**
+- **Senha da Administração:** 5 erros esperam 30 s, 10 esperam 1 min, 15 esperam 2 min e
+  **20 TRAVAM**. Só destrava criando outra com a senha do login ("Esqueci a senha").
+- **Ajustes da Administração:** o gatilho `_ajuste_pede_administracao`, em `documentos`,
+  confere `prefs`, `pessoas`, `senhasEquipe` e `usoEquipe`. ⚠️ O que é livre na tela
+  continua livre: completar o endereço no primeiro uso, acrescentar nome, a pessoa criar a
+  própria senha, sair sozinho depois de 60 dias de uso. **Ajuste novo na Administração
+  entra na lista `c_prefs` do gatilho** (o `travas2312.test.js` cobra).
+- As recusas dele começam com "Abra a Administração". ⚠️ O app lê essa frase
+  (`recusouPelaAdministracao`, em `docsNaFila.js`): a mudança espera na fila.
+- `relatorio_etiquetas` também só com a Administração aberta.
+- **Painel da Aurum:** o código do aplicativo vale 12 horas (banco, função `restaurante` e
+  `src/utils/duasEtapas.js`; a tela pede 1 hora antes, pela hora do token).
+- **"Esqueci minha senha":** o limite conta os erros de quem tenta (resumo do endereço de
+  internet, `cf-connecting-ip`), e não o e-mail digitado.
+- **Vaga do aparelho:** login encerrado sai da lista na hora.
+- **Visitante sem permissão em tabela nenhuma.** ⚠️ Tabela nova nasce fechada para ele, e
+  tabela sem policy precisa de `revoke ... from authenticated`. O visitante usa só duas
+  funções: `recuperacao_permitida` e `convite_valido` (a tarefa que mantém o banco
+  acordado chama a segunda).
+
+**Nas configurações do Supabase:**
+- trocar a senha pede a **senha atual** (a recuperação pelo link do e-mail não pede);
+- saiu o `localhost` da lista de endereços de retorno.
+
+**Saiu:** a função `contas` (app, servidor e roteiro de teste). O login antigo de gerência
+está bloqueado.
+
+**Falta do Pacote 1:** o "não sou robô" no cadastro e no "Esqueci minha senha". Depende de
+o dono criar a conta gratuita no serviço (Cloudflare Turnstile ou hCaptcha).
+
+**Conferir:** `node scripts/pentest-travas.mjs` (44 checagens; espere 15 minutos entre uma
+rodada e outra) e `node scripts/pentest-senha.mjs`. Depois, `pentest-limpar.mjs`.
+
+⚠️ **Ensaie a migração antes de aplicar:** rode o arquivo com um
+`raise exception 'ENSAIO_OK'` no fim. Tudo se desfaz, e o erro de sintaxe aparece antes.
+⚠️ `if a < case when x then y end then` não compila em plpgsql: o `case` vai entre
+parênteses.
+⚠️ Data de teste do robô em dias inteiros: `dias(1.5)` dava "2 dias" à tarde e "1 dia" de
+manhã, e barrou uma publicação.
+
 ## Onde paramos (23/12/2026) — 4ª AUDITORIA, SEGUNDA PARTE: tudo o que era defeito está no ar
 
 Commits `f58c982` a `4f3c128`. 1.936 testes e 122 cenários do robô. O relatório final é o
