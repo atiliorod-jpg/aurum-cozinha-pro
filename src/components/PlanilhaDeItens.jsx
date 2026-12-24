@@ -102,6 +102,7 @@ export default function PlanilhaDeItens({ soEtiq, aoFechar }) {
             // ia o primeiro da lista, e o sal saía "CONGELADO"
             armazenamentoPadrao: (abertoPorPadrao && armazenamentos.find(a => a.id === 'ambiente')?.id)
               || armazenamentos[0]?.id || 'congelado',
+            armazenamentoDoAberto: armazenamentos.find(a => a.id === 'ambiente')?.id,
             grupoPadrao: categorias[0] || 'OUTROS',
             comEstoque,
             abertoPorPadrao,

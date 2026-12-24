@@ -39,9 +39,12 @@ export function corDoArmazenamento(id, armazenamentos = []) {
 
 /**
  * As etiquetas de prazo de um item: [{ chave, texto, cor }], uma por método
- * com prazo num armazenamento que a casa usa. Prazo igual em todos → UMA,
- * neutra ("3 dias em qualquer estado": quatro vezes o mesmo número só cansa o
- * olho). Sem nenhum prazo → [].
+ * com prazo num armazenamento que a casa usa. Prazo igual em TODOS os da casa →
+ * UMA, neutra ("3 dias em qualquer estado": quatro vezes o mesmo número só cansa
+ * o olho). Sem nenhum prazo → [].
+ * ⚠️ TODOS OS DA CASA, não só os do item (23/12/2026, auditoria): com 3 dias em
+ * Refrigerado e em Resfriado, a lista dizia que o item também durava 3 dias
+ * fora da geladeira.
  */
 export function etiquetasDePrazo(produto, armazenamentos = [], estados = []) {
   const usaveis = metodosDoProduto(produto)
@@ -53,7 +56,8 @@ export function etiquetasDePrazo(produto, armazenamentos = [], estados = []) {
     prazo: textoDoPrazo(m),
     cor: corDoArmazenamento(m.armazenamento, armazenamentos) + (m.estado ? COM_ESTADO : ''),
   }));
-  if (lista.length > 1 && lista.every(x => x.prazo === lista[0].prazo)) {
+  const emTodos = armazenamentos.every(a => usaveis.some(m => m.armazenamento === a.id));
+  if (lista.length > 1 && emTodos && lista.every(x => x.prazo === lista[0].prazo)) {
     return [{ chave: 'todos', texto: `${lista[0].prazo} em qualquer estado`, cor: NEUTRA }];
   }
   return lista.map(({ prazo: _prazo, ...resto }) => resto);

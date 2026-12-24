@@ -48,11 +48,14 @@ describe('as etiquetas de prazo do item', () => {
     expect(e.cor).toMatch(/ring-1/);
   });
 
-  it('prazo igual em todos vira UMA etiqueta neutra; sem prazo, nenhuma', () => {
-    const iguais = etiquetasDePrazo(item([
+  it('prazo igual em todos os da casa vira UMA etiqueta neutra; sem prazo, nenhuma', () => {
+    const iguais = etiquetasDePrazo(item(ARMAZ.map(a => ({ id: a.id, armazenamento: a.id, dias: 3 }))), ARMAZ, ESTADOS);
+    expect(iguais.map(x => x.texto)).toEqual(['3 dias em qualquer estado']);
+    // ⚠️ igual só em dois: diz quais, senão parece que dura o mesmo fora da geladeira
+    const dois = etiquetasDePrazo(item([
       { id: 'a', armazenamento: 'congelado', dias: 3 }, { id: 'b', armazenamento: 'refrigerado', dias: 3 },
     ]), ARMAZ, ESTADOS);
-    expect(iguais.map(x => x.texto)).toEqual(['3 dias em qualquer estado']);
+    expect(dois.map(x => x.texto)).toEqual(['Congelado 3 dias', 'Refrigerado 3 dias']);
     expect(etiquetasDePrazo(item([]), ARMAZ, ESTADOS)).toEqual([]);
     // armazenamento que a casa não usa mais não aparece
     expect(etiquetasDePrazo(item([{ id: 'a', armazenamento: 'sumiu', dias: 5 }]), ARMAZ, ESTADOS)).toEqual([]);

@@ -121,6 +121,25 @@ const ALCANCAVEL = [
 const abertas = []; // na ordem em que abriram
 const aDeCima = () => abertas.reduce((topo, j) => (!topo || j.camada >= topo.camada ? j : topo), null);
 
+// ⚠️ O VOLTAR DO ANDROID (gesto ou botão) FECHA A JANELA DE CIMA, e não a tela
+// de trás (23/12/2026, auditoria): com a ficha do item aberta, ele trocava de
+// tela e jogava fora o que foi digitado; com a de imprimir, a janela ficava
+// aberta por cima de outra tela.
+// Há UM passo a mais no histórico, no mesmo endereço, para todas as janelas:
+// enquanto houver uma aberta, o Voltar consome esse passo. Ao fechar pelo × o
+// passo fica para a próxima janela — nada de history.back(), que desfaria um
+// navigate() feito logo em seguida.
+const segurarOVoltar = () => {
+  if (!window.history.state?.janela) window.history.pushState({ ...window.history.state, janela: true }, '');
+};
+const aoVoltar = () => {
+  if (window.history.state?.janela) return;
+  aDeCima()?.fechar();
+  // sobrou janela (a de baixo, ou a que perguntou antes de sair): o próximo
+  // Voltar também é dela
+  setTimeout(() => { if (abertas.length) segurarOVoltar(); }, 0);
+};
+
 function focaveis(raiz) {
   if (!raiz) return [];
   return Array.from(raiz.querySelectorAll(ALCANCAVEL))
@@ -129,7 +148,7 @@ function focaveis(raiz) {
 
 /**
  * @param {object}   props
- * @param {Function} props.aoFechar        chamado no Escape, no × e no clique do fundo
+ * @param {Function} props.aoFechar        chamado no Escape, no ×, no Voltar e no clique do fundo
  * @param {string}   [props.titulo]        título visível; vira o nome do diálogo
  * @param {string}   [props.rotulo]        nome do diálogo quando não há título visível
  * @param {'ficha'|'folha'|'caixa'|'rolo'} [props.forma]
@@ -156,6 +175,9 @@ export default function Dialogo({
   children,
 }) {
   const painel = useRef(null);
+  // o `aoFechar` de AGORA: o Esc e o Voltar são registrados uma vez só
+  const fecharAgora = useRef(aoFechar);
+  useEffect(() => { fecharAgora.current = aoFechar; });
   const tituloId = useId();
   // ⚠️ QUEM ABRIU É LIDO NO RENDER, NÃO NO EFEITO — e isto foi um bug de
   // verdade, pego no navegador. O `autoFocus` do React é aplicado no COMMIT,
@@ -193,12 +215,14 @@ export default function Dialogo({
       (primeiro || painel.current)?.focus();
     }
 
-    const eu = { camada };
+    const eu = { camada, fechar: () => fecharAgora.current?.() };
     abertas.push(eu);
+    if (abertas.length === 1) window.addEventListener('popstate', aoVoltar);
+    segurarOVoltar();
 
     const naTecla = (e) => {
       if (aDeCima() !== eu) return;
-      if (e.key === 'Escape') { e.stopPropagation(); aoFechar?.(); return; }
+      if (e.key === 'Escape') { e.stopPropagation(); eu.fechar(); return; }
       if (e.key !== 'Tab') return;
       const lista = focaveis(painel.current);
       if (lista.length === 0) { e.preventDefault(); painel.current?.focus(); return; }
@@ -218,6 +242,7 @@ export default function Dialogo({
     return () => {
       document.removeEventListener('keydown', naTecla, true);
       abertas.splice(abertas.indexOf(eu), 1);
+      if (!abertas.length) window.removeEventListener('popstate', aoVoltar);
       // Só devolve o foco se o elemento ainda existir: quem abriu pode ter
       // sido removido da tela pela própria ação (apagar um item, por exemplo),
       // e focar um nó órfão joga o foco no <body> — de novo o topo da página.

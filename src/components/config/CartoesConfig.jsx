@@ -118,15 +118,33 @@ export function CartaoArmazenamentos({ prefs, setPref, toast, confirm }) {
     toast(`"${nome}" adicionado. Preencha a faixa de temperatura.`, 'sucesso');
   };
 
+  // ⚠️ ITEM QUE SÓ TEM PRAZO NELE TRAVA A REMOÇÃO (23/12/2026), como já é com
+  // os grupos: a etiqueta dele saía sem dizer como guardar o pote.
+  const travado = (saem, ficam) => {
+    const presos = itensSoNesteArmazenamento(produtos, ficam, saem.map(a => a.id));
+    if (!presos.length) return false;
+    const nomes = presos.slice(0, 3).map(p => p.nome).join(', ') + (presos.length > 3 ? ` e mais ${presos.length - 3}` : '');
+    toast(`${plural(presos.length, 'item só usa', 'itens só usam')} ${saem.map(a => `"${a.nome}"`).join(' ou ')}: ${nomes}. Antes, troque o método na ficha, em Meus itens.`, 'aviso', { duracao: 10000 });
+    return true;
+  };
+
+  // ⚠️ PERGUNTA E TEM A MESMA TRAVA DO "Remover" (23/12/2026, auditoria): um
+  // toque neste link apagava os armazenamentos da casa e as temperaturas dela.
+  const voltarAoPadrao = async () => {
+    const saem = lista.filter(a => !ARMAZENAMENTOS_PADRAO.some(p => p.id === a.id));
+    if (travado(saem, ARMAZENAMENTOS_PADRAO)) return;
+    const ok = await confirm({
+      titulo: 'Voltar os armazenamentos ao padrão?',
+      mensagem: `Os nomes e as temperaturas voltam aos do app.${saem.length ? ` Saem da lista: ${saem.map(a => a.nome).join(', ')}.` : ''} As etiquetas já impressas continuam como estão.`,
+      perigo: true, confirmar: 'Voltar ao padrão',
+    });
+    if (!ok) return;
+    salvar(ARMAZENAMENTOS_PADRAO.map(a => ({ ...a })));
+    toast('Armazenamentos voltaram ao padrão.', 'sucesso');
+  };
+
   const remover = async (a) => {
-    // ⚠️ ITEM QUE SÓ TEM PRAZO NELE TRAVA A REMOÇÃO (23/12/2026), como já é com
-    // os grupos: a etiqueta dele saía sem dizer como guardar o pote.
-    const presos = itensSoNesteArmazenamento(produtos, lista.filter(x => x.ativo !== false), a.id);
-    if (presos.length) {
-      const nomes = presos.slice(0, 3).map(p => p.nome).join(', ') + (presos.length > 3 ? ` e mais ${presos.length - 3}` : '');
-      toast(`${plural(presos.length, 'item só usa', 'itens só usam')} "${a.nome}": ${nomes}. Antes, troque o método na ficha, em Meus itens.`, 'aviso', { duracao: 10000 });
-      return;
-    }
+    if (travado([a], lista.filter(x => x.ativo !== false))) return;
     const ok = await confirm({
       titulo: `Remover "${a.nome}"?`,
       mensagem: 'As etiquetas já impressas com esse armazenamento continuam como estão. Os prazos que os produtos têm nele deixam de ser usados.',
@@ -203,8 +221,8 @@ export function CartaoArmazenamentos({ prefs, setPref, toast, confirm }) {
       </div>
 
       {JSON.stringify(lista) !== JSON.stringify(ARMAZENAMENTOS_PADRAO) && (
-        <button onClick={() => { salvar(ARMAZENAMENTOS_PADRAO.map(a => ({ ...a }))); toast('Armazenamentos voltaram ao padrão.', 'sucesso'); }}
-          className="text-xs text-gray-600 underline underline-offset-2">
+        <button onClick={voltarAoPadrao}
+          className="text-sm text-gray-600 underline underline-offset-2 min-h-12">
           Voltar ao padrão
         </button>
       )}
@@ -241,6 +259,18 @@ export function CartaoEstados({ prefs, setPref, toast, confirm }) {
     salvar([...lista, { id, nome }]);
     setNovo('');
     toast(`"${nome}" adicionado. Use na ficha do item, em cada método.`, 'sucesso');
+  };
+
+  const voltarAoPadrao = async () => {
+    const saem = lista.filter(e => !ESTADOS_PADRAO.some(p => p.id === e.id));
+    const ok = await confirm({
+      titulo: 'Voltar os estados ao padrão?',
+      mensagem: `Os nomes voltam aos do app.${saem.length ? ` Saem da lista: ${saem.map(e => e.nome).join(', ')}; o item que usa um deles passa a sair sem ele.` : ''} As etiquetas já impressas continuam como estão.`,
+      perigo: true, confirmar: 'Voltar ao padrão',
+    });
+    if (!ok) return;
+    salvar(ESTADOS_PADRAO.map(e => ({ ...e })));
+    toast('Estados voltaram ao padrão.', 'sucesso');
   };
 
   const remover = async (e) => {
@@ -295,7 +325,7 @@ export function CartaoEstados({ prefs, setPref, toast, confirm }) {
         <Botao onClick={adicionar} largura="auto" className="px-4 flex-1 sm:flex-none"><Icon name="mais" size={18} />Adicionar</Botao>
       </div>
       {JSON.stringify(lista) !== JSON.stringify(ESTADOS_PADRAO) && (
-        <button onClick={() => { salvar(ESTADOS_PADRAO.map(e => ({ ...e }))); toast('Estados voltaram ao padrão.', 'sucesso'); }}
+        <button onClick={voltarAoPadrao}
           className="text-sm text-gray-600 underline underline-offset-2 min-h-12">
           Voltar ao padrão
         </button>

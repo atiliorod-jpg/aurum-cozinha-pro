@@ -1,7 +1,8 @@
 // A voz não abre a etiqueta de outro item (23/12/2026, auditoria): com um item
 // só combinando, "maminha" abria Farinha de trigo e "sal" abria Salmão.
 import { describe, it, expect } from 'vitest';
-import { acharPorVoz, itemCerto, mesmaPalavra, pontuarItem } from '../voz';
+import { acharPorVoz, itemCerto, pontuarItem } from '../voz';
+import { mesmaPalavra } from '../busca';
 import { acharDescartePorVoz } from '../vozDoDescarte';
 import { BIBLIOTECA_ETIQUETAS } from '../../data/bibliotecaEtiquetas';
 

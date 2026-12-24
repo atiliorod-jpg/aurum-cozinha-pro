@@ -24,7 +24,7 @@
 //     armazenamento ligado na casa (refrigerado, ambiente...).
 // =====================================================================
 
-import { comEspelhoDePrazos, temAlgumPrazo } from './armazenamento';
+import { comEspelhoDePrazos, temAlgumPrazo, prazoDe } from './armazenamento';
 import { metodosDoProduto, aplicarPrazosDaPlanilha, espelhoDosMetodos, temPrazo } from './metodos';
 import { gruposDoProduto, gruposDoTexto, SEPARADOR_DE_GRUPOS } from './grupos';
 import { gramasDeMedida } from './etiquetas';
@@ -223,9 +223,11 @@ export function idDoNome(nome, produtos = []) {
  *
  * `comEstoque`: plano Pro — o item novo grava a escolha de controlar estoque
  * explícita, como a ficha faz. `abertoPorPadrao`: Estoque Seco.
+ * `armazenamentoDoAberto`: onde fica o produto aberto sem prazo (o arroz da
+ * planilha saía "CONGELADO").
  */
 export function mesclarItens(produtos = [], itens = [], {
-  armazenamentoPadrao = 'congelado', grupoPadrao = 'OUTROS', comEstoque = false, abertoPorPadrao = false,
+  armazenamentoPadrao = 'congelado', armazenamentoDoAberto = armazenamentoPadrao, grupoPadrao = 'OUTROS', comEstoque = false, abertoPorPadrao = false,
 } = {}) {
   const lista = [...produtos];
   let criados = 0, atualizados = 0;
@@ -247,14 +249,17 @@ export function mesclarItens(produtos = [], itens = [], {
     if (idx >= 0) {
       const ex = lista[idx];
       const junto = { ...ex, ...n, ativo: true };
-      // o item que não tinha prazo nenhum e ganhou agora escolhe como o novo
-      if (prazosLidos && !temAlgumPrazo(ex)) junto.armazenamentoPadrao = ondeAbre(prazosLidos, ex.armazenamentoPadrao);
+      // escolhe de novo onde abre: o que não tinha prazo nenhum, e o que PERDEU
+      // o prazo do padrão na planilha (Congelado 90 virou Refrigerado 3)
+      const escolher = !!prazosLidos && (!temAlgumPrazo(ex)
+        || (prazosLidos[ex.armazenamentoPadrao] === 0 && prazoDe(ex, ex.armazenamentoPadrao) > 0));
+      if (escolher) junto.armazenamentoPadrao = ondeAbre(prazosLidos, ex.armazenamentoPadrao);
       // ⚠️ Item com métodos (Lote 11): o prazo da planilha entra NOS MÉTODOS,
       // que é o que a etiqueta lê — ver aplicarPrazosDaPlanilha.
       if (prazosLidos && Array.isArray(ex.metodos) && ex.metodos.length) {
         const lidos = aplicarPrazosDaPlanilha(metodosDoProduto(ex), prazosLidos);
         // o primeiro método é o principal na ficha: o vazio não fica na frente
-        const metodos = temAlgumPrazo(ex) ? lidos : [...lidos].sort((a, b) =>
+        const metodos = !escolher ? lidos : [...lidos].sort((a, b) =>
           (temPrazo(b) - temPrazo(a)) || ((b.armazenamento === junto.armazenamentoPadrao) - (a.armazenamento === junto.armazenamentoPadrao)));
         lista[idx] = comEspelhoDePrazos({ ...junto, metodos }, espelhoDosMetodos(metodos));
       } else {
@@ -271,7 +276,7 @@ export function mesclarItens(produtos = [], itens = [], {
     lista.push(comEspelhoDePrazos({
       unidade: 'unid', estoqueInicial: 0, min: 0, max: 0, pesoUnidade: 0,
       marca: '', sif: '', medidaPadrao: '', gramatura: 0,
-      armazenamentoPadrao: ondeAbre(prazos, armazenamentoPadrao),
+      armazenamentoPadrao: ondeAbre(prazos, tipoData === 'abertura' ? armazenamentoDoAberto : armazenamentoPadrao),
       ...n,
       categoria: n.categoria || grupoPadrao,
       tipoData,

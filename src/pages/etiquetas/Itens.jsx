@@ -550,13 +550,15 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
   const id = useId();
 
-  // Esc fecha — o modal de impressão já fazia isso, este não fazia. Duas
-  // janelas do mesmo app respondendo diferente à mesma tecla é defeito.
-  useEffect(() => {
-    const h = (e) => { if (e.key === 'Escape') onFechar(); };
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, [onFechar]);
+  // ⚠️ O QUE FOI DIGITADO NÃO SE PERDE SEM PERGUNTA (23/12/2026, auditoria): o
+  // ×, o Esc e o Voltar do Android saíam da ficha na hora. O "Cancelar" não
+  // pergunta: ali a pessoa já disse o que quer.
+  const { confirm } = useUI();
+  const [comoAbriu] = useState(() => JSON.stringify(form));
+  const sair = async () => {
+    if (JSON.stringify(form) === comoAbriu
+      || await confirm({ titulo: 'Sair sem salvar?', mensagem: 'O que você mudou nesta ficha se perde.', confirmar: 'Sair', cancelar: 'Continuar', perigo: true })) onFechar();
+  };
 
   // ⚠️ Os grupos ATUAIS do item entram na lista mesmo fora da lista da casa
   // (grupo apagado, planilha antiga): senão não teria como desmarcá-los.
@@ -617,7 +619,7 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
   const tituloParte = 'text-sm font-bold text-polo-navy uppercase tracking-wide pt-2 border-t border-gray-100';
 
   return (
-    <Dialogo aoFechar={onFechar} forma="ficha" largura="lg" camada={70} classeCaixa="space-y-4"
+    <Dialogo aoFechar={sair} forma="ficha" largura="lg" camada={70} classeCaixa="space-y-4"
       fecharNoFundo={false}
       titulo={inicial.id ? 'Editar item' : daBiblioteca ? 'Conferir e adicionar' : 'Novo item'}>
       <>

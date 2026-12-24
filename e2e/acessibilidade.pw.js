@@ -86,6 +86,9 @@ test('plano Pro, Produção: telas e janelas', async ({ page }) => {
   await ficha.getByRole('switch', { name: 'Entra no estoque já cozido' }).click();
   r['ficha do item (Pro)'] = await medirAcessibilidade(page, ['[role=dialog]']);
   await page.keyboard.press('Escape');
+  // mexeu na ficha: sair pergunta antes (23/12/2026)
+  r['sair da ficha sem salvar'] = await medirAcessibilidade(page, ['[role=dialog]']);
+  await page.getByRole('button', { name: 'Sair', exact: true }).click();
   // a planilha de itens
   await page.getByRole('button', { name: 'Planilha', exact: true }).click();
   r['janela da planilha'] = await medirAcessibilidade(page, ['[role=dialog]']);

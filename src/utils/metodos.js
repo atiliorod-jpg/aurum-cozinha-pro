@@ -142,14 +142,16 @@ export function aplicarPrazosDaPlanilha(metodos = [], prazosLidos = {}) {
 
 /**
  * Os itens que ficariam sem saber onde guardar se este armazenamento saísse: os
- * que o usam e não têm prazo em nenhum outro dos que a casa usa.
+ * que o usam e não têm prazo em nenhum outro dos que a casa usa. `id` pode ser
+ * uma lista: os que saem juntos.
  */
 export function itensSoNesteArmazenamento(produtos = [], armazenamentos = [], id) {
-  const outros = new Set(armazenamentos.map(a => a.id).filter(x => x !== id));
+  const saem = new Set([].concat(id));
+  const outros = new Set(armazenamentos.map(a => a.id).filter(x => !saem.has(x)));
   return produtos.filter(p => {
     if (!p || p.ativo === false) return false;
     const metodos = metodosDoProduto(p);
-    return (p.armazenamentoPadrao === id || metodos.some(m => m.armazenamento === id))
+    return (saem.has(p.armazenamentoPadrao) || metodos.some(m => saem.has(m.armazenamento)))
       && !metodos.some(m => temPrazo(m) && outros.has(m.armazenamento));
   });
 }

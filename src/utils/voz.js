@@ -13,7 +13,7 @@
 //  navegadores (nov/2026) — não dá para contar com ele.
 // =====================================================================
 
-import { normalizarBusca } from './busca';
+import { normalizarBusca, mesmaPalavra } from './busca';
 import { temPrazo } from './metodos';
 
 /** O navegador reconhece fala? (Firefox e o navegador do WhatsApp, não.) */
@@ -120,28 +120,6 @@ export function parecida(falada, doNome) {
   return tolerancia > 0 && distancia(falada, doNome) <= tolerancia;
 }
 
-// O que muda no fim da palavra sem mudar o item: plural e gênero.
-// Cada par em ordem alfabética. "pão/pães" sobra "o" e "es", depois do "pa".
-const FINAIS = new Set(['|s', '|es', '|a', 'a|o', 'as|os', 'a|os', 'as|o', 'ao|oes', 'es|o', 'is|l', 'm|ns']);
-const FINAIS_DE_PALAVRA_CURTA = new Set(['es|o', 'is|l']); // pães, sais; não "ovo" e "ova"
-// "muçarela", "mussarela", "muzarela": a mesma fala, escrita de três jeitos
-const som = (p) => p.replace(/ss|sc|[cxz]/g, 's');
-
-/**
- * A MESMA palavra, só no plural, no outro gênero ou escrita de outro jeito.
- * ⚠️ NÃO BASTA SER PARECIDA (23/12/2026, auditoria): "maminha" abria a etiqueta
- * de Farinha, "limão" a de Camarão limpo e "rabada" a de Ralada.
- */
-export function mesmaPalavra(falada, doNome) {
-  if (falada === doNome) return true;
-  let igual = 0;
-  while (igual < falada.length && falada[igual] === doNome[igual]) igual++;
-  const fins = [falada.slice(igual), doNome.slice(igual)].sort();
-  const finais = igual >= 3 ? FINAIS : igual === 2 ? FINAIS_DE_PALAVRA_CURTA : null;
-  if (finais?.has(fins.join('|'))) return true;
-  return falada.length >= 6 && som(falada) === som(doNome);
-}
-
 /** A nota de quando o falado é só um PEDAÇO de palavra: "sal" em "Salmão". */
 export const NOTA_DE_PEDACO = 65;
 
@@ -162,7 +140,7 @@ export function pontuarItem(termo, nome) {
   const faladas = ts.filter(p => !VAZIAS.has(p));
   const todas = (combina) => faladas.length > 0 && faladas.every(f => doNome.some(d => combina(f, d)));
   if (todas((f, d) => f === d)) return 80;
-  if (todas(mesmaPalavra)) return 70;
+  if (todas((p, q) => mesmaPalavra(p, q))) return 70;
   if (ts.every(p => n.includes(p))) return NOTA_DE_PEDACO;
   return todas(parecida) ? 60 : 0;
 }
