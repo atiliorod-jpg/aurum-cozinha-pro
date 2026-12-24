@@ -13,9 +13,10 @@
 
 import { doServidor } from './filaDeEnvio';
 import { outboxGet } from './cache';
-import { ehErroDefinitivo } from '../utils/outbox';
+import { ehErroDefinitivo, tropecou } from '../utils/outbox';
 import { ehMudancaDePrefs } from '../utils/prefsDaConta';
 import { ehMudancaDeDoc, esperaAAdministracao } from '../utils/docsNaFila';
+import { horaDaLimpeza } from '../utils/registrosNaTela';
 import { ehChaveImpressas, cozinhaDaChaveImpressas, emLotes } from '../utils/etiquetasLinhas';
 
 // ⚠️ RECUSA DO QUE ACABOU DE SER FEITO desfaz na tela e conta o porquê: a
@@ -60,7 +61,11 @@ export function criarEnvio({
 
   const POR_TIPO = {
     'registro/insert': async (item, { rid }) => {
-      const res = doServidor(await supabase.from('registros').upsert(item.payload));
+      // ⚠️ JÁ ESTÁ LÁ? FICA COMO ESTÁ (23/12/2026). A resposta da primeira vez se
+      // perdeu e, antes de o reenvio chegar, o gerente apagou o lançamento no
+      // computador: gravar por cima o trazia de volta. Só o Desfazer (`volta`)
+      // regrava — ali é para voltar mesmo.
+      const res = doServidor(await supabase.from('registros').upsert(item.payload, { ignoreDuplicates: !item.volta }));
       // ⚠️ Tipo de estoque que o banco não conhece, coluna que não existe:
       // NUNCA passa. Foi assim que o Estoque Seco passou semanas gravando só no
       // tablet, com a tela dizendo "salvo". Mentir sobre sucesso é pior que erro.
@@ -75,8 +80,16 @@ export function criarEnvio({
     // Os tipos vão no PAYLOAD: a subida acontece depois, possivelmente com
     // outra cozinha aberta. Sem isso, "apagar tudo" feito sem internet no Seco
     // varria a Produção inteira na volta.
-    'clearAll/clearAll': async (item, { rid }) => doServidor(await supabase.from('registros').update({ deleted: true })
-      .eq('restaurante_id', rid).in('tipo', item.payload?.tipos?.length ? item.payload.tipos : ['__nenhum__'])),
+    // ⚠️ E SÓ O QUE EXISTIA NA HORA DO GESTO (23/12/2026): sem internet, a limpeza
+    // chegava horas depois e levava o que a cozinha tinha lançado nesse meio-tempo.
+    'clearAll/clearAll': async (item, { rid }) => {
+      const pedido = supabase.from('registros').update({ deleted: true })
+        .eq('restaurante_id', rid).in('tipo', item.payload?.tipos?.length ? item.payload.tipos : ['__nenhum__']);
+      // indo na hora, apaga tudo: o relógio de outro aparelho pode estar adiantado
+      const naHora = !item._tentativas && !item._semResposta && Date.now() - (item._enfileiradoEm || 0) < 10_000;
+      const ate = horaDaLimpeza(item);
+      return doServidor(await (naHora || ate === Infinity ? pedido : pedido.lte('ts', ate)));
+    },
 
     'etiquetas/rpc': async (item, { rid }) => {
       const itens = item.payload?.itens || [];
@@ -118,7 +131,10 @@ export function criarEnvio({
     // desperdício (M65), com a hora em que foi feito
     'descarte/rpc': async (item) => {
       const res = conferirGravados(doServidor(await supabase.rpc('registrar_descartes', { p_itens: item.payload?.itens || [] })), item);
-      return res.fim === 'falhou' && acabouDeFazer(item) ? { ...res, fim: 'recusado', aviso: 'O registro do desperdício não foi aceito.' } : res;
+      // ⚠️ O BANCO TROPEÇOU NÃO É "NÃO ACEITOU" (23/12/2026): a tela já tinha dito
+      // "guardado neste aparelho", e o registro saía da fila por uma demora do banco
+      return res.fim === 'falhou' && !tropecou(res.status) && acabouDeFazer(item)
+        ? { ...res, fim: 'recusado', aviso: 'O registro do desperdício não foi aceito.' } : res;
     },
     // ⚠️ o "Alterar" (M66) vale 15 minutos. Feito sem internet, pode chegar
     // tarde: o banco recusa sempre, e tentar 8 vezes só escondia a má notícia.

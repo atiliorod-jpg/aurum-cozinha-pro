@@ -25,7 +25,8 @@
 //  desde 22/12/2026 — ver docsNaFila.js — e sobem por este mesmo caminho.
 // =====================================================================
 
-import { igual } from './diferencaDeDoc';
+import { igual, diferenca, aplicarDiferenca } from './diferencaDeDoc';
+import { aindaVale } from './outbox';
 
 /** Item da fila com uma mudança de prefs (o formato novo). */
 export const ehPatchDePrefs = (i) => !!i && i.kind === 'prefs' && i.op === 'mesclar'
@@ -49,9 +50,44 @@ export function patchDoItem(i) {
   return null;
 }
 
-/** Os itens de prefs que ainda vão subir, na ordem da fila (morto não sobe). */
-export const itensDePrefs = (fila) => (Array.isArray(fila) ? fila : [])
-  .filter(i => !i._morto && ehMudancaDePrefs(i));
+/**
+ * Os itens de prefs que ainda vão subir, na ordem da fila. Com a `versao` do
+ * servidor, também os recusados de vez que ainda valem (ver aindaVale).
+ */
+export const itensDePrefs = (fila, versao) => (Array.isArray(fila) ? fila : [])
+  .filter(i => ehMudancaDePrefs(i) && aindaVale(i, versao));
+
+// ⚠️ DENTRO DE UMA CHAVE TAMBÉM (23/12/2026, auditoria). `estabelecimento` e
+// `armazenamentos` são blocos: o telefone mudado aqui sem internet levava o
+// bloco inteiro e apagava o CNPJ que o dono tinha posto no computador. Do bloco
+// vai a diferença, e o valor inteiro fica junto para quando lá não houver nada.
+const ehBloco = (v) => !!v && typeof v === 'object';
+/** { patch, difs } do que muda de `antes` (as prefs na tela) com `novas`. */
+export function mudancaDePrefs(antes, novas) {
+  const patch = {};
+  const difs = {};
+  for (const [chave, valor] of Object.entries(novas)) {
+    const era = antes?.[chave];
+    if (ehBloco(era) && ehBloco(valor)) {
+      const dif = diferenca(era, valor);
+      if (!dif) continue; // salvou sem mudar nada: não regrava a versão daqui
+      if (dif.t !== 'v') difs[chave] = dif;
+    }
+    patch[chave] = valor;
+  }
+  return Object.keys(difs).length ? { patch, difs } : { patch };
+}
+const serveEm = (dif, valor) => (dif.t === 'o' ? ehBloco(valor) && !Array.isArray(valor) : Array.isArray(valor));
+
+/** As preferências com as mudanças da fila por cima, na ordem. */
+export function comMudancasDePrefs(doc, itens) {
+  return (itens || []).reduce((d, i) => {
+    const difs = i.payload.difs || {};
+    const patch = Object.fromEntries(Object.entries(patchDoItem(i) || {})
+      .map(([c, v]) => [c, difs[c] && serveEm(difs[c], d[c]) ? aplicarDiferenca(d[c], difs[c]) : v]));
+    return aplicarPatches(d, [patch]);
+  }, aplicarPatches(doc, []));
+}
 
 /** O documento com os patches por cima, na ordem: o mais novo ganha. */
 export function aplicarPatches(doc, patches) {
@@ -66,14 +102,15 @@ export function aplicarPatches(doc, patches) {
  *   este aparelho não sabe o que o servidor tem — aí LÊ antes (`ler`), em vez
  *   de subir às cegas.
  * - `padrao`: o documento de uma conta que ainda não tem nenhum.
- * - `aplicar(dados)`: põe as mudanças por cima do documento (null = a conta
- *   ainda não tem). Sem ele, valem os `patches` e o `padrao`.
+ * - `aplicar(dados, versao)`: põe as mudanças por cima do documento (null = a
+ *   conta ainda não tem). Sem ele, valem os `patches` e o `padrao`.
  * - `salvar(dados, versao)`: o RPC `salvar_documento` → `{ data, error }`.
  *   Documento que ainda não existe é criado com qualquer versão; versão
  *   diferente da do servidor volta `conflito` com o documento dele.
  * - `ler()`: `{ data: { dados, versao } | null, error }`.
  *
- * Devolve `{ ok: true, dados, versao }` ou `{ ok: false, error, status }`.
+ * Devolve `{ ok: true, dados, versao }` ou `{ ok: false, error, status, versao }`
+ * (a do documento que o servidor tinha quando recusou).
  */
 export async function subirPatches({
   servidor, patches, padrao = {}, aplicar = (dados) => aplicarPatches(dados ?? padrao, patches), salvar, ler, tentativas = 4,
@@ -87,13 +124,13 @@ export async function subirPatches({
     acabouDeLer = true;
   }
   for (let vez = 0; vez < tentativas; vez++) {
-    const dados = aplicar(srv.dados);
+    const dados = aplicar(srv.dados, srv.versao ?? 0);
     // já está lá (a resposta da primeira vez se perdeu): não grava de novo.
     // ⚠️ Só com o documento lido AGORA — o que este aparelho lembra pode estar
     // velho, e aí a gravação é que resolve (o banco responde com o conflito).
     if (acabouDeLer && srv.dados !== null && igual(dados, srv.dados)) return { ok: true, dados: srv.dados, versao: srv.versao };
     const { data, error, status } = await salvar(dados, srv.versao ?? 0);
-    if (error) return { ok: false, error, status };
+    if (error) return { ok: false, error, status, versao: srv.versao ?? 0 };
     if (data?.ok) return { ok: true, dados, versao: data.versao };
     if (!data?.conflito) return { ok: false, error: { message: 'O servidor respondeu de um jeito inesperado.' } };
     // outro aparelho gravou antes: os mesmos patches, por cima do que ele gravou

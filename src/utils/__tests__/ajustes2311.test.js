@@ -112,7 +112,7 @@ describe('preferências da conta: sobem por chave, nunca o documento inteiro', (
       servidor: { dados: {}, versao: 1 }, patches: [{ a: 1 }],
       salvar: async () => ({ error: { message: 'Failed to fetch' } }), ler: async () => ({ data: null }),
     });
-    expect(erro).toEqual({ ok: false, error: { message: 'Failed to fetch' } });
+    expect(erro).toEqual({ ok: false, error: { message: 'Failed to fetch' }, versao: 1 });
     let n = 0;
     const briga = await subirPatches({
       servidor: { dados: {}, versao: 1 }, patches: [{ a: 1 }], tentativas: 3,
@@ -136,7 +136,8 @@ describe('o AppContext usa a subida por chave', () => {
   // store/__tests__/AppContext.test.jsx
   it('setPref e setPrefs mandam só o que mudou — nunca o documento de prefs inteiro', () => {
     expect(app).toMatch(/const setPref = useCallback\(\(chave, valor\) => setPrefs\(\{\s+\[chave\]: typeof valor === 'function' \? valor\(dadosRef\.current\.prefs\[chave\]\) : valor,\s+\}\), \[setPrefs\]\);/);
-    expect(app).toMatch(/outboxAdd\(r, \{ kind: 'prefs', op: 'mesclar', payload: \{ patch: daConta \} \}\)/);
+    expect(app).toMatch(/const mudanca = mudancaDePrefs\(naTela, daConta\);/);
+    expect(app).toMatch(/outboxAdd\(r, \{ kind: 'prefs', op: 'mesclar', payload: mudanca \}\)/);
     // gravar por cima, sem olhar a versão (-1), não existe mais para documento nenhum
     expect(app).not.toMatch(/p_versao: -1/);
   });
@@ -149,7 +150,7 @@ describe('o AppContext usa a subida por chave', () => {
 
   it('a carga e o tempo real passam pela mesma porta: o servidor com o que falta subir por cima', () => {
     const mostrar = app.slice(app.indexOf('const mostrarDoc = useCallback'), app.indexOf('const mostrarDoc = useCallback') + 900);
-    expect(mostrar).toMatch(/aplicarPatches\(/);
+    expect(mostrar).toMatch(/comMudancasDePrefs\(srv\.dados/);
     expect((app.match(/mostrarDoc\(rid, /g) || []).length).toBeGreaterThanOrEqual(3); // a carga, o tempo real e o "Descartar"
   });
 

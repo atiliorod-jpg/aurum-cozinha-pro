@@ -19,30 +19,39 @@
 // =====================================================================
 
 import { aplicarDiferenca, uniao } from './diferencaDeDoc';
+import { aindaVale } from './outbox';
 import { ehChaveImpressas } from './etiquetasLinhas';
 
 export const ehMudancaDeDoc = (i) => i?.kind === 'doc' && (i.op === 'mesclar' || i.op === 'upsert')
   && !!i.payload?.chave && i.payload.chave !== 'prefs' && !ehChaveImpressas(i.payload.chave);
 
-/** As mudanças de um documento que ainda estão na fila, na ordem. */
-export const itensDoDoc = (fila, chave) => (Array.isArray(fila) ? fila : [])
-  .filter(i => ehMudancaDeDoc(i) && i.payload.chave === chave);
+/**
+ * As mudanças de um documento que ainda vão subir, na ordem. Com a `versao` do
+ * servidor, também as que ele recusou de vez e ainda valem (ver aindaVale).
+ */
+export const itensDoDoc = (fila, chave, versao) => (Array.isArray(fila) ? fila : [])
+  .filter(i => ehMudancaDeDoc(i) && i.payload.chave === chave && aindaVale(i, versao));
 
 /** O documento do servidor (ou null) com as mudanças da fila por cima. */
 export function comMudancas(dados, itens) {
   let doc = dados ?? null;
   for (const i of itens || []) {
-    if (i.op === 'upsert') { doc = uniao(doc, i.payload.dados); continue; }
+    if (i.op === 'upsert') {
+      // `_voltou`: cópia antiga que a pessoa mandou tentar de novo — vale o do
+      // servidor, e dela só entra o que ele não tem
+      doc = i._voltou && doc !== null ? uniao(i.payload.dados, doc) : uniao(doc, i.payload.dados);
+      continue;
+    }
     if (doc === null && i.payload.semente !== undefined) doc = i.payload.semente;
     doc = aplicarDiferenca(doc, i.payload.dif);
   }
   return doc;
 }
 
-/** Todos os documentos conhecidos (`espelho`: chave → { dados }) como a tela os vê. */
+/** Todos os documentos conhecidos (`espelho`: chave → { dados, versao }) como a tela os vê. */
 export function vistasDosDocs(espelho, fila) {
   const chaves = new Set([...Object.keys(espelho || {}), ...(fila || []).filter(ehMudancaDeDoc).map(i => i.payload.chave)]);
-  return Object.fromEntries([...chaves].map(c => [c, comMudancas(espelho?.[c]?.dados ?? null, itensDoDoc(fila, c))]));
+  return Object.fromEntries([...chaves].map(c => [c, comMudancas(espelho?.[c]?.dados ?? null, itensDoDoc(fila, c, espelho?.[c]?.versao ?? 0))]));
 }
 
 // ⚠️ Documentos em que cada chave vale inteira — ver `inteiras` em

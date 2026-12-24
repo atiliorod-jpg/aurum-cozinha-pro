@@ -139,6 +139,11 @@ const ehChaveDeDados = (k) => {
   return p[0] === 'pe' && p.length >= 3;
 };
 
+// ⚠️ A FILA QUE SÓ COUBE NA MEMÓRIA (23/12/2026): a limpeza abriu espaço, e ela
+// vai para o aparelho. Sem isto, fechar o app depois do Sair levava as
+// etiquetas que a tela tinha dito que ficavam guardadas.
+const guardarOQueEstavaNaMemoria = () => { for (const [rid, fila] of [...naMemoria]) outboxSet(rid, fila); };
+
 /** Itens da fila que o servidor ainda NÃO recebeu, somando todas as contas. */
 export function pendenciasNaoSincronizadas() {
   let total = 0;
@@ -192,6 +197,7 @@ export function limparCacheLocal({ preservarOutbox = true } = {}) {
       removidas++;
     });
   } catch { /* storage indisponível */ }
+  guardarOQueEstavaNaMemoria();
   // os lançamentos guardados no IndexedDB (M53) vão junto — sem esperar
   apagarRegistrosLocais().catch(() => { /* sem IndexedDB: nada guardado */ });
   return removidas;

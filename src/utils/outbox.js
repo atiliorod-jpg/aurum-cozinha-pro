@@ -26,8 +26,22 @@ export const ehErroDefinitivo = (msg) => ERRO_DEFINITIVO.test(String(msg || ''))
 
 // O pedido não chegou, ou quem respondeu não foi o banco: sem internet (0),
 // login vencido (401), muitos pedidos (429), servidor caído, reiniciando ou
-// com o projeto pausado (502 a 504, 520 a 530, 540, 544).
-const STATUS_DE_PASSAGEM = new Set([0, 401, 408, 429, 502, 503, 504, 540, 544]);
+// com o projeto pausado ou acima da cota (402, 502 a 504, 520 a 530, 540, 544).
+const STATUS_DE_PASSAGEM = new Set([0, 401, 402, 408, 429, 502, 503, 504, 540, 544]);
+
+// ⚠️ O BANCO TROPEÇOU (500): demorou demais, dois aparelhos na mesma linha.
+// Costuma passar em segundos (23/12/2026, auditoria). O pedido chegou e conta
+// como tentativa, mas:
+//  • nas 3 primeiras vezes ele SEGURA A FILA, para o que veio depois não passar
+//    na frente (o "apagar" que falhou uma vez apagava o que o Desfazer devolveu);
+//  • só morre depois de 3 dias insistindo: meia hora de banco lento não pode
+//    jogar as etiquetas do turno na lista dos recusados.
+export const tropecou = (status) => typeof status === 'number' && status >= 500;
+const VEZES_QUE_SEGURA = 3;
+const INSISTE_POR_MS = 3 * 24 * 3600_000;
+export const seguraAFila = (i) => !i._morto && !!i._tentativas && i._tentativas < VEZES_QUE_SEGURA && tropecou(i._status);
+/** Sobrou algum tropeço para tentar de novo sozinho? */
+export const temTropeco = (fila) => (fila || []).some(i => !i._morto && !!i._tentativas && tropecou(i._status));
 
 /**
  * O pedido NÃO CHEGOU ao banco? Então não é tentativa: o item fica como está e
@@ -47,23 +61,40 @@ export function naoChegou(erro, status) {
 export function registrarFalha(item, max = MAX_TENTATIVAS_OUTBOX) {
   if (naoChegou({ message: item._ultimoErro || '' }, item._status)) return item;
   const tentativas = (item._tentativas || 0) + 1;
+  const insiste = tropecou(item._status) && Date.now() - (item._enfileiradoEm || 0) < INSISTE_POR_MS;
   return {
     ...item,
     _tentativas: tentativas,
-    _morto: tentativas >= max || ehErroDefinitivo(item._ultimoErro),
+    _morto: (tentativas >= max && !insiste) || ehErroDefinitivo(item._ultimoErro),
   };
 }
 
 // Zera o estado de falha (usado no "tentar de novo" manual).
+// ⚠️ A CÓPIA INTEIRA de um documento (o formato de antes de 22/12/2026) volta
+// marcada: ela só completa o que faltar no servidor, sem trazer de volta os
+// prazos e os nomes de semanas atrás (ver comMudancas).
 export function ressuscitar(item) {
-  const { _morto, _tentativas, _motivo, ...resto } = item;
-  return resto;
+  const { _morto, _tentativas, _motivo, _versao, ...resto } = item;
+  return resto.kind === 'doc' && resto.op === 'upsert' ? { ...resto, _voltou: true } : resto;
 }
+
+/**
+ * ⚠️ A MUDANÇA DE CADASTRO QUE O BANCO RECUSOU DE VEZ (23/12/2026, auditoria)
+ * continua na tela e vai junto com a próxima mudança do mesmo documento, mas só
+ * enquanto o documento do servidor for o mesmo da recusa (`_versao`). Outro
+ * aparelho corrigiu o prazo depois? Vale o dele: este aqui continuava
+ * imprimindo com o prazo recusado.
+ */
+export const aindaVale = (i, versao = Infinity) => !i._morto || versao <= (i._versao ?? -1);
 
 // ⚠️ OS QUE JÁ TINHAM MORRIDO POR FALTA DE INTERNET, na versão anterior: voltam
 // para a fila uma vez. Quem morreu nesta versão tem `_status` — foi recusado.
 const PARECE_FALTA_DE_REDE = /network|fetch|load failed|abort|sem internet|não respondeu a tempo|\bjwt\b|upstream|gateway|<html|permission denied for (table|function|schema)/i;
-export const morreuPorFaltaDeRede = (i) => !!i?._morto && i._status === undefined
+// ⚠️ MENOS OS CADASTROS E AS CONFIGURAÇÕES: aquela cópia inteira, de semanas
+// atrás, passava por cima do prazo e da senha que alguém corrigiu depois. Ficam
+// na lista dos que não subiram, e quem administra decide.
+const ehCadastroInteiro = (i) => i.kind === 'prefs' || (i.kind === 'doc' && !/etiquetasImpressas$/.test(i.payload?.chave || ''));
+export const morreuPorFaltaDeRede = (i) => !!i?._morto && i._status === undefined && !ehCadastroInteiro(i)
   && PARECE_FALTA_DE_REDE.test(String(i._ultimoErro || ''));
 
 /**

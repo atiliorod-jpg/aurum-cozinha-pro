@@ -160,12 +160,12 @@ export function criarServidor({ rid = 'casa-a' } = {}) {
 
   // ── from('tabela')… (só o que o app usa) ───────────────────
   function consulta(tabela) {
-    const q = { acao: 'select', filtros: [], ordens: [], valores: null, umSo: false, contar: false, soNumero: false, fatia: null, maximo: Infinity };
+    const q = { acao: 'select', filtros: [], ordens: [], valores: null, soNovas: false, umSo: false, contar: false, soNumero: false, fatia: null, maximo: Infinity };
     const filtro = (f) => { q.filtros.push(f); return elo; };
     const like = (padrao) => new RegExp(`^${padrao.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*')}$`);
     const executar = () => {
       const passa = (l) => q.filtros.every(f => f(l));
-      if (q.acao === 'upsert') { q.valores.forEach(gravarRegistro); return { data: null }; }
+      if (q.acao === 'upsert') { (q.soNovas ? novas(bd.registros, q.valores) : q.valores).forEach(gravarRegistro); return { data: null }; }
       const achadas = bd[tabela].filter(passa);
       if (q.acao === 'update') {
         achadas.forEach(l => { if (tabela === 'registros') gravarRegistro({ ...l, ...q.valores }); else Object.assign(l, q.valores); });
@@ -180,7 +180,7 @@ export function criarServidor({ rid = 'casa-a' } = {}) {
     };
     const elo = {
       select: (_colunas, { count, head } = {}) => { q.contar = !!count; q.soNumero = !!head; return elo; },
-      upsert: (v) => { q.acao = 'upsert'; q.valores = Array.isArray(v) ? v : [v]; return elo; },
+      upsert: (v, { ignoreDuplicates } = {}) => { q.acao = 'upsert'; q.soNovas = !!ignoreDuplicates; q.valores = Array.isArray(v) ? v : [v]; return elo; },
       update: (v) => { q.acao = 'update'; q.valores = v; return elo; },
       eq: (c, v) => filtro(l => l[c] === v),
       is: (c, v) => filtro(l => (l[c] ?? null) === v),
@@ -188,6 +188,7 @@ export function criarServidor({ rid = 'casa-a' } = {}) {
       gte: (c, v) => filtro(l => l[c] >= v),
       gt: (c, v) => filtro(l => l[c] > v),
       lt: (c, v) => filtro(l => l[c] < v),
+      lte: (c, v) => filtro(l => l[c] <= v),
       not: (c, _op, padrao) => filtro(l => !like(padrao).test(l[c])),
       or: (txt) => {
         const partes = txt.split(',').map(p => p.split('.gte.'));

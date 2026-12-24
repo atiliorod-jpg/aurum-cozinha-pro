@@ -122,10 +122,18 @@ function Rotas() {
   });
   const { toast } = useUI();
   const { pathname } = useLocation();
-  const { modulo, permissoes } = useApp();
+  const { modulo, permissoes, esvaziarFila } = useApp();
   // Produto EFETIVO: no modo suporte manda o do cliente, não o do super-admin
   // (que não tem restaurante e cairia em 'completo').
   const soEtiquetas = ehSoEtiquetas(produtoAtivo(sessao, impersonando));
+  // ⚠️ ANTES DE SAIR DA CASA DO CLIENTE, o que o suporte acabou de salvar sobe:
+  // a segunda mudança do mesmo minuto ficava parada no computador da Aurum até
+  // alguém entrar naquela casa de novo.
+  const sairDoSuporte = async () => {
+    const falta = await esvaziarFila();
+    if (falta.vivos || falta.mortos) toast('Nem tudo o que você mudou nesta casa subiu. Entre nela de novo, com internet, para terminar.', 'erro');
+    sairImpersonacao();
+  };
   // Capacidade configurável (matriz de permissões da diretoria) — diretoria e
   // super-admin sempre podem; cozinha/gerência seguem permissoes.
   const can = (cap) => pode(sessao, permissoes, cap);
@@ -308,7 +316,7 @@ function Rotas() {
 
   return (
     <>
-      {impersonando && <BannerSuporte nome={impersonando.restauranteNome} podeMexer={impersonando.podeMexer} onSair={sairImpersonacao} />}
+      {impersonando && <BannerSuporte nome={impersonando.restauranteNome} podeMexer={impersonando.podeMexer} onSair={sairDoSuporte} />}
       {/* Faixa do modo demonstração — lembra o visitante que nada é salvo */}
       {sessao?.demo && (
         <FaixaTopo className="px-4 py-0.5 flex items-center justify-between gap-3 shadow-md bg-polo-gold text-polo-navy">

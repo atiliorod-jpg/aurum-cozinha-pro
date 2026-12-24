@@ -74,3 +74,13 @@ describe('vários de uma vez', () => {
     expect(eventos).toHaveLength(2);
   });
 });
+
+it('a etiqueta que só cabia na memória vai para o aparelho quando o Sair abre espaço (23/12)', () => {
+  cheio = true;
+  outboxAdd('casa', { kind: 'etiquetas', op: 'rpc', payload: { itens: [{ id: 'e1' }] } });
+  expect(outboxSoNaMemoria('casa')).toBe(true);
+  cheio = false; // a limpeza abriu espaço
+  limparCacheLocal();
+  expect(outboxSoNaMemoria('casa')).toBe(false);
+  expect(JSON.parse(guardado['pe::casa::_outbox'])).toHaveLength(1);
+});

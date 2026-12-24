@@ -12,6 +12,8 @@
 //     subida → para. As etiquetas de uma iam parar no restaurante da outra;
 //   • o pedido NÃO CHEGOU (sem internet, servidor fora) → para e não conta
 //     como tentativa. Só a recusa do banco conta (8 e o item para de tentar);
+//   • o banco TROPEÇOU (500)? Conta, mas segura a fila nas primeiras vezes, para
+//     o que veio depois não passar na frente (ver seguraAFila em utils/outbox);
 //   • o item sai daqui com a marca `_semResposta`, posta ANTES de mandar, e só
 //     a resposta do banco a tira. Ficou marcado (a rede caiu, o app fechou no
 //     meio)? Ele PODE ter chegado: quem o apaga daqui manda apagar lá também, e
@@ -21,7 +23,7 @@
 // =====================================================================
 
 import { outboxGet, outboxMudar, outboxGarantirUids } from './cache';
-import { registrarFalha, naoChegou } from '../utils/outbox';
+import { registrarFalha, naoChegou, seguraAFila } from '../utils/outbox';
 
 // Prazo de um item. Rede ruim deixa o pedido pendurado por minutos; passou
 // disso, vale como "não chegou" — mandar de novo não duplica (o código de cada
@@ -80,10 +82,11 @@ export function esperarEnvio(uid, prazoMs = 4000) {
  *         'naoChegou' sem resposta do banco: para a subida
  *    naoSaiu: com 'naoChegou', o pedido nem saiu do aparelho (não há dúvida)
  *    uids: os itens que foram juntos (as mudanças de um mesmo documento)
+ *    versao: com 'falhou' num documento, a versão do servidor quando ele recusou
  *    aviso: o que dizer à pessoa, se ninguém estiver esperando a resposta
  * @param aoDesistir (item) => o item gastou as tentativas
  * @param aoAvisar   (texto) =>
- * @param aoParar    ({ fim, enviados, rid }) => fim: 'fim' | 'naoChegou' | 'conta'
+ * @param aoParar    ({ fim, enviados, rid }) => fim: 'fim' | 'naoChegou' | 'tropecou' | 'conta'
  */
 export function criarFilaDeEnvio({
   conta, enviar, semRede = () => false, aoDesistir = () => {}, aoAvisar = () => {}, aoParar = () => {}, prazoMs = PRAZO_POR_ITEM_MS,
@@ -112,13 +115,13 @@ export function criarFilaDeEnvio({
   });
 
   // ⚠️ quem espera resposta fica sabendo já: "guardado, vai sozinho"
-  const semResposta = (v, res) => { outboxGet(v.rid).forEach(i => responder(i._uid, res)); return 'naoChegou'; };
+  const semResposta = (v, res, fim = 'naoChegou') => { outboxGet(v.rid).forEach(i => responder(i._uid, res)); return fim; };
 
   async function rodada(v, soNovos) {
     const tentados = new Set();
     for (;;) {
       if (!mesmaConta(v)) return 'conta';
-      const item = outboxGet(v.rid).find(i => !i._morto && !tentados.has(i._uid) && !(soNovos && i._tentativas));
+      const item = outboxGet(v.rid).find(i => !i._morto && !tentados.has(i._uid) && !(soNovos && i._tentativas && !seguraAFila(i)));
       if (!item) return 'fim';
       if (semRede()) return semResposta(v, { fim: 'naoChegou', error: { message: 'Sem internet.' }, status: 0 });
       const este = new Set([item._uid]);
@@ -142,10 +145,11 @@ export function criarFilaDeEnvio({
       } else if (res.fim === 'falhou') {
         outboxMudar(v.rid, fila => fila.map(i => {
           if (!uids.has(i._uid)) return i;
-          const falhou = registrarFalha({ ...i, _ultimoErro: res.error?.message || 'erro', _motivo: motivoLegivel(res.error), _status: res.status ?? null });
+          const falhou = registrarFalha({ ...i, _ultimoErro: res.error?.message || 'erro', _motivo: motivoLegivel(res.error), _status: res.status ?? null, _versao: res.versao });
           if (falhou._morto && !i._morto) aoDesistir(falhou);
           return falhou;
         }));
+        if (outboxGet(v.rid).some(i => uids.has(i._uid) && seguraAFila(i))) return semResposta(v, res, 'tropecou');
       }
       const alguemEsperava = [...uids].map(u => responder(u, res)).some(Boolean);
       if (res.aviso && !alguemEsperava) aoAvisar(res.aviso);
@@ -177,8 +181,8 @@ export function criarFilaDeEnvio({
         for (;;) {
           v.pedido = null;
           fim = await rodada(v, so);
-          // sem internet, só um pedido completo (a rede voltou no meio) repete
-          if (fim === 'conta' || !v.pedido || (fim === 'naoChegou' && v.pedido !== 'completa')) break;
+          // parou no meio: só um pedido completo (a rede voltou, por exemplo) repete
+          if (fim === 'conta' || !v.pedido || (fim !== 'fim' && v.pedido !== 'completa')) break;
           so = v.pedido !== 'completa';
         }
       } finally { if (vez === v) vez = null; }

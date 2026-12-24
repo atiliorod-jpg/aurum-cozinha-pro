@@ -33,7 +33,7 @@ describe('lançamentos', () => {
     const fila = [insere(linha('antes')), { kind: 'clearAll', payload: { tipos: ['entrada'] } }, insere(linha('depois'))];
     const doServidor = [linha('a'), linha('doSeco', 'seco:entrada')];
     expect(ids(juntarRegistros({ doServidor, fila, rid: 'A' }))).toEqual(['depois', 'doSeco']);
-    expect(registrosNaFila(fila, 'A').limpos).toEqual(new Set(['entrada']));
+    expect([...registrosNaFila(fila, 'A').limpos.keys()]).toEqual(['entrada']);
   });
 
   it('a baixa pela etiqueta na fila conta como lançamento da cozinha DELA; desfeita, não', () => {
