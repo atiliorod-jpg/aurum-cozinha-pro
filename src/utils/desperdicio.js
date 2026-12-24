@@ -97,8 +97,11 @@ export function turnoDe(data, turnos = TURNOS_PADRAO) {
  * primeiro turno da casa ainda é o dia ANTERIOR. ⚠️ 22/12/2026: o relatório
  * filtrava pelo calendário, e o fechamento das 00:40 de domingo saía da noite de
  * sábado e entrava na de domingo. A data que a tela mostra continua a de verdade.
+ * ⚠️ O BANCO GUARDA O DIA (`dia_trabalho`, M70) com os turnos da hora do registro:
+ * mudar o horário do primeiro turno não mexe no relatório dos meses passados.
  */
-export function diaDeTrabalho({ dia, hora }, turnos = TURNOS_PADRAO) {
+export function diaDeTrabalho({ dia, hora, dia_trabalho: guardado }, turnos = TURNOS_PADRAO) {
+  if (guardado) return guardado;
   return dia && horaValida(hora) && hora < emOrdem(turnos)[0].inicio ? addDias(dia, -1) : dia;
 }
 
@@ -117,30 +120,6 @@ export function problemaDoPeriodo(de, ate) {
   // o campo de data aceita ano de 5 dígitos, digitado por engano
   const dias = de.length === 10 && ate.length === 10 ? diasAte(ate, de) : -1;
   return dias >= 0 && dias <= MAX_DIAS_DO_PERIODO ? '' : `Período inválido (até ${MAX_DIAS_DO_PERIODO} dias).`;
-}
-
-/**
- * COMO APAGAR SÓ O QUE ESTÁ NA TELA. O banco apaga um período pelo CALENDÁRIO, e
- * a tela mostra dias de TRABALHO: do primeiro dia falta a madrugada (é da noite
- * anterior), e do dia seguinte ao último só entra a madrugada. Então o banco
- * apaga por dia inteiro só o meio do período; as pontas saem uma a uma.
- * ⚠️ HOJE também sai um a um: a cozinha pode estar registrando agora. E o dia em
- * que o banco tem algum registro fora da tela (`noBanco`: chegou depois, de um
- * aparelho que estava sem internet) nunca é apagado inteiro. No dia sem nada na
- * tela, ninguém mexe.
- * Devolve { faixas: [{ de, ate }], umPorUm: [registro] }.
- */
-export function planoDeApagar(naTela, noBanco, { de, ate, hoje }) {
-  const ids = new Set(naTela.map(r => r.id));
-  const comOutros = new Set((noBanco || []).filter(r => !ids.has(r.id)).map(r => r.dia));
-  const inteiros = new Set(naTela.map(r => r.dia).filter(d => d > de && d <= ate && d < hoje && !comOutros.has(d)));
-  const faixas = [];
-  for (const dia of [...inteiros].sort()) {
-    const ultima = faixas[faixas.length - 1];
-    if (ultima && addDias(ultima.ate, 1) === dia) ultima.ate = dia; // dias seguidos vão numa chamada só
-    else faixas.push({ de: dia, ate: dia });
-  }
-  return { faixas, umPorUm: naTela.filter(r => !inteiros.has(r.dia)) };
 }
 
 /** A unidade de costume do item no descarte: unid, ou peso (kg) para todo o resto. */
@@ -376,8 +355,9 @@ export function planilhaDoDesperdicio(registros, itensAtuais, periodo, turnos = 
     ['Por pessoa', [['Pessoa', 'Peso (kg)', 'Unidades', 'Vezes'],
       ...somarPorPessoa(registros).map(p => [p.pessoa, p.kg, p.unid, p.vezes])]],
     ['Por motivo', [['Motivo', 'Total (kg)'], ...somarPorMotivo(registros).map(m => [m.motivo, m.total])]],
-    ['Um por um', [['Data', 'Hora', 'Turno', 'Item', 'Quantidade', 'Unidade', 'Peso (kg)', 'Motivo', 'Responsável', 'Mudou depois'],
-      ...(registros || []).map(r => [fmtData(r.dia), r.hora, r.turno, r.item_nome, Number(r.quantidade), r.unidade,
+    // ⚠️ o "Dia do turno" é o que casa com o período: 00:40 de domingo é da noite de sábado
+    ['Um por um', [['Data', 'Hora', 'Turno', 'Dia do turno', 'Item', 'Quantidade', 'Unidade', 'Peso (kg)', 'Motivo', 'Responsável', 'Mudou depois'],
+      ...(registros || []).map(r => [fmtData(r.dia), r.hora, r.turno, fmtData(diaDeTrabalho(r, turnos)), r.item_nome, Number(r.quantidade), r.unidade,
         tipoDaUnidade(r.unidade) === 'kg' ? arredKg(paraSomar(r.quantidade, r.unidade)) : '',
         r.motivo, r.responsavel, mudou(r)])]],
   ];

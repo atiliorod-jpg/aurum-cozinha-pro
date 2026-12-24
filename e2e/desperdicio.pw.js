@@ -219,8 +219,9 @@ test('Relatório: a planilha baixada abre com as 6 abas (turno e pessoa também)
   expect(turnos[0]).toEqual(['Turno', 'Peso (kg)', 'Unidades', 'Vezes']);
   expect(turnos.slice(1).reduce((s, l) => s + l[3], 0)).toBe(3);
   const umPorUm = aba('Um por um');
-  expect(umPorUm[0]).toEqual(['Data', 'Hora', 'Turno', 'Item', 'Quantidade', 'Unidade', 'Peso (kg)', 'Motivo', 'Responsável', 'Mudou depois']);
-  expect(umPorUm.slice(1).map(l => l.slice(3, 9))).toEqual([
+  expect(umPorUm[0]).toEqual(['Data', 'Hora', 'Turno', 'Dia do turno', 'Item', 'Quantidade', 'Unidade', 'Peso (kg)', 'Motivo', 'Responsável', 'Mudou depois']);
+  expect(umPorUm[1][3]).toMatch(/^\d{2}\/\d{2}\/\d{4}$/);
+  expect(umPorUm.slice(1).map(l => l.slice(4, 10))).toEqual([
     ['Picanha (porção)', 2, 'unid', '', 'Queimado', 'Maria'],
     ['Frango desfiado', 0.25, 'kg', 0.25, 'Vencido', 'Maria'],
     ['Frango desfiado', 1.5, 'kg', 1.5, 'Vencido', 'Maria'],

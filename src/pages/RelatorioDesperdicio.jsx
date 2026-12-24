@@ -152,7 +152,7 @@ export default function RelatorioDesperdicio() {
     });
     if (!ok) return;
     setApagando(true);
-    const r = await apagarDescartesDaTela(onde, regs, { de, ate, hoje: agora.dia });
+    const r = await apagarDescartesDaTela(onde, regs);
     setApagando(false);
     if (r.erro) toast(`Apagados: ${r.apagados} de ${regs.length}. ${r.erro}`, 'erro', { duracao: 10000 });
     else toast(`${plural(r.apagados, 'registro apagado', 'registros apagados')}.`, 'sucesso');

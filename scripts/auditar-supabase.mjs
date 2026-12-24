@@ -41,6 +41,8 @@ const TABELAS = ['admin_notas', 'admin_exclusoes', 'admin_log', 'convites', 'doc
   'descartes',
   // M69 (24/12/2026): o aceite dos Termos, a senha inicial e as visitas do suporte
   'aceites_termos', 'contas_abertas', 'suporte_visitas',
+  // M70 (24/12/2026): o que foi apagado e os códigos das mudanças já aplicadas
+  'linhas_apagadas', 'documentos_mudancas',
   // ⚠️ AUDITORIA 10/12/2026: estas 12 existiam no banco, apareciam na lista de
   // "expostas que o código não usa" e NUNCA passavam pelo teste anônimo —
   // entre elas quanto cada cliente deve (encargos, cobranças, impressora
@@ -71,6 +73,8 @@ const RPCS = [
   // M69: a Aurum só entra com a autorização do cliente; o aceite dos Termos
   'entrar_como_suporte', 'sair_do_suporte', 'suportes_abertos', 'casas_em_suporte', 'abrir_copia_para_apagar',
   'meu_aceite', 'aceitar_termos', 'aceites_admin',
+  // M70: a fila sem internet (o banco diz o que recusou)
+  'enviar_descartes', 'enviar_impressoes', 'enviar_etiquetas', 'apagar_descartes', '_mudancas_aplicadas', 'registrar_auditoria',
 ];
 
 const req = (caminho, chave, opts = {}) =>

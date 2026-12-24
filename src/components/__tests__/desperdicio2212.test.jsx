@@ -14,9 +14,9 @@ import userEvent from '@testing-library/user-event';
 const casa = vi.hoisted(() => ({}));
 vi.mock('../../store/AppContext', () => ({ useApp: () => ({ prefs: casa.prefs, rid: 'r1', setPref: vi.fn() }) }));
 vi.mock('../../store/AuthContext', () => ({ useAuth: () => casa.auth }));
-vi.mock('../../store/UIContext', () => ({ useUI: () => ({ toast: vi.fn() }) }));
+vi.mock('../../store/UIContext', () => ({ useUI: () => ({ toast: (...a) => casa.avisos.push(a) }) }));
 vi.mock('../../lib/supabase', () => ({ supabase: {} }));
-vi.mock('../../lib/filaDeEnvio', () => ({ esperarEnvio: async () => ({ fim: 'ok' }) }));
+vi.mock('../../lib/filaDeEnvio', async (original) => ({ ...await original(), esperarEnvio: async () => casa.resposta }));
 
 import JanelaDescarte from '../JanelaDescarte';
 import { CartaoTurnosDescarte } from '../config/CartoesDesperdicio';
@@ -48,6 +48,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   localStorage.clear();
   casa.prefs = {};
+  casa.avisos = [];
+  casa.resposta = { fim: 'ok' };
   casa.aoRegistrar = vi.fn();
   casa.auth = { sessao: { usuarioId: 'u1' }, confirmacao: { confirmadoEm: 1, desvioMs: 0 } };
 });
@@ -101,6 +103,43 @@ describe('a hora do registro é a do servidor, em Recife', () => {
     abrir();
     expect(mostrado()).toEqual(['22/12/2026 · 20:15', 'Noite']);
     expect(await registrar()).toMatchObject({ turno: 'Noite', quando: emRecife('2026-12-22', '20:15').toISOString() });
+  });
+});
+
+describe('o que o banco respondeu (M70)', () => {
+  const tocar = (nome) => userEvent.setup().click(screen.getByRole('button', { name: nome }));
+
+  it('não aceitou: a janela fica aberta, com o motivo que ele deu', async () => {
+    casa.resposta = { fim: 'recusado', error: { message: 'A data está fora do prazo aceito. Confira a data e a hora deste aparelho.' } };
+    vi.setSystemTime(emRecife('2026-12-22', '12:00'));
+    abrir();
+    await tocar(/Registrar descarte/);
+    expect(await screen.findByText('O registro não foi aceito. A data está fora do prazo aceito. Confira a data e a hora deste aparelho.')).toBeTruthy();
+    expect(casa.aoRegistrar).not.toHaveBeenCalled();
+  });
+
+  it('recusa sem frase para gente: não mostra o inglês do banco', async () => {
+    casa.resposta = { fim: 'recusado', error: { message: 'new row violates row-level security', code: '42501' } };
+    vi.setSystemTime(emRecife('2026-12-22', '12:00'));
+    abrir();
+    await tocar(/Registrar descarte/);
+    expect(await screen.findByText('O registro não foi aceito. Tente de novo; se continuar, fale com a Aurum.')).toBeTruthy();
+  });
+
+  it('conta sem liberação: diz que ficou guardado e por quê', async () => {
+    casa.resposta = { fim: 'espera', error: { message: 'A conta está sem liberação. Vai subir quando ela for renovada.' } };
+    vi.setSystemTime(emRecife('2026-12-22', '12:00'));
+    abrir();
+    await registrar();
+    expect(casa.avisos).toEqual([['Arroz · 2 kg ficou guardado neste aparelho. A conta está sem liberação. Vai subir quando ela for renovada.', 'aviso']]);
+  });
+
+  it('⚠️ alterar leva a hora da alteração, pelo relógio que marcou o registro', async () => {
+    relogios(emRecife('2026-12-22', '18:30'), emRecife('2026-12-22', '15:30')); // 3 horas adiantado
+    abrir({ alterando: { id: 'd1', quando: emRecife('2026-12-22', '15:25').toISOString(), turno: 'Manhã', responsavel: 'João' } });
+    await tocar(/Salvar|Alterar/);
+    await waitFor(() => expect(casa.aoRegistrar).toHaveBeenCalled());
+    expect(outboxGet('r1')[0].payload.feito_em).toBe(emRecife('2026-12-22', '15:30').toISOString());
   });
 });
 

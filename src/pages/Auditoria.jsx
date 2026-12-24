@@ -62,6 +62,8 @@ export default function Auditoria() {
               <span className="text-xs text-gray-500 ml-auto">{fmtQuando(a.ts)}</span>
             </div>
             {a.detalhe && <p className="text-xs text-gray-600 mt-1">{a.detalhe}</p>}
+            {/* sem internet na hora: a data de cima é a da chegada (M70) */}
+            {a.feito_em && <p className="text-xs text-gray-600 mt-1">Feito em {a.feito_em} e enviado depois.</p>}
           </div>
         ))}
         {auditoria.length > 300 && registros.length === 300 && (

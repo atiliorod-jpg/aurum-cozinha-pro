@@ -30,7 +30,7 @@ const LOGO = `${import.meta.env.BASE_URL}logo-aurum.png`;
  */
 export default function Layout({ title, children, actions, area = 'estoque', voltar = null }) {
   const { sessao, logout, impersonando, administracaoAberta, fecharAdministracao } = useAuth();
-  const { pendencias, online, mortos, retentarMortos, esvaziarFila, estoqueAtual, unidades, unidadeAtual, unidadeFixa } = useApp();
+  const { pendencias, motivoDaEspera, online, mortos, retentarMortos, esvaziarFila, estoqueAtual, unidades, unidadeAtual, unidadeFixa } = useApp();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const emAdmin = area === 'admin';
@@ -249,6 +249,7 @@ export default function Layout({ title, children, actions, area = 'estoque', vol
             {pendencias > 0 && (
               <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                 {plural(pendencias, 'lançamento ainda não subiu', 'lançamentos ainda não subiram')} para a nuvem.
+                {online && motivoDaEspera ? ` ${motivoDaEspera}` : ''}
               </p>
             )}
             {recusados > 0 && (

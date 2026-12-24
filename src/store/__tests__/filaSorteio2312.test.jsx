@@ -46,7 +46,7 @@ async function umaRodada(semente, passos = 45) {
   let perdeProxima = false;
   s().perder = () => { if (perdeProxima) { perdeProxima = false; return true; } return false; };
   let erraProxima = 0;
-  const GRAVA = /^(registros\.(upsert|update)|salvar_documento|registrar_|baixar_etiqueta|desfazer_baixa)/;
+  const GRAVA = /^(registros\.(upsert|update)|salvar_documento|enviar_|registrar_auditoria|baixar_etiqueta|desfazer_baixa)/;
   s().recusar = (q) => {
     if (!erraProxima || !GRAVA.test(q.nome)) return null;
     erraProxima -= 1;

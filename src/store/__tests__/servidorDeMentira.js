@@ -15,6 +15,8 @@
 //   segurar(p)      devolve uma promessa: o pedido fica no ar até ela terminar
 //   usuario         quem está logado no Supabase (null = login vencido)
 //   admAberta       a Administração está aberta (custos, estoques, permissões)
+//   liberada        false = a conta está sem liberação para gravar
+//   recusarLinha(l) devolve o motivo ('data' | 'dados') para recusar UMA linha do lote
 //   p = { nome, args, tabela, acao }   (nome = a função, ou "tabela.acao")
 // =====================================================================
 
@@ -26,8 +28,8 @@ const recusa = (message) => Object.assign(new Error(message), { code: 'P0001', s
 export function criarServidor({ rid = 'casa-a' } = {}) {
   const bd = { documentos: [], registros: [], etiquetas: [], impressoes: [], descartes: [], baixas: [] };
   const s = {
-    bd, rid, modo: 'ok', usuario: 'u1', admAberta: false,
-    recusar: null, perder: null, segurar: null, pedidos: [], canais: [],
+    bd, rid, modo: 'ok', usuario: 'u1', admAberta: false, liberada: true,
+    recusar: null, recusarLinha: null, perder: null, segurar: null, pedidos: [], canais: [],
   };
 
   // o relógio do banco: nunca dá a mesma hora duas vezes
@@ -79,31 +81,35 @@ export function criarServidor({ rid = 'casa-a' } = {}) {
 
   // ── as funções do banco ────────────────────────────────────
   const novas = (lista, itens, por = 'id') => itens.filter(i => !lista.some(x => x[por] === i[por]));
+  // a M70: diz quais linhas não gravou e por quê; a repetida não é recusa
+  const receber = (lista, itens, gravar) => {
+    const r = { gravados: 0, recusados: [] };
+    for (const i of novas(lista, itens)) {
+      const motivo = s.recusarLinha?.(i) || (s.liberada ? null : 'sem_liberacao');
+      if (motivo) r.recusados.push({ id: i.id, motivo }); else { gravar(copia(i)); r.gravados += 1; }
+    }
+    return r;
+  };
+  const aplicadas = new Map(); // chave do documento → os códigos das mudanças que já entraram (M70)
   const RPC = {
+    restaurante_pode_escrever: () => s.liberada,
     hora_do_servidor: () => s.agora(),
     marcar_presenca: () => null,
-    salvar_documento: ({ p_restaurante, p_chave, p_dados, p_versao }) => {
+    salvar_documento: ({ p_restaurante, p_chave, p_dados, p_versao, p_mudancas = [] }) => {
       if (/(precos|estoques|permissoes)$/.test(p_chave) && !s.admAberta) throw recusa('Sem permissão para alterar.');
+      if (!s.liberada) throw Object.assign(new Error('new row violates row-level security policy for table "documentos"'), { code: '42501', status: 403 });
       const d = s.doc(p_chave, p_restaurante);
+      const ja = aplicadas.get(`${p_restaurante}/${p_chave}`) || aplicadas.set(`${p_restaurante}/${p_chave}`, new Set()).get(`${p_restaurante}/${p_chave}`);
+      const jaForam = p_mudancas.filter(u => ja.has(u));
+      if (d && jaForam.length) return { ok: false, conflito: true, ja_aplicadas: jaForam, versao: d.versao, dados: copia(d.dados) };
       if (d && p_versao !== -1 && p_versao !== d.versao) return { ok: false, conflito: true, versao: d.versao, dados: copia(d.dados) };
       s.gravarDoc(p_chave, p_dados, p_restaurante);
+      p_mudancas.forEach(u => ja.add(u));
       return { ok: true, versao: s.doc(p_chave, p_restaurante).versao };
     },
-    registrar_etiquetas: ({ p_itens }) => {
-      const n = novas(bd.etiquetas, p_itens);
-      n.forEach(s.gravarEtiqueta);
-      return n.length;
-    },
-    registrar_impressoes: ({ p_itens }) => {
-      const n = novas(bd.impressoes, p_itens);
-      bd.impressoes.push(...copia(n));
-      return n.reduce((t, i) => t + (i.copias || 1), 0);
-    },
-    registrar_descartes: ({ p_itens }) => {
-      const n = novas(bd.descartes, p_itens);
-      bd.descartes.push(...copia(n));
-      return n.length;
-    },
+    enviar_etiquetas: ({ p_itens }) => receber(bd.etiquetas, p_itens, s.gravarEtiqueta),
+    enviar_impressoes: ({ p_itens }) => receber(bd.impressoes, p_itens, i => bd.impressoes.push(i)),
+    enviar_descartes: ({ p_itens }) => receber(bd.descartes, p_itens, i => bd.descartes.push(i)),
     alterar_meu_descarte: ({ p_id, p_item_nome, p_quantidade }) => {
       const d = bd.descartes.find(x => x.id === p_id);
       if (!d) throw recusa('Registro não encontrado.');
@@ -136,8 +142,9 @@ export function criarServidor({ rid = 'casa-a' } = {}) {
       mudou('etiquetas', e, 'UPDATE');
       return { ok: true };
     },
-    registrar_auditoria: ({ p_acao, p_detalhe }) => {
-      const id = `${bd.registros.length}abcdef0123456789`.slice(0, 16);
+    registrar_auditoria: ({ p_acao, p_detalhe, p_codigo }) => {
+      const id = p_codigo ? `trilha${p_codigo.replace(/_/g, '')}` : `${bd.registros.length}abcdef0123456789`.slice(0, 16);
+      if (bd.registros.some(r => r.id === id)) return null; // a mesma ação, mandada de novo
       gravarRegistro({ id, restaurante_id: rid, tipo: 'auditoria', ts: Date.now(), dados: { acao: p_acao, detalhe: p_detalhe || '', usuario: s.usuario } });
       return null;
     },

@@ -262,6 +262,7 @@ export function AppProvider({ children }) {
   // Observabilidade da sincronização: nº de operações na fila offline + status de rede.
   const [pendencias,  setPendencias]     = useState(0);
   const [mortos,      setMortos]         = useState([]); // itens que falharam demais (erro permanente)
+  const [motivoDaEspera, setMotivoDaEspera] = useState(''); // por que o que está na fila ainda não subiu, quando o banco disse
   const [online,      setOnline]         = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
   const [rodadaSync, setRodadaSync]      = useState(0); // +1 = ler o banco de novo (ver "O aparelho acordou")
 
@@ -561,12 +562,15 @@ export function AppProvider({ children }) {
     docs[chave] = { dados, versao, em: Date.now() };
   }, [docsDoServidor]);
 
-  // Põe na tela (e no cache) o documento como ele está agora.
-  const mostrarDoc = useCallback((r, chave) => {
+  // Põe na tela (e no cache) o documento como ele está agora. `subiram`: as
+  // mudanças que o banco acabou de aceitar e ainda não saíram da fila — o
+  // documento já as tem, e aplicar de novo mostrava o item apagado em outro
+  // aparelho até a próxima leitura.
+  const mostrarDoc = useCallback((r, chave, subiram = []) => {
     const srv = docsDoServidor(r)[chave];
     // nunca visto do servidor: a tela fica com o que o aparelho guardou
     if (!srv || ridRef.current !== r) return;
-    const fila = outboxGet(r);
+    const fila = outboxGet(r).filter(i => !subiram.includes(i._uid));
     if (chave === 'prefs') {
       const vista = comMudancasDePrefs(srv.dados ?? soRestaurante(CAT.prefs), itensDePrefs(fila, srv.versao));
       cacheSet(r, 'prefs', vista);
@@ -583,8 +587,8 @@ export function AppProvider({ children }) {
     tela.setRaw(prev => (igual(prev, vista) ? prev : vista));
   }, [docsDoServidor]);
 
-  const salvarNoServidor = useCallback((r, chave, dados, versao) => supabase.rpc('salvar_documento', {
-    p_restaurante: r, p_chave: chave, p_dados: dados, p_versao: versao,
+  const salvarNoServidor = useCallback((r, chave, dados, versao, mudancas) => supabase.rpc('salvar_documento', {
+    p_restaurante: r, p_chave: chave, p_dados: dados, p_versao: versao, ...(mudancas ? { p_mudancas: mudancas } : {}),
   }), []);
 
   // A subida da fila chama para cada documento com mudança: TODAS as mudanças
@@ -593,20 +597,25 @@ export function AppProvider({ children }) {
   // aindaVale): a conta voltou a ser aceita e a pessoa corrige o prazo do item
   // que ficou parado — sozinha, a correção não achava o item, e o "Tentar de
   // novo" depois punha o prazo antigo por cima do corrigido.
+  // ⚠️ O CÓDIGO DE CADA MUDANÇA VAI JUNTO (M70). A resposta se perdeu, alguém
+  // apagou o item em outro aparelho, e o reenvio o trazia de volta: agora o
+  // banco diz quais já tinham entrado, e elas saem da fila sem valer de novo.
   const subirDocumento = useCallback(async (r, chave) => {
     const fila = outboxGet(r);
     const mudancas = (versao) => (chave === 'prefs' ? itensDePrefs(fila, versao) : itensDoDoc(fila, chave, versao));
     const vivas = mudancas();
     if (!vivas.length) return { fim: 'ok', uids: [] };
+    const jaForam = new Set();
     const subir = async (quais) => {
       let foram = [];
       const res = await subirPatches({
         servidor: docsDoServidor(r)[chave] || null,
         aplicar: (dados, versao) => {
-          foram = quais(versao);
+          foram = quais(versao).filter(i => !jaForam.has(i._uid));
           return chave === 'prefs' ? comMudancasDePrefs(dados ?? soRestaurante(CAT.prefs), foram) : comMudancas(dados, foram);
         },
-        salvar: (dados, versao) => salvarNoServidor(r, chave, dados, versao),
+        salvar: (dados, versao) => salvarNoServidor(r, chave, dados, versao, foram.map(i => i._uid)),
+        aoConflito: (resposta) => (resposta.ja_aplicadas || []).forEach(uid => jaForam.add(uid)),
         ler: () => supabase.from('documentos').select('dados, versao').eq('restaurante_id', r).eq('chave', chave).maybeSingle(),
       });
       return { ...res, foram };
@@ -615,9 +624,10 @@ export function AppProvider({ children }) {
     // recusou com as paradas junto: pode ser por causa delas
     if (!res.ok && res.foram.length > vivas.length && !naoChegou(res.error, res.status)) res = await subir(() => vivas);
     if (!res.ok) return { ...doServidor({ error: res.error, status: res.status }), versao: res.versao, uids: vivas.map(i => i._uid) };
+    const uids = [...res.foram.map(i => i._uid), ...jaForam];
     receberDoc(r, chave, res.dados, res.versao);
-    mostrarDoc(r, chave);
-    return { fim: 'ok', uids: res.foram.map(i => i._uid) };
+    mostrarDoc(r, chave, uids);
+    return { fim: 'ok', uids };
   }, [docsDoServidor, receberDoc, mostrarDoc, salvarNoServidor]);
 
   // Fora da fila: o documento que a conta ainda não tem (nasce com o padrão) ou
@@ -1099,6 +1109,7 @@ export function AppProvider({ children }) {
     const ler = () => {
       clearTimeout(relogio); relogio = null;
       setPendencias(rid ? outboxCount(rid) : 0);
+      setMotivoDaEspera((rid && outboxGet(rid).find(i => !i._morto && i._motivo)?._motivo) || '');
       const presos = rid ? outboxMortos(rid) : [];
       setMortos(prev => (prev.length || presos.length ? presos : prev));
     };
@@ -2232,7 +2243,7 @@ export function AppProvider({ children }) {
       // id do restaurante — as telas precisam dele para gravar rascunho local
       // na MESMA convenção de chave do resto do app (pe::<rid>::…)
       rid,
-      pendencias, online,
+      pendencias, motivoDaEspera, online,
       mortos, retentarMortos, descartarMortos, esvaziarFila,
       registrarImpressoes,
       // sem unidades desde 24/11/2026: lista vazia e a casa da conta (null)
@@ -2252,7 +2263,7 @@ export function AppProvider({ children }) {
     setDestinos, categorias, setCategorias, auditoria, logAudit, restaurarRegistro,
     prefs, setPref, setPrefs, prefsConhecidas, moduloEfetivo, setModulo, recebimentos,
     estoque, lotes, entradasDoEstoque, limparTudo, exportarBackup, importarBackup, soLeitura,
-    rid, pendencias, online, mortos, retentarMortos, descartarMortos, esvaziarFila,
+    rid, pendencias, motivoDaEspera, online, mortos, retentarMortos, descartarMortos, esvaziarFila,
     registrarImpressoes,
     unidades, unidadeAtual,
     unidadeFixa, estoquesPermitidos,

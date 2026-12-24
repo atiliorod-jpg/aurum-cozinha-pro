@@ -118,7 +118,7 @@ export default function JanelaDescarte({
     const q = Math.round(quantidade * 1000) / 1000;
     const campos = { item_id: item.livre ? null : item.id, item_nome: item.nome.trim(), quantidade: q, unidade, motivo: motivo.trim() };
     if (alterando) {
-      const nova = { ...alterando, ...campos };
+      const nova = { ...alterando, ...campos, feito_em: new Date(agoraConfiavel(confirmacao?.desvioMs)).toISOString() };
       try {
         const r = await alterarMeuDescarte({ rid, demo: !!sessao?.demo }, nova);
         toast(r.enviado
@@ -136,7 +136,7 @@ export default function JanelaDescarte({
     };
     const r = await registrarDescarte({ rid, demo: !!sessao?.demo }, linha);
     if (r.recusado) {
-      setErro('O registro não foi aceito. Confira a data e a hora do aparelho; se estiverem certas, fale com a Aurum.');
+      setErro(`O registro não foi aceito. ${r.motivo || 'Tente de novo; se continuar, fale com a Aurum.'}`);
       setSalvando(false);
       return;
     }
@@ -144,7 +144,8 @@ export default function JanelaDescarte({
     if (pedeNome && resp.trim() !== (prefs.responsavel || '')) setPref('responsavel', resp.trim());
     toast(r.enviado
       ? `Descarte registrado: ${linha.item_nome} · ${fmtQtd(linha.quantidade, unidade)}`
-      : `Sem resposta do servidor: ${linha.item_nome} · ${fmtQtd(linha.quantidade, unidade)} ficou guardado e vai sozinho quando a conexão voltar.`,
+      : r.motivo ? `${linha.item_nome} · ${fmtQtd(linha.quantidade, unidade)} ficou guardado neste aparelho. ${r.motivo}`
+        : `Sem resposta do servidor: ${linha.item_nome} · ${fmtQtd(linha.quantidade, unidade)} ficou guardado e vai sozinho quando a conexão voltar.`,
     r.enviado ? 'sucesso' : 'aviso');
     aoRegistrar(linha);
   };

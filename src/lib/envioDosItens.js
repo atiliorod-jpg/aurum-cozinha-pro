@@ -7,8 +7,7 @@
 //
 //  ⚠️ TUDO AQUI PODE SER MANDADO DUAS VEZES (a resposta se perdeu no caminho) e
 //  não duplica: o código de cada coisa nasce no aparelho e o banco ignora o
-//  repetido. A exceção é a trilha de ações (`auditoria`), que ganha o código no
-//  banco — ver a proposta da auditoria de 21/12/2026.
+//  repetido, até na trilha de ações (desde a M70, 24/12/2026).
 // =====================================================================
 
 import { doServidor } from './filaDeEnvio';
@@ -27,13 +26,24 @@ const acabouDeFazer = (item) => !item._tentativas && Date.now() - (item._enfilei
 
 const falhou = (mensagem) => ({ fim: 'falhou', error: { message: mensagem } });
 
-// ⚠️ AS FUNÇÕES DEVOLVEM QUANTOS GRAVARAM, e zero não vem como erro: conta sem
-// liberação (M55) ou data do aparelho muito errada. A subida jogava fora, calada,
-// o que foi feito sem internet. Zero só é bom sinal quando já estava lá: o pedido
-// tinha ido antes e a resposta se perdeu (`_semResposta`).
-const NAO_GRAVOU = 'O banco não gravou. Confira a data do aparelho e se a assinatura está em dia.';
-const nadaGravado = (res, item) => res.fim === 'ok' && res.data === 0 && !!item.payload?.itens?.length;
-const conferirGravados = (res, item) => (nadaGravado(res, item) && !item._semResposta ? falhou(NAO_GRAVOU) : res);
+// ⚠️ O BANCO DIZ O QUE NÃO GRAVOU E POR QUÊ (M70). Antes vinha só a conta de
+// quantos gravaram: zero podia ser "já estava aqui" ou "a conta está sem
+// liberação", e o app adivinhava. O repetido não vem na lista: já está lá.
+//  • sem liberação ESPERA na fila, sem gastar tentativa: renovou, sobe sozinho;
+//  • data ou dado que o banco não aceita não vai passar nunca: para na hora, com
+//    o motivo na Administração, em vez de insistir oito vezes.
+const MOTIVOS = {
+  sem_liberacao: 'A conta está sem liberação. Vai subir quando ela for renovada.',
+  data: 'A data está fora do prazo aceito. Confira a data e a hora deste aparelho.',
+  dados: 'Alguma informação não foi aceita.',
+};
+function comRecusas(res) {
+  const recusados = (res.fim === 'ok' && res.data?.recusados) || [];
+  if (!recusados.length) return res;
+  const espera = recusados.some(r => r.motivo === 'sem_liberacao');
+  const mensagem = espera ? MOTIVOS.sem_liberacao : MOTIVOS[recusados[0].motivo] || MOTIVOS.dados;
+  return { fim: espera ? 'espera' : 'falhou', definitivo: !espera, ficam: recusados.map(r => r.id), error: { message: mensagem }, status: 200 };
+}
 
 /**
  * @param administracaoAberta () => a Administração está aberta neste aparelho?
@@ -53,8 +63,9 @@ export function criarEnvio({
     const cozinha = cozinhaDaChaveImpressas(item.payload.chave);
     const itens = (Array.isArray(item.payload.dados) ? item.payload.dados : []).filter(e => e && e.id).map(e => ({ ...e, cozinha }));
     for (const lote of emLotes(itens)) {
-      const res = doServidor(await supabase.rpc('registrar_etiquetas', { p_itens: lote }));
-      if (res.fim !== 'ok') return res;
+      const { ficam: _linhas, ...res } = comRecusas(doServidor(await supabase.rpc('enviar_etiquetas', { p_itens: lote })));
+      // linha estragada da lista antiga não segura as outras
+      if (res.fim !== 'ok' && !res.definitivo) return res;
     }
     return { fim: 'ok' };
   };
@@ -91,18 +102,9 @@ export function criarEnvio({
       return doServidor(await (naHora || ate === Infinity ? pedido : pedido.lte('ts', ate)));
     },
 
-    'etiquetas/rpc': async (item, { rid }) => {
-      const itens = item.payload?.itens || [];
-      const res = doServidor(await supabase.rpc('registrar_etiquetas', { p_itens: itens }));
-      if (!nadaGravado(res, item)) return res;
-      // zero: já estavam lá, ou o banco recusou? As etiquetas dá para perguntar
-      const r = await supabase.from('etiquetas').select('id', { count: 'exact', head: true })
-        .eq('restaurante_id', rid).in('id', itens.slice(0, 100).map(e => e.id));
-      if (r.error) return doServidor(r);
-      return r.count ? { fim: 'ok' } : falhou(NAO_GRAVOU);
-    },
+    'etiquetas/rpc': async (item) => comRecusas(doServidor(await supabase.rpc('enviar_etiquetas', { p_itens: item.payload?.itens || [] }))),
     // relatório de etiquetas (M43)
-    'impressao/rpc': async (item) => conferirGravados(doServidor(await supabase.rpc('registrar_impressoes', { p_itens: item.payload?.itens || [] })), item),
+    'impressao/rpc': async (item) => comRecusas(doServidor(await supabase.rpc('enviar_impressoes', { p_itens: item.payload?.itens || [] }))),
 
     // baixa pela etiqueta (M59): o banco confere e grava lançamento e contador
     // juntos. Recusou (outro aparelho levou a última embalagem) → desfaz aqui.
@@ -130,19 +132,20 @@ export function criarEnvio({
 
     // desperdício (M65), com a hora em que foi feito
     'descarte/rpc': async (item) => {
-      const res = conferirGravados(doServidor(await supabase.rpc('registrar_descartes', { p_itens: item.payload?.itens || [] })), item);
+      const res = comRecusas(doServidor(await supabase.rpc('enviar_descartes', { p_itens: item.payload?.itens || [] })));
       // ⚠️ O BANCO TROPEÇOU NÃO É "NÃO ACEITOU" (23/12/2026): a tela já tinha dito
       // "guardado neste aparelho", e o registro saía da fila por uma demora do banco
       return res.fim === 'falhou' && !tropecou(res.status) && acabouDeFazer(item)
         ? { ...res, fim: 'recusado', aviso: 'O registro do desperdício não foi aceito.' } : res;
     },
-    // ⚠️ o "Alterar" (M66) vale 15 minutos. Feito sem internet, pode chegar
-    // tarde: o banco recusa sempre, e tentar 8 vezes só escondia a má notícia.
+    // ⚠️ o "Alterar" (M66) vale 15 minutos, contados da hora em que a pessoa
+    // alterou (`feito_em`, M70): sem internet ele chega tarde e vale. O que o
+    // banco recusa não passa nunca, e tentar 8 vezes só escondia a má notícia.
     'descarte/alterar': async (item, { rid }) => {
       const a = item.payload || {};
       const res = doServidor(await supabase.rpc('alterar_meu_descarte', {
         p_id: a.id, p_item_id: a.item_id ?? null, p_item_nome: a.item_nome,
-        p_quantidade: a.quantidade, p_unidade: a.unidade, p_motivo: a.motivo,
+        p_quantidade: a.quantidade, p_unidade: a.unidade, p_motivo: a.motivo, p_feito_em: a.feito_em ?? null,
       }));
       if (res.fim !== 'falhou' || res.error?.code !== 'P0001') return res;
       // o registro em si ainda está na fila: a alteração espera por ele
@@ -155,8 +158,20 @@ export function criarEnvio({
     // OUTRA pessoa (saiu sem internet) espera ela voltar
     'auditoria/rpc': async (item, { dono }) => {
       if (item._usuario && item._usuario !== dono) return { fim: 'espera' };
-      return doServidor(await supabase.rpc('registrar_auditoria', { p_acao: item.payload?.acao, p_detalhe: item.payload?.detalhe ?? null }));
+      return doServidor(await supabase.rpc('registrar_auditoria', {
+        p_acao: item.payload?.acao, p_detalhe: item.payload?.detalhe ?? null, p_codigo: item.payload?.local ?? null,
+        p_ha_segundos: item._enfileiradoEm ? Math.max(0, Math.round((Date.now() - item._enfileiradoEm) / 1000)) : null,
+      }));
     },
+  };
+
+  // ⚠️ "SEM PERMISSÃO" PODE SER A CONTA SEM LIBERAÇÃO (M70): lançamento e
+  // cadastro o banco recusa pela regra da tabela, sem dizer qual. Pergunta: se
+  // for isso, espera na fila com o motivo, em vez de morrer na oitava tentativa.
+  const semLiberacao = async (res, rid) => {
+    if (res.fim !== 'falhou' || !['42501', 'P0001'].includes(res.error?.code)) return false;
+    const { data } = await supabase.rpc('restaurante_pode_escrever', { rid });
+    return data === false;
   };
 
   return async function enviar(item, conta) {
@@ -173,13 +188,15 @@ export function criarEnvio({
       // custos, estoques, permissões e os ajustes da casa: o banco só aceita com
       // a Administração aberta. Fechou antes de subir → espera ela abrir de novo.
       const daAdm = esperaAAdministracao(chave) || recusouPelaAdministracao(res.error);
-      return res.fim === 'falhou' && daAdm && !administracaoAberta() ? { ...res, fim: 'espera' } : res;
+      if (await semLiberacao(res, conta.rid)) return { ...res, fim: 'espera', error: { message: MOTIVOS.sem_liberacao } };
+      return res.fim === 'falhou' && daAdm && !administracaoAberta()
+        ? { ...res, fim: 'espera', error: { message: 'Sobe quando a Administração for aberta neste aparelho.' } } : res;
     }
     const mandar = item.kind === 'doc' && ehChaveImpressas(item.payload?.chave) ? absorverImpressas : POR_TIPO[`${item.kind}/${item.op}`];
     // item que esta versão não conhece: fica (não some calado)
     if (!mandar) return falhou(`item desconhecido: ${item.kind}/${item.op}`);
     const res = await mandar(item, conta);
     if (res.fim === 'ok') aoConfirmar(item, conta);
-    return res;
+    return await semLiberacao(res, conta.rid) ? { ...res, fim: 'espera', error: { message: MOTIVOS.sem_liberacao } } : res;
   };
 }

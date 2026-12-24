@@ -43,12 +43,39 @@ const prazoNaTela = () => p.app.produtos.find(x => x.id === 'frango').validades?
 const prazoNoBanco = () => p.servidor().doc('produtos').dados.find(x => x.id === 'frango').validades?.resfriado;
 const linhaDeDescarte = (id) => ({ id, quando: new Date().toISOString(), turno: 'Almoço', item_id: 'frango', item_nome: 'Frango', quantidade: 2, unidade: 'kg', motivo: 'Vencido', responsavel: 'Ana' });
 
+describe('a resposta se perdeu, e outro aparelho mexeu antes do reenvio (M70)', () => {
+  it('⚠️ o item criado aqui e apagado lá não volta; o que ainda não tinha subido sobe', async () => {
+    await p.abrir();
+    let perdeu = false;
+    p.servidor().perder = (q) => q.nome === 'salvar_documento' && !perdeu && (perdeu = true);
+    await p.fazer(() => p.app.setProdutos(l => [...l, item('molho')])); await p.assentar(40);
+    expect(p.servidor().doc('produtos').dados.some(x => x.id === 'molho')).toBe(true); // gravou, e aqui ninguém sabe
+    expect(p.fila()).toHaveLength(1);
+    p.servidor().tempoReal = false;
+    p.servidor().gravarDoc('produtos', p.servidor().doc('produtos').dados.filter(x => x.id !== 'molho')); // apagado no computador
+    await p.fazer(() => p.app.setProdutos(l => [...l, item('caldo')]));
+    await forcar(); await p.semFila();
+    const ids = p.servidor().doc('produtos').dados.map(x => x.id);
+    expect({ molho: ids.includes('molho'), caldo: ids.includes('caldo') }).toEqual({ molho: false, caldo: true });
+    expect(p.app.produtos.some(x => x.id === 'molho')).toBe(false);
+  });
+
+  it('a mesma ação não aparece duas vezes na trilha', async () => {
+    await p.abrir();
+    let perdeu = false;
+    p.servidor().perder = (q) => q.nome === 'registrar_auditoria' && !perdeu && (perdeu = true);
+    await p.fazer(() => p.app.logAudit('fechou o turno', 'noite')); await p.assentar(40);
+    await forcar(); await p.semFila();
+    expect(p.servidor().vivos('auditoria').filter(r => r.dados.acao === 'fechou o turno')).toHaveLength(1);
+  });
+});
+
 describe('o banco tropeçou uma vez (500)', () => {
   it('desperdício guardado sem internet: na volta o banco demora, e o registro continua guardado até subir', async () => {
     await p.abrir();
     p.servidor().modo = 'semRede'; // Wi-Fi ligado, sem internet
     expect(await p.fazer(() => registrarDescarte({ rid: RID, demo: false }, linhaDeDescarte('d1')))).toEqual({ enviado: false });
-    tropecar('registrar_descartes');
+    tropecar('enviar_descartes');
     p.servidor().modo = 'ok';
     await forcar(); await forcar();
     expect(p.servidor().bd.descartes.map(d => d.id)).toEqual(['d1']);
@@ -57,7 +84,7 @@ describe('o banco tropeçou uma vez (500)', () => {
 
   it('recusa de verdade do que acabou de ser feito continua avisando na hora', async () => {
     await p.abrir();
-    p.servidor().recusar = (q) => (q.nome === 'registrar_descartes' ? RLS : null);
+    p.servidor().recusar = (q) => (q.nome === 'enviar_descartes' ? RLS : null);
     expect(await p.fazer(() => registrarDescarte({ rid: RID, demo: false }, linhaDeDescarte('d2')))).toEqual({ enviado: false, recusado: true });
   });
 
@@ -99,7 +126,7 @@ describe('o banco tropeçou uma vez (500)', () => {
     await p.abrir(); await p.assentar(50);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
-      tropecar('registrar_etiquetas');
+      tropecar('enviar_etiquetas');
       await act(async () => { p.app.adicionarEtiquetas([etiqueta('e1')]); await vi.advanceTimersByTimeAsync(1000); });
       expect(p.fila()).toHaveLength(1);
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
@@ -109,7 +136,7 @@ describe('o banco tropeçou uma vez (500)', () => {
 
   it('banco errando sempre no mesmo item: o resto passa, e ele não morre em meia hora', async () => {
     await p.abrir();
-    p.servidor().recusar = (q) => (q.nome === 'registrar_impressoes' ? TROPECO : null);
+    p.servidor().recusar = (q) => (q.nome === 'enviar_impressoes' ? TROPECO : null);
     await p.fazer(() => { p.app.registrarImpressoes([{ id: 'i1', dia: hoje(), copias: 1, item: 'Frango' }]); p.app.adicionarEtiquetas([etiqueta('e1')]); });
     for (let i = 0; i < 12; i++) await forcar();
     expect(p.servidor().bd.etiquetas.map(e => e.id)).toEqual(['e1']);

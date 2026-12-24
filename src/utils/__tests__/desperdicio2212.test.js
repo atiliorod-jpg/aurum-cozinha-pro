@@ -11,7 +11,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { entenderFalaDoDescarte, acharDescartePorVoz } from '../vozDoDescarte';
 import {
   MOTIVOS_PADRAO, MAX_DIAS_DO_PERIODO, turnoDe, turnosDaCasa, relogioDeRecife, diaDeTrabalho, dosDiasDeTrabalho,
-  problemaDoPeriodo, planoDeApagar, nomeDeHoje, itemDaCorrecao, somarPorItem, somarPorGrupo, itensForaDaLista,
+  problemaDoPeriodo, nomeDeHoje, planilhaDoDesperdicio, itemDaCorrecao, somarPorItem, somarPorGrupo, itensForaDaLista,
 } from '../desperdicio';
 import {
   DIAS_SEM_USO, diaDeUso, marcarUso, completarUso, lerUso, ultimoUso, diasSemEntrar, diasParaSair, nomesParados,
@@ -176,6 +176,15 @@ describe('o dia de trabalho: de 00:00 até o primeiro turno ainda é o dia anter
     expect(dosDiasDeTrabalho(regs, { de: '2026-12-19', ate: '2026-12-21' }, turnos)).toEqual(regs);
     expect(dosDiasDeTrabalho(null, { de: '2026-12-20', ate: '2026-12-20' }, turnos)).toEqual([]);
   });
+
+  it('⚠️ vale o dia que o banco guardou: mudar o primeiro turno não mexe no que já foi (M70)', () => {
+    const daNoite = { ...reg('2026-12-21', '04:30'), dia_trabalho: '2026-12-20', turno: 'Noite', item_nome: 'Arroz', quantidade: 1, unidade: 'kg', motivo: 'Sobra' };
+    const cedo = [{ nome: 'Manhã', inicio: '03:00' }, { nome: 'Noite', inicio: '16:00' }];
+    expect(diaDeTrabalho(daNoite, cedo)).toBe('2026-12-20');
+    expect(dosDiasDeTrabalho([daNoite], { de: '2026-12-20', ate: '2026-12-20' }, cedo)).toEqual([daNoite]);
+    const umPorUm = planilhaDoDesperdicio([daNoite], [], { de: '2026-12-20', ate: '2026-12-20' }, cedo).at(-1)[1];
+    expect(umPorUm[1].slice(0, 5)).toEqual(['21/12/2026', '04:30', 'Noite', '20/12/2026', 'Arroz']);
+  });
 });
 
 describe('o período que o banco aceita', () => {
@@ -190,46 +199,6 @@ describe('o período que o banco aceita', () => {
     expect(problemaDoPeriodo('12026-12-20', '12026-12-21')).toMatch(/inválido/);
     expect(problemaDoPeriodo('', '2026-12-20')).toBe('Escolha as duas datas.');
     expect(problemaDoPeriodo('2026-12-20', '')).toBe('Escolha as duas datas.');
-  });
-});
-
-describe('apagar só o que está na tela', () => {
-  let n = 0;
-  const reg = (dia, hora = '12:00') => ({ id: `d${(n += 1)}`, dia, hora });
-  const hoje = '2026-12-22';
-
-  it('as pontas saem uma a uma; o meio, por dias inteiros', () => {
-    const primeiro = reg('2026-12-10'); // a madrugada deste dia é da noite anterior: não está na tela
-    const meio = [reg('2026-12-11', '01:00'), reg('2026-12-12'), reg('2026-12-13')];
-    const madrugada = reg('2026-12-14', '00:40'); // só ela entra: o resto do dia 14 não está na tela
-    const naTela = [primeiro, ...meio, madrugada];
-    expect(planoDeApagar(naTela, meio, { de: '2026-12-10', ate: '2026-12-13', hoje }))
-      .toEqual({ faixas: [{ de: '2026-12-11', ate: '2026-12-13' }], umPorUm: [primeiro, madrugada] });
-  });
-
-  it('⚠️ o dia que tem no banco um registro fora da tela nunca sai inteiro', () => {
-    const [a, b, c, d] = [reg('2026-12-11'), reg('2026-12-12'), reg('2026-12-13'), reg('2026-12-14')];
-    const chegouDepois = reg('2026-12-12', '21:00');
-    expect(planoDeApagar([a, b, c, d], [a, b, chegouDepois, c, d], { de: '2026-12-10', ate: '2026-12-14', hoje }))
-      .toEqual({ faixas: [{ de: '2026-12-11', ate: '2026-12-11' }, { de: '2026-12-13', ate: '2026-12-14' }], umPorUm: [b] });
-  });
-
-  it('⚠️ dia sem nada na tela não entra em chamada nenhuma', () => {
-    const [a, b] = [reg('2026-12-11'), reg('2026-12-14')];
-    expect(planoDeApagar([a, b], [a, b], { de: '2026-12-10', ate: '2026-12-14', hoje }))
-      .toEqual({ faixas: [{ de: '2026-12-11', ate: '2026-12-11' }, { de: '2026-12-14', ate: '2026-12-14' }], umPorUm: [] });
-  });
-
-  it('⚠️ hoje sai um a um: a cozinha pode estar registrando agora', () => {
-    const [a, b, c] = [reg('2026-12-20'), reg('2026-12-21'), reg(hoje)];
-    expect(planoDeApagar([a, b, c], [a, b, c], { de: '2026-12-19', ate: hoje, hoje }))
-      .toEqual({ faixas: [{ de: '2026-12-20', ate: '2026-12-21' }], umPorUm: [c] });
-  });
-
-  it('um dia só: tudo um a um; e nada na tela, nada a apagar', () => {
-    const [a, b] = [reg('2026-12-20'), reg('2026-12-21', '00:40')];
-    expect(planoDeApagar([a, b], [], { de: '2026-12-20', ate: '2026-12-20', hoje })).toEqual({ faixas: [], umPorUm: [a, b] });
-    expect(planoDeApagar([], [reg('2026-12-12')], { de: '2026-12-10', ate: '2026-12-14', hoje })).toEqual({ faixas: [], umPorUm: [] });
   });
 });
 

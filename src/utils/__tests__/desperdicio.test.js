@@ -185,8 +185,8 @@ describe('a planilha', () => {
     expect(abas.map(a => a[0])).toEqual(['Soma por item', 'Por grupo', 'Por turno', 'Por pessoa', 'Por motivo', 'Um por um']);
     expect(abas[2][1]).toEqual([['Turno', 'Peso (kg)', 'Unidades', 'Vezes'], ['Manhã', 2, 0, 1]]);
     expect(abas[3][1]).toEqual([['Pessoa', 'Peso (kg)', 'Unidades', 'Vezes'], ['Maria', 2, 0, 1]]);
-    expect(abas[5][1][0]).toEqual(['Data', 'Hora', 'Turno', 'Item', 'Quantidade', 'Unidade', 'Peso (kg)', 'Motivo', 'Responsável', 'Mudou depois']);
-    expect(abas[5][1][1]).toEqual(['24/11/2026', '10:00', 'Manhã', 'Frango', 2, 'kg', 2, 'Sobra de produção', 'Maria',
+    expect(abas[5][1][0]).toEqual(['Data', 'Hora', 'Turno', 'Dia do turno', 'Item', 'Quantidade', 'Unidade', 'Peso (kg)', 'Motivo', 'Responsável', 'Mudou depois']);
+    expect(abas[5][1][1]).toEqual(['24/11/2026', '10:00', 'Manhã', '24/11/2026', 'Frango', 2, 'kg', 2, 'Sobra de produção', 'Maria',
       'Corrigido (antes: Frango · 1,5 kg · Vencido)']);
     expect(resumoRegistro(null)).toBe('');
   });
@@ -199,8 +199,8 @@ describe('a planilha', () => {
     const abas = planilhaDoDesperdicio(regs, [], { de: '2026-11-24', ate: '2026-11-24' });
     expect(abas[0][1].slice(3)).toEqual([['Bolinho', 1.3, 'kg', 2, 'Vencido (1,3 kg)'], ['Pão', 3, 'unid', 1, 'Queimado (3 unid)']]);
     expect(abas[4][1]).toEqual([['Motivo', 'Total (kg)'], ['Vencido', 1.3]]);
-    expect(abas[5][1][1]).toEqual(['24/11/2026', '10:00', 'Manhã', 'Bolinho', 300, 'g', 0.3, 'Vencido', 'Ana', '']);
-    expect(abas[5][1][3]).toEqual(['24/11/2026', '10:00', 'Manhã', 'Pão', 3, 'unid', '', 'Queimado', 'Ana',
+    expect(abas[5][1][1]).toEqual(['24/11/2026', '10:00', 'Manhã', '24/11/2026', 'Bolinho', 300, 'g', 0.3, 'Vencido', 'Ana', '']);
+    expect(abas[5][1][3]).toEqual(['24/11/2026', '10:00', 'Manhã', '24/11/2026', 'Pão', 3, 'unid', '', 'Queimado', 'Ana',
       'Alterado na hora (antes: Pão · 30 unid · Queimado)']);
   });
 
@@ -244,8 +244,8 @@ describe('ligado no app (o Etiquetas com o desperdício)', () => {
     // com e sem internet é o mesmo caminho (o comportamento está em lib/__tests__/envioDosItens.test.js)
     const lib = ler('../../lib/descartes.js');
     expect(lib).toMatch(/outboxAdd\(rid, \{ kind: 'descarte', op: 'rpc', payload: \{ itens: \[linha\] \} \}\)/);
-    expect(lib).not.toMatch(/supabase\.rpc\('registrar_descartes'/);
-    expect(ler('../../lib/envioDosItens.js')).toMatch(/'descarte\/rpc': async \(item\) => \{\s+const res = conferirGravados\(doServidor\(await supabase\.rpc\('registrar_descartes'/);
+    expect(lib).not.toMatch(/supabase\.rpc\('(registrar|enviar)_descartes'/);
+    expect(ler('../../lib/envioDosItens.js')).toMatch(/'descarte\/rpc': async \(item\) => \{\s+const res = comRecusas\(doServidor\(await supabase\.rpc\('enviar_descartes'/);
   });
 
   it('ALTERAR (M66): o último registro fica com o botão por 15 minutos, e o "Registrar outro?" também tem', () => {
@@ -264,7 +264,7 @@ describe('ligado no app (o Etiquetas com o desperdício)', () => {
 
   it('ALTERAR sem internet: vai na mesma fila, DEPOIS do registro', () => {
     const lib = ler('../../lib/descartes.js');
-    expect(lib).toMatch(/outboxAdd\(rid, \{ kind: 'descarte', op: 'alterar', payload: \{ id: a\.id, \.\.\.campos \} \}\)/);
+    expect(lib).toMatch(/outboxAdd\(rid, \{ kind: 'descarte', op: 'alterar', payload: \{ id: a\.id, \.\.\.campos, feito_em: a\.feito_em \} \}\)/);
     expect(ler('../../lib/envioDosItens.js')).toMatch(/'descarte\/alterar': async \(item, \{ rid \}\) => \{\s+const a = item\.payload \|\| \{\};\s+const res = doServidor\(await supabase\.rpc\('alterar_meu_descarte'/);
   });
 
@@ -291,7 +291,7 @@ describe('ligado no app (o Etiquetas com o desperdício)', () => {
   });
 
   it('o banco recusou sem erro (conta sem liberação): a tela não diz "registrado"', () => {
-    expect(ler('../../lib/descartes.js')).toMatch(/return res\?\.fim === 'recusado' \? \{ enviado: false, recusado: true \} : \{ enviado: res\?\.fim === 'ok' \};/);
+    expect(ler('../../lib/descartes.js')).toMatch(/if \(res\?\.fim === 'recusado'\) return \{ enviado: false, recusado: true, motivo/);
     expect(ler('../../components/JanelaDescarte.jsx')).toMatch(/if \(r\.recusado\) \{/);
   });
 

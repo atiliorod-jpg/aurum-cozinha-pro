@@ -35,25 +35,56 @@ beforeEach(() => {
 });
 const agoraMesmo = (item) => ({ _uid: 'x', _enfileiradoEm: Date.now(), ...item });
 const deOntem = (item) => ({ _uid: 'x', _enfileiradoEm: Date.now() - 86_400_000, ...item });
-const zero = (nome) => { const rpc = s.supabase.rpc; s.supabase.rpc = (n, a) => (n === nome ? Promise.resolve({ data: 0, error: null, status: 200 }) : rpc(n, a)); };
 
-describe('"0 gravados" não vem como erro', () => {
+describe('o banco diz o que não gravou e por quê (M70)', () => {
   const etiquetas = { kind: 'etiquetas', op: 'rpc', payload: { itens: [{ id: 'aaaa1111', cozinha: 'producao' }] } };
+  const descarte = { kind: 'descarte', op: 'rpc', payload: { itens: [{ id: 'd1' }] } };
 
-  it('etiqueta: pergunta ao banco se já está lá, antes de acusar', async () => {
-    expect(await enviar(agoraMesmo(etiquetas), CONTA)).toMatchObject({ fim: 'ok' });
-    expect(await enviar(agoraMesmo(etiquetas), CONTA)).toMatchObject({ fim: 'ok' }); // já estava
-    s.bd.etiquetas = [];
-    zero('registrar_etiquetas');
-    expect(await enviar(agoraMesmo(etiquetas), CONTA)).toMatchObject({ fim: 'falhou', error: { message: expect.stringMatching(/não gravou/) } });
+  it('o que já estava lá não é recusa', async () => {
+    for (const item of [etiquetas, descarte, { kind: 'impressao', op: 'rpc', payload: { itens: [{ id: 'i1' }] } }]) {
+      expect(await enviar(agoraMesmo(item), CONTA)).toMatchObject({ fim: 'ok' });
+      expect(await enviar(deOntem(item), CONTA)).toMatchObject({ fim: 'ok' });
+    }
+    expect([s.bd.etiquetas, s.bd.descartes, s.bd.impressoes].map(l => l.length)).toEqual([1, 1, 1]);
   });
 
-  it('desperdício: na hora a tela diz que não foi aceito; o de ontem fica na fila com o aviso; o repetido está certo', async () => {
-    const descarte = { kind: 'descarte', op: 'rpc', payload: { itens: [{ id: 'd1' }] } };
-    zero('registrar_descartes');
-    expect(await enviar(agoraMesmo(descarte), CONTA)).toMatchObject({ fim: 'recusado' });
-    expect(await enviar(deOntem(descarte), CONTA)).toMatchObject({ fim: 'falhou' });
-    expect(await enviar(deOntem({ ...descarte, _semResposta: true }), CONTA)).toMatchObject({ fim: 'ok' });
+  it('conta sem liberação espera, com o motivo; data errada não passa nunca e para na hora', async () => {
+    s.liberada = false;
+    expect(await enviar(agoraMesmo(etiquetas), CONTA)).toMatchObject({ fim: 'espera', error: { message: expect.stringMatching(/sem liberação/) } });
+    s.liberada = true;
+    s.recusarLinha = () => 'data';
+    expect(await enviar(deOntem(etiquetas), CONTA)).toMatchObject({ fim: 'falhou', definitivo: true, error: { message: expect.stringMatching(/Confira a data/) } });
+    expect(await enviar(deOntem(descarte), CONTA)).toMatchObject({ fim: 'falhou', definitivo: true });
+    expect(await enviar(agoraMesmo(descarte), CONTA)).toMatchObject({ fim: 'recusado' }); // a pessoa ainda está na tela
+  });
+
+  it('gravou uma parte do lote: só as linhas recusadas continuam na fila, e com o motivo', async () => {
+    const fila = criarFilaDeEnvio({ conta: () => CONTA, enviar });
+    s.recusarLinha = (l) => (l.id === 'velha' ? 'data' : null);
+    outboxAdd('casa-a', { kind: 'impressao', op: 'rpc', payload: { itens: [{ id: 'a' }, { id: 'velha' }, { id: 'b' }] } });
+    await fila.pedir({ completa: true });
+    expect(s.bd.impressoes.map(i => i.id)).toEqual(['a', 'b']);
+    expect(outboxMortos('casa-a')).toMatchObject([{ _tentativas: 1, _motivo: expect.stringMatching(/Confira a data/), payload: { itens: [{ id: 'velha' }] } }]);
+  });
+
+  it('⚠️ sem liberação não gasta tentativa: renovou, sobe tudo sozinho', async () => {
+    const fila = criarFilaDeEnvio({ conta: () => CONTA, enviar });
+    s.liberada = false;
+    outboxAdd('casa-a', etiquetas);
+    outboxAdd('casa-a', { kind: 'registro', op: 'delete', payload: { id: 'r1' } });
+    // o lançamento o banco recusa pela regra da tabela, sem dizer por quê: o app pergunta
+    s.recusar = (p) => (p.nome === 'registros.update' && !s.liberada ? { message: 'new row violates row-level security policy for table "registros"', code: '42501', status: 403 } : null);
+    for (let n = 0; n < MAX_TENTATIVAS_OUTBOX + 2; n++) await fila.pedir({ completa: true });
+    expect(outboxGet('casa-a').map(i => [i._tentativas, i._morto, /sem liberação/.test(i._motivo)])).toEqual([[undefined, undefined, true], [undefined, undefined, true]]);
+    s.liberada = true;
+    await fila.pedir();
+    expect(outboxGet('casa-a')).toEqual([]);
+    expect(s.bd.etiquetas).toHaveLength(1);
+  });
+
+  it('a trilha leva o código do aparelho e há quanto tempo a ação foi feita', async () => {
+    await enviar({ kind: 'auditoria', op: 'rpc', payload: { acao: 'fechou', local: '1766_ab' }, _enfileiradoEm: Date.now() - 7_200_000 }, CONTA);
+    expect(s.pedidos.at(-1).args).toMatchObject({ p_codigo: '1766_ab', p_ha_segundos: 7200 });
   });
 });
 
@@ -138,21 +169,28 @@ describe('a tela do desperdício espera a resposta', () => {
   it('com internet: enviado; o banco não aceitou: a tela sabe, e nada fica na fila', async () => {
     expect(await registrarDescarte(CONTA, linha)).toEqual({ enviado: true });
     expect(s.bd.descartes).toHaveLength(1);
-    zero('registrar_descartes');
-    expect(await registrarDescarte(CONTA, { ...linha, id: 'd2' })).toEqual({ enviado: false, recusado: true });
+    s.recusarLinha = () => 'data';
+    expect(await registrarDescarte(CONTA, { ...linha, id: 'd2' })).toEqual({ enviado: false, recusado: true, motivo: expect.stringMatching(/Confira a data/) });
     expect(outboxGet('casa-a')).toEqual([]);
     expect(avisos).toEqual([]); // a tela já disse: sem aviso repetido
+  });
+
+  it('conta sem liberação: fica guardado neste aparelho, e a tela diz por quê', async () => {
+    s.liberada = false;
+    expect(await registrarDescarte(CONTA, linha)).toEqual({ enviado: false, motivo: expect.stringMatching(/sem liberação/) });
+    expect(outboxGet('casa-a')).toHaveLength(1);
   });
 
   it('sem internet: guardado, com a alteração DEPOIS do registro; na volta sobem os dois, em ordem', async () => {
     online = false;
     expect(await registrarDescarte(CONTA, linha)).toEqual({ enviado: false });
-    expect(await alterarMeuDescarte(CONTA, { ...linha, quantidade: 3 })).toEqual({ enviado: false });
+    expect(await alterarMeuDescarte(CONTA, { ...linha, quantidade: 3, feito_em: '2026-12-24T10:05:00.000Z' })).toEqual({ enviado: false });
     expect(outboxGet('casa-a').map(i => `${i.kind}/${i.op}`)).toEqual(['descarte/rpc', 'descarte/alterar']);
     online = true;
     await fila.pedir({ completa: true });
     expect(outboxGet('casa-a')).toEqual([]);
     expect(s.bd.descartes).toMatchObject([{ id: 'd1', quantidade: 3 }]);
+    expect(s.pedidos.at(-1).args.p_feito_em).toBe('2026-12-24T10:05:00.000Z'); // vale a hora em que ela alterou
   });
 
   it('alterar fora do prazo: com a pessoa ali, erro na janela; horas depois, um aviso e pronto', async () => {
@@ -166,7 +204,7 @@ describe('a tela do desperdício espera a resposta', () => {
   });
 
   it('o registro ainda está preso na fila: a alteração espera por ele, não some', async () => {
-    s.recusar = (p) => (p.nome === 'registrar_descartes' ? { message: 'x', status: 403 } : null);
+    s.recusar = (p) => (p.nome === 'enviar_descartes' ? { message: 'x', status: 403 } : null);
     outboxAdd('casa-a', { kind: 'descarte', op: 'rpc', payload: { itens: [linha] }, _tentativas: 1 });
     outboxAdd('casa-a', { kind: 'descarte', op: 'alterar', payload: { ...linha } });
     await fila.pedir({ completa: true });

@@ -3,7 +3,7 @@
 //  O RELATÓRIO DE DESPERDÍCIO NA TELA (auditoria de 22/12/2026)
 //
 //  A tela de verdade sobre um banco de mentira que imita as funções da M65:
-//  filtra e apaga pelo CALENDÁRIO de Recife, recusa mais de 400 dias, devolve
+//  filtra pelo CALENDÁRIO de Recife, recusa mais de 400 dias, devolve
 //  no máximo 20.000 registros por chamada e 1.000 linhas por resposta. Aqui: o
 //  dia de trabalho, apagar só o que está na tela, a resposta presa ao período
 //  e o item que mudou de nome. As regras puras estão em
@@ -24,16 +24,15 @@ vi.mock('../../lib/supabase', () => {
   // comparação direta: são milhares de linhas a cada página, e o localeCompare levava 4 s
   const maisNovo = (x, y) => (x.quando < y.quando ? 1 : x.quando > y.quando ? -1 : 0);
   const executar = (fn, a, [de, ate]) => {
-    if (fn === 'descartes_do_periodo' || fn === 'apagar_descartes_periodo') {
+    if (fn === 'apagar_descartes') {
+      const antes = banco.linhas.length;
+      banco.linhas = banco.linhas.filter(l => !a.p_ids.includes(l.id));
+      return { data: antes - banco.linhas.length, error: null };
+    }
+    if (fn === 'descartes_do_periodo') {
       const dias = (Date.parse(a.p_ate) - Date.parse(a.p_de)) / 86_400_000;
       if (!(dias >= 0 && dias <= 400)) return { data: null, error: { message: 'Período inválido (até 400 dias).' } };
-      const noPeriodo = (l) => l.dia >= a.p_de && l.dia <= a.p_ate;
-      if (fn === 'apagar_descartes_periodo') {
-        const antes = banco.linhas.length;
-        banco.linhas = banco.linhas.filter(l => !noPeriodo(l));
-        return { data: antes - banco.linhas.length, error: null };
-      }
-      const todas = banco.linhas.filter(noPeriodo).sort(maisNovo).slice(0, 20000);
+      const todas = banco.linhas.filter(l => l.dia >= a.p_de && l.dia <= a.p_ate).sort(maisNovo).slice(0, 20000);
       return { data: todas.slice(de, Math.min(ate + 1, de + MAX_POR_RESPOSTA)).map(l => ({ ...l })), error: null };
     }
     const l = banco.linhas.find(x => x.id === a.p_id);
@@ -179,8 +178,9 @@ describe('o dia de trabalho', () => {
     await waitFor(() => expect(casa.planilha).toHaveBeenCalled());
     const [abas, arquivo] = casa.planilha.mock.calls[0];
     expect(arquivo).toBe('desperdicio_2026-12-20_a_2026-12-20.xlsx');
-    expect(abas['Um por um'].slice(1).map(l => l.slice(0, 4))).toEqual([
-      ['21/12/2026', '00:30', 'Noite', 'Salmão'], ['20/12/2026', '21:00', 'Noite', 'Frango'], ['20/12/2026', '10:00', 'Manhã', 'Arroz'],
+    expect(abas['Um por um'].slice(1).map(l => l.slice(0, 5))).toEqual([
+      ['21/12/2026', '00:30', 'Noite', '20/12/2026', 'Salmão'], ['20/12/2026', '21:00', 'Noite', '20/12/2026', 'Frango'],
+      ['20/12/2026', '10:00', 'Manhã', '20/12/2026', 'Arroz'],
     ]);
     expect(abas['Por turno'].slice(1)).toEqual([['Manhã', 1, 0, 1], ['Noite', 2.5, 0, 2]]);
   });
@@ -299,17 +299,17 @@ describe('"Apagar todos deste período" apaga só o que está na tela', () => {
   });
 
   it('⚠️ se uma parte falha, diz quantos saíram e recarrega', async () => {
-    seteDias();
-    const ficou = banco.linhas.find(l => l.item_nome === 'A');
-    banco.falhar = (fn, a) => (fn === 'apagar_descarte' && a.p_id === ficou.id ? 'TypeError: Failed to fetch' : '');
+    // vão de 500 em 500: a internet cai na segunda parte
+    for (let i = 0; i < 502; i++) registrar('2026-12-22', `09:${String(i % 60).padStart(2, '0')}`, 'Arroz');
+    let vez = 0;
+    banco.falhar = (fn) => (fn === 'apagar_descartes' && (vez += 1) === 2 ? 'TypeError: Failed to fetch' : '');
     const u = await abrir();
-    await u.click(botao('7 dias'));
-    await mostra(['G', 'F', 'E', 'D', 'C', 'B', 'A']);
+    await waitFor(() => expect(botao('Apagar todos deste período').disabled).toBe(false));
     await u.click(botao('Apagar todos deste período'));
     await waitFor(() => expect(casa.toast).toHaveBeenCalled());
-    expect(casa.toast.mock.calls[0].slice(0, 2)).toEqual(['Apagados: 6 de 7. Sem internet para apagar.', 'erro']);
-    expect(noBanco()).toEqual(['A', 'Fechamento do dia 15']);
-    await mostra(['A']);
+    expect(casa.toast.mock.calls[0].slice(0, 2)).toEqual(['Apagados: 500 de 502. Sem internet para apagar.', 'erro']);
+    expect(noBanco()).toEqual(['Arroz', 'Arroz']);
+    await mostra(['Arroz', 'Arroz']);
     expect(botao('Apagar todos deste período').disabled).toBe(false); // dá para tentar de novo
   });
 

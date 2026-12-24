@@ -339,13 +339,27 @@ describe('etiquetas e baixa', () => {
     expect(servidor().bd.etiquetas.filter(e => !e.apagada_em).map(e => e.id)).toEqual(['ffff6666']);
   });
 
-  it('a conta não está liberada: o banco grava zero, e isso vira aviso, não silêncio', async () => {
+  it('a conta não está liberada: fica na fila com o motivo na tela, e sobe quando renovar', async () => {
     await abrir();
-    servidor().supabase.rpc = ((rpc) => (nome, args) => (nome === 'registrar_impressoes' ? Promise.resolve({ data: 0, error: null, status: 200 }) : rpc(nome, args)))(servidor().supabase.rpc);
-    await fazer(() => app.registrarImpressoes([{ id: 'i7', item: 'Frango', copias: 1 }]));
-    for (let n = 0; n < MAX_TENTATIVAS_OUTBOX; n++) await act(async () => { window.dispatchEvent(new Event('forcar-sync')); await new Promise(r => setTimeout(r, 5)); });
+    servidor().liberada = false;
+    await fazer(() => { app.registrarImpressoes([{ id: 'i7', item: 'Frango', copias: 1 }]); app.setCategorias(l => [...l, 'CALDOS']); });
+    for (let n = 0; n < MAX_TENTATIVAS_OUTBOX + 1; n++) await act(async () => { window.dispatchEvent(new Event('forcar-sync')); await new Promise(r => setTimeout(r, 5)); });
+    await waitFor(() => expect(app.motivoDaEspera).toMatch(/sem liberação/), { timeout: 2000 });
+    expect({ mortos: app.mortos, naFila: fila().length }).toEqual({ mortos: [], naFila: 2 });
+    servidor().liberada = true;
+    await act(async () => { window.dispatchEvent(new Event('forcar-sync')); });
+    await semFila();
+    expect(servidor().bd.impressoes).toHaveLength(1);
+    expect(servidor().doc('categorias').dados).toContain('CALDOS');
+    await waitFor(() => expect(app.motivoDaEspera).toBe(''), { timeout: 2000 });
+  });
+
+  it('a data do aparelho está errada: o relatório de etiquetas para na primeira, e diz por quê', async () => {
+    await abrir();
+    servidor().recusarLinha = () => 'data';
+    await fazer(() => app.registrarImpressoes([{ id: 'i8', item: 'Frango', copias: 1 }]));
     await waitFor(() => expect(app.mortos).toHaveLength(1), { timeout: 2000 });
-    expect(app.mortos[0]._motivo).toMatch(/O banco não gravou/);
+    expect(app.mortos[0]._motivo).toMatch(/Confira a data e a hora/);
   });
 });
 
@@ -419,7 +433,7 @@ describe('a conta certa', () => {
     await internet(false);
     for (let n = 1; n <= 3; n++) await fazer(() => app.registrarImpressoes([{ id: `a${n}`, item: 'Frango', copias: 1 }]));
     let soltar;
-    servidor().segurar = (p) => (p.nome === 'registrar_impressoes' && !soltar ? new Promise(r => { soltar = r; }) : null);
+    servidor().segurar = (p) => (p.nome === 'enviar_impressoes' && !soltar ? new Promise(r => { soltar = r; }) : null);
     await internet(true);
     await waitFor(() => expect(soltar).toBeTruthy());
     palco.auth = { ...palco.auth, sessao: { ...DONA, usuarioId: 'u2', restauranteId: 'casa-b' } };

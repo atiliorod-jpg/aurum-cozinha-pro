@@ -36,7 +36,7 @@ describe('o peso: cada etiqueta manda uma linha, não a lista', () => {
   it('imprimir chama o banco só com as NOVAS (e a cozinha), em lotes', () => {
     const app = ler('../../store/AppContext.jsx');
     expect(app).toMatch(/outboxAddVarios\(r, emLotes\(novas\.map\(e => \(\{ \.\.\.e, cozinha \}\)\)\)\.map\(itens => \(\{ kind: 'etiquetas', op: 'rpc', payload: \{ itens \} \}\)\)\)/);
-    expect(ler('../../lib/envioDosItens.js')).toMatch(/supabase\.rpc\('registrar_etiquetas', \{ p_itens: itens \}\)/);
+    expect(ler('../../lib/envioDosItens.js')).toMatch(/supabase\.rpc\('enviar_etiquetas', \{ p_itens: item\.payload\?\.itens || \[\] \}\)/);
     // e a lista inteira não é mais gravada como documento
     expect(app).not.toMatch(/persistCatalogo\('etiquetasImpressas'/);
     expect(app).not.toMatch(/setEtiquetasImpressas = /);

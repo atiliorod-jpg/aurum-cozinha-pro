@@ -184,6 +184,38 @@ O nome impresso vem do **estoque** (opcional) com queda para o da conta.
 
 ---
 
+## Onde paramos (24/12/2026, madrugada) — PACOTE 4: A FILA SEM INTERNET (M70)
+
+O dono liberou, na noite de 23 para 24/12, tudo o que o relatório recomenda e não pede uma
+escolha dele. Continuam esperando: a R12, dinheiro (Pacote 6), texto dos Termos (Pacote 7),
+conta em outro serviço (captcha) e qualquer coisa sem volta.
+
+**No banco (M70, com provas dentro da própria migração):**
+- **O banco diz o que recusou e por quê.** O app usa `enviar_etiquetas`, `enviar_impressoes`
+  e `enviar_descartes`, que devolvem `{ gravados, recusados: [{ id, motivo }] }`. Motivo:
+  `sem_liberacao` (espera na fila, sem gastar tentativa), `data` ou `dados` (para na hora, com
+  o porquê na Administração). O repetido não é recusa. ⚠️ As `registrar_*` continuam, para o
+  app que ainda não se atualizou: não apague.
+- **Contrato parcelado:** o impresso nos 10 dias de tolerância entra, mesmo chegando depois.
+- **"Alterar" do desperdício feito sem internet** vale pela hora em que a pessoa alterou.
+- **`descartes.dia_trabalho`:** o dia do turno fica gravado no registro. Mudar o horário do
+  primeiro turno não mexe mais no relatório dos meses passados.
+- **O que foi apagado não volta** quando outro aparelho manda de novo (`linhas_apagadas`,
+  só o código, por 90 dias). O mesmo vale para item de cadastro: `documentos_mudancas` guarda
+  o código de cada mudança, e `salvar_documento` responde `ja_aplicadas`.
+- **A trilha de ações** não duplica, e diz "Feito em … e enviado depois".
+
+**No app:** a fila (`envioDosItens.js`, `filaDeEnvio.js`) reduz o lote às linhas recusadas;
+"Sua conta" mostra por que o que falta ainda não subiu; "Apagar todos deste período" manda a
+lista da tela (`apagar_descartes`), e o `planoDeApagar` deixou de existir; a planilha ganhou
+a coluna "Dia do turno".
+
+**Conferir:** `node scripts/pentest-fila.mjs` (28 checagens) e depois `pentest-limpar.mjs`.
+
+⚠️ **O limite de aparelhos continua sendo do app, e não do banco.** Pôr no banco prenderia
+aparelho legítimo na hora errada (Wi-Fi caindo no meio do serviço) para fechar uma porta que
+só abre com ferramenta de programador. Ficou de fora de propósito.
+
 ## Onde paramos (24/12/2026, noite) — PACOTE 2: PERMISSÕES E ACEITE DOS TERMOS (M69)
 
 Commit `078e393`, migração 69 aplicada, função `restaurante` na versão 11. 1.971 testes,

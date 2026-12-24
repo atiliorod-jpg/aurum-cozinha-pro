@@ -38,7 +38,7 @@ export function doServidor({ data = null, error = null, status } = {}) {
 
 // ⚠️ SÓ O QUE É FRASE PARA GENTE vai para a tela: a nossa e a do `raise exception`
 // das funções do banco (P0001). "new row violates row-level security…" não.
-const motivoLegivel = (erro) => (erro?.message && (!erro.code || erro.code === 'P0001') ? erro.message : undefined);
+export const motivoLegivel = (erro) => (erro?.message && (!erro.code || erro.code === 'P0001') ? erro.message : undefined);
 
 // Quem está esperando a resposta de UM item (o desperdício mostra na tela se
 // foi aceito). A subida responde; ninguém esperando, a resposta some.
@@ -78,11 +78,15 @@ export function esperarEnvio(uid, prazoMs = 4000) {
  *    fim: 'ok'        subiu: sai da fila
  *         'recusado'  o banco não aceita nunca, e quem enviou já desfez aqui: sai
  *         'falhou'    recusado: conta uma tentativa
- *         'espera'    ainda não é a hora (outra pessoa, Administração fechada)
+ *         'espera'    ainda não é a hora (outra pessoa, Administração fechada,
+ *                     conta sem liberação): não conta como tentativa
  *         'naoChegou' sem resposta do banco: para a subida
  *    naoSaiu: com 'naoChegou', o pedido nem saiu do aparelho (não há dúvida)
  *    uids: os itens que foram juntos (as mudanças de um mesmo documento)
  *    versao: com 'falhou' num documento, a versão do servidor quando ele recusou
+ *    ficam: os códigos das linhas que o banco não gravou (M70): o resto do lote
+ *           já está lá, e só elas continuam no item
+ *    definitivo: com 'falhou', não adianta tentar de novo (a data não vai mudar)
  *    aviso: o que dizer à pessoa, se ninguém estiver esperando a resposta
  * @param aoDesistir (item) => o item gastou as tentativas
  * @param aoAvisar   (texto) =>
@@ -113,6 +117,10 @@ export function criarFilaDeEnvio({
     const muda = (i) => uids.has(i._uid) && !!i._semResposta !== sim;
     return fila.some(muda) ? fila.map(i => (muda(i) ? { ...i, _semResposta: sim || undefined } : i)) : fila;
   });
+
+  // o banco gravou uma parte do lote (M70): no item ficam só as linhas recusadas
+  const soAsQueFicam = (i, { ficam }) => (ficam && i.payload?.itens
+    ? { ...i, payload: { ...i.payload, itens: i.payload.itens.filter(l => ficam.includes(l.id)) } } : i);
 
   // ⚠️ quem espera resposta fica sabendo já: "guardado, vai sozinho"
   const semResposta = (v, res, fim = 'naoChegou') => { outboxGet(v.rid).forEach(i => responder(i._uid, res)); return fim; };
@@ -145,11 +153,17 @@ export function criarFilaDeEnvio({
       } else if (res.fim === 'falhou') {
         outboxMudar(v.rid, fila => fila.map(i => {
           if (!uids.has(i._uid)) return i;
-          const falhou = registrarFalha({ ...i, _ultimoErro: res.error?.message || 'erro', _motivo: motivoLegivel(res.error), _status: res.status ?? null, _versao: res.versao });
+          let falhou = registrarFalha({ ...soAsQueFicam(i, res), _ultimoErro: res.error?.message || 'erro', _motivo: motivoLegivel(res.error), _status: res.status ?? null, _versao: res.versao });
+          if (res.definitivo) falhou = { ...falhou, _morto: true };
           if (falhou._morto && !i._morto) aoDesistir(falhou);
           return falhou;
         }));
         if (outboxGet(v.rid).some(i => uids.has(i._uid) && seguraAFila(i))) return semResposta(v, res, 'tropecou');
+      } else if (res.fim === 'espera') {
+        // o porquê da espera fica no item: "Sua conta" mostra
+        const motivo = motivoLegivel(res.error);
+        const muda = (i) => uids.has(i._uid) && (!!res.ficam || i._motivo !== motivo);
+        outboxMudar(v.rid, fila => (fila.some(muda) ? fila.map(i => (muda(i) ? { ...soAsQueFicam(i, res), _motivo: motivo } : i)) : fila));
       }
       const alguemEsperava = [...uids].map(u => responder(u, res)).some(Boolean);
       if (res.aviso && !alguemEsperava) aoAvisar(res.aviso);

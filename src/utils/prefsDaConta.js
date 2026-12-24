@@ -108,12 +108,13 @@ export function aplicarPatches(doc, patches) {
  *   Documento que ainda não existe é criado com qualquer versão; versão
  *   diferente da do servidor volta `conflito` com o documento dele.
  * - `ler()`: `{ data: { dados, versao } | null, error }`.
+ * - `aoConflito(data)`: a resposta do banco no conflito, antes de aplicar de novo.
  *
  * Devolve `{ ok: true, dados, versao }` ou `{ ok: false, error, status, versao }`
  * (a do documento que o servidor tinha quando recusou).
  */
 export async function subirPatches({
-  servidor, patches, padrao = {}, aplicar = (dados) => aplicarPatches(dados ?? padrao, patches), salvar, ler, tentativas = 4,
+  servidor, patches, padrao = {}, aplicar = (dados) => aplicarPatches(dados ?? padrao, patches), salvar, ler, aoConflito = () => {}, tentativas = 4,
 }) {
   let srv = servidor;
   let acabouDeLer = false;
@@ -133,6 +134,7 @@ export async function subirPatches({
     if (error) return { ok: false, error, status, versao: srv.versao ?? 0 };
     if (data?.ok) return { ok: true, dados, versao: data.versao };
     if (!data?.conflito) return { ok: false, error: { message: 'O servidor respondeu de um jeito inesperado.' } };
+    aoConflito(data);
     // outro aparelho gravou antes: os mesmos patches, por cima do que ele gravou
     srv = { dados: data.dados ?? null, versao: data.versao ?? 0 };
     acabouDeLer = true;

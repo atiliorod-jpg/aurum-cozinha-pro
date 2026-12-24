@@ -11,11 +11,11 @@
 // =====================================================================
 import { supabase } from './supabase';
 import { outboxAdd } from './cache';
-import { esperarEnvio } from './filaDeEnvio';
+import { esperarEnvio, motivoLegivel } from './filaDeEnvio';
 import { buscarTodas } from './paginar';
 import { addDias } from '../utils/datas';
 import { ehFalhaDeRede } from '../utils/conexao';
-import { MAX_DIAS_DO_PERIODO, planoDeApagar, relogioDeRecife } from '../utils/desperdicio';
+import { MAX_DIAS_DO_PERIODO, relogioDeRecife } from '../utils/desperdicio';
 
 const CHAVE_DEMO = 'pe::demo::descartes';
 const lerDemo = () => { try { return JSON.parse(localStorage.getItem(CHAVE_DEMO) || '[]') || []; } catch { return []; } };
@@ -32,8 +32,9 @@ export const novoIdDeDescarte = () => (typeof crypto !== 'undefined' && crypto.r
  * Registra um descarte. `linha` = { id, quando, turno, item_id, item_nome,
  * quantidade, unidade, motivo, responsavel }. Devolve { enviado: true },
  * { enviado: false } (ficou na fila, vai sozinho depois) ou
- * { enviado: false, recusado: true } (o banco não aceitou: conta sem liberação
- * ou relógio do aparelho muito atrasado — a tela diz, e nada fica na fila).
+ * { enviado: false, recusado: true } (o banco não aceitou, e nada fica na fila).
+ * `motivo`: o porquê, quando o banco disse (M70) — relógio do aparelho muito
+ * atrasado, ou a conta sem liberação (essa fica na fila até renovar).
  */
 export async function registrarDescarte({ rid, demo }, linha) {
   if (demo) {
@@ -42,7 +43,8 @@ export async function registrarDescarte({ rid, demo }, linha) {
     return { enviado: true };
   }
   const res = await esperarEnvio(outboxAdd(rid, { kind: 'descarte', op: 'rpc', payload: { itens: [linha] } }));
-  return res?.fim === 'recusado' ? { enviado: false, recusado: true } : { enviado: res?.fim === 'ok' };
+  if (res?.fim === 'recusado') return { enviado: false, recusado: true, motivo: motivoLegivel(res.error) };
+  return res?.fim === 'espera' ? { enviado: false, motivo: res.error?.message } : { enviado: res?.fim === 'ok' };
 }
 
 /**
@@ -50,7 +52,9 @@ export async function registrarDescarte({ rid, demo }, linha) {
  * anotou errado, corrige ali mesmo, sem a senha da Administração. O banco só
  * deixa no registro feito NESTE aparelho, nos primeiros 15 minutos e enquanto
  * a Administração não corrigiu; guarda como estava e marca "Alterado na hora".
- * `a` = { id, item_id, item_nome, quantidade, unidade, motivo }.
+ * `a` = { id, item_id, item_nome, quantidade, unidade, motivo, feito_em }.
+ * `feito_em`: a hora desta alteração, pelo mesmo relógio que marcou o registro —
+ * sem internet ela chega depois dos 15 minutos, e é por essa hora que vale (M70).
  * ⚠️ SEM INTERNET: a alteração entra na MESMA fila, DEPOIS do registro — a
  * fila sobe em ordem, então o registro chega primeiro e a alteração em seguida.
  * Devolve { enviado }; erro do banco (passou o tempo...) vira exceção.
@@ -66,7 +70,7 @@ export async function alterarMeuDescarte({ rid, demo }, a) {
     })));
     return { enviado: true };
   }
-  const res = await esperarEnvio(outboxAdd(rid, { kind: 'descarte', op: 'alterar', payload: { id: a.id, ...campos } }));
+  const res = await esperarEnvio(outboxAdd(rid, { kind: 'descarte', op: 'alterar', payload: { id: a.id, ...campos, feito_em: a.feito_em } }));
   if (res?.fim === 'recusado') throw new Error(res.error?.message || 'Não deu para alterar.');
   return { enviado: res?.fim === 'ok' };
 }
@@ -139,42 +143,27 @@ export async function apagarDescarte({ demo }, id) {
   return data !== false;
 }
 
-const UM_POR_UM_JUNTOS = 6;
+const APAGA_POR_VEZ = 500;
 
 /**
- * Apaga de vez os registros QUE A TELA MOSTRA, do período `de` a `ate` — e
- * nenhum outro (ver planoDeApagar, em utils/desperdicio.js). `hoje`: o dia do
- * calendário em Recife. ⚠️ Logo antes de apagar dias inteiros, lê de novo o que
- * o banco tem neles: um registro que chegou depois de a tela abrir não sai junto.
- * Devolve { apagados, erro }: se uma parte falha, para ali, e a tela diz
- * quantos saíram.
+ * Apaga de vez os registros QUE A TELA MOSTRA, e nenhum outro: vai a lista, e
+ * não o período. ⚠️ Um registro que chegou depois de a tela abrir (aparelho que
+ * estava sem internet) não sai junto. Devolve { apagados, erro }: se uma parte
+ * falha, para ali, e a tela diz quantos saíram.
  */
-export async function apagarDescartesDaTela(onde, registros, { de, ate, hoje }) {
+export async function apagarDescartesDaTela(onde, registros) {
+  const ids = registros.map(r => r.id);
   if (onde.demo) {
-    const ids = new Set(registros.map(r => r.id));
     const antes = lerDemo();
-    const ficam = antes.filter(l => !ids.has(l.id));
+    const ficam = antes.filter(l => !ids.includes(l.id));
     gravarDemo(ficam);
     return { apagados: antes.length - ficam.length, erro: '' };
   }
   let apagados = 0;
-  try {
-    const meio = { de: addDias(de, 1), ate: [ate, addDias(hoje, -1)].sort()[0] };
-    const noBanco = meio.de <= meio.ate ? await listarDescartes(onde, meio.de, meio.ate) : [];
-    const { faixas, umPorUm } = planoDeApagar(registros, noBanco, { de, ate, hoje });
-    for (const f of faixas) {
-      const { data, error } = await supabase.rpc('apagar_descartes_periodo', { p_de: f.de, p_ate: f.ate });
-      if (error) throw erroAoApagar(error);
-      apagados += Number(data) || 0;
-    }
-    for (let i = 0; i < umPorUm.length; i += UM_POR_UM_JUNTOS) {
-      const fins = await Promise.allSettled(umPorUm.slice(i, i + UM_POR_UM_JUNTOS).map(r => apagarDescarte(onde, r.id)));
-      apagados += fins.filter(f => f.value).length;
-      const falhou = fins.find(f => f.status === 'rejected');
-      if (falhou) throw falhou.reason;
-    }
-    return { apagados, erro: '' };
-  } catch (e) {
-    return { apagados, erro: e?.message || 'Não foi possível apagar.' };
+  for (let i = 0; i < ids.length; i += APAGA_POR_VEZ) {
+    const { data, error } = await supabase.rpc('apagar_descartes', { p_ids: ids.slice(i, i + APAGA_POR_VEZ) });
+    if (error) return { apagados, erro: erroAoApagar(error).message || 'Não foi possível apagar.' };
+    apagados += Number(data) || 0;
   }
+  return { apagados, erro: '' };
 }
