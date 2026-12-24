@@ -184,10 +184,38 @@ O nome impresso vem do **estoque** (opcional) com queda para o da conta.
 
 ---
 
+## Onde paramos (24/12/2026, noite) — PACOTE 2: PERMISSÕES E ACEITE DOS TERMOS (M69)
+
+Commit `078e393`, migração 69 aplicada, função `restaurante` na versão 11. 1.971 testes,
+125 cenários do robô e todos os roteiros contra o banco de verdade.
+
+**No banco (M69, com provas dentro da própria migração):**
+- **A Aurum só lê a conta de um cliente com a autorização dele valendo.** As regras de
+  leitura (`*_v69`) usam `casas_em_suporte()`. Quem abre a porta é `entrar_como_suporte`,
+  que grava a visita (`suporte_visitas`) e uma linha no histórico do cliente. ⚠️ **Tabela
+  nova com dado de cliente: a regra de leitura da Aurum passa por `casas_em_suporte()`**,
+  nunca por `sou_super_admin()` sozinho.
+- **Devolver uma versão antiga** pede "Ver e editar" e fica no histórico do cliente.
+- **Única exceção:** a cópia que o painel baixa antes de apagar uma conta
+  (`abrir_copia_para_apagar`): 15 minutos, só leitura, com o nome digitado e registro.
+- **Aceite dos Termos** em `aceites_termos`, com a hora do servidor. ⚠️ Mudou o texto dos
+  Termos? Suba `TERMOS_VERSAO`: todo mundo é perguntado ao abrir a Administração.
+- **Conta aberta pela Aurum:** `contas_abertas` guarda um resumo da senha inicial. Enquanto
+  a senha for aquela, o app mostra o **Primeiro acesso** (Termos, senha da Administração,
+  senha nova).
+- O livro interno guarda só marcas, nunca o conteúdo do cliente. O motivo do desconto e o
+  da cortesia moram em `admin_notas`; a linha do cliente recusa os dois.
+
+**No app:** `PrimeiroAcesso.jsx`, `AceiteDosTermos.jsx` e `AcessosDaAurum.jsx` (os últimos
+5 acessos, em Administração → Conta). ⚠️ O aceite nunca aparece na frente da impressão.
+
+**Conferir:** `node scripts/pentest-permissoes.mjs` (27 checagens) e depois `pentest-limpar.mjs`.
+
+O login antigo de gerência foi **apagado** (o dono confirmou em 24/12).
+
 ## Onde paramos (24/12/2026) — PACOTES 1 E 5: TRAVAS NO BANCO (M67 e M68) E LIMPEZA
 
-O dono aprovou os Pacotes 1 e 5 em 23/12. Os outros (2, 3, 4, 6, 7) e as decisões A–E
-continuam esperando a resposta dele.
+O dono aprovou os Pacotes 1 e 5 em 23/12, e o 2 em 24/12.
 
 **No banco (M68, com provas dentro da própria migração):**
 - **Senha da Administração:** 5 erros esperam 30 s, 10 esperam 1 min, 15 esperam 2 min e
@@ -215,7 +243,7 @@ continuam esperando a resposta dele.
 - saiu o `localhost` da lista de endereços de retorno.
 
 **Saiu:** a função `contas` (app, servidor e roteiro de teste). O login antigo de gerência
-está bloqueado.
+foi bloqueado, e depois apagado.
 
 **Falta do Pacote 1:** o "não sou robô" no cadastro e no "Esqueci minha senha". Depende de
 o dono criar a conta gratuita no serviço (Cloudflare Turnstile ou hCaptcha).
