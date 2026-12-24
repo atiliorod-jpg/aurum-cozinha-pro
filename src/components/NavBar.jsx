@@ -78,7 +78,7 @@ const NAV_ETIQUETAS = [
   // acesa dentro deles (NavLink sem `end`).
   // `tambem`: o relatório de etiquetas é aberto da Administração — a aba
   // continua acesa lá dentro.
-  { to: '/administracao', icon: 'config', label: 'Administração', cap: 'configurarSistema', tambem: ['/relatorio-etiquetas', '/relatorio-desperdicio'] },
+  { to: '/administracao', icon: 'config', label: 'Administração', cap: 'configurarSistema', tambem: ['/relatorio-etiquetas', '/relatorio-desperdicio', '/folha-vigilancia'] },
 ];
 
 export default function NavBar({ soEtiquetas = false }) {

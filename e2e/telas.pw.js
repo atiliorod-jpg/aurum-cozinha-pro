@@ -18,7 +18,7 @@ const TELAS_ETIQUETAS = [
   '/administracao', '/administracao/casa', '/administracao/etiqueta', '/administracao/equipe',
   '/administracao/conta', '/ajustes',
   // o desperdício (24/11/2026)
-  '/desperdicio', '/relatorio-desperdicio', '/administracao/desperdicio',
+  '/desperdicio', '/relatorio-desperdicio', '/folha-vigilancia', '/administracao/desperdicio',
 ];
 const TELAS_PRO = [
   '/', '/estoque', '/registrar', '/historico', '/compras', '/entradas', '/saidas', '/producao', '/aparas',
@@ -187,5 +187,27 @@ test('plano Pro: números com vírgula e relatório com nomes, não códigos', a
   await expect(page.locator('main')).toContainText('Unidade Centro');
   await expect(page.locator('main')).not.toContainText('unidade_centro');
   await expect(page.locator('main')).not.toContainText(/V — Vencimento/);
+  expect(erros, erros.join('\n')).toEqual([]);
+});
+
+// 24/12/2026: a folha que se mostra ao fiscal, como sai no papel
+test('plano Etiquetas: a folha para a vigilância leva a etiqueta impressa para o papel', async ({ page }) => {
+  const erros = await entrarNaDemo(page, 'Aurum Etiquetas');
+  await entrarComo(page);
+  await page.getByRole('button', { name: 'Imprimir etiqueta de Frango desfiado' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^Imprimir \d+ etiqueta/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Sim', exact: true }).click();
+  await continuarImprimindo(page);
+  await abrirTela(page, '/administracao');
+  await page.getByRole('link', { name: /^Folha para a vigilância/ }).click();
+  await expect(page.getByRole('heading', { name: 'Folha para a vigilância', level: 1 })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Imprimir ou salvar em PDF' })).toBeVisible();
+  await expect(page.locator('table').first()).toBeHidden();
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByText('Controle de etiquetas e validades')).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'Frango desfiado' }).first()).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Navegação principal' })).toBeHidden();
+  if (process.env.FOTO_DA_FOLHA) await page.pdf({ path: process.env.FOTO_DA_FOLHA, format: 'A4' }).catch(() => {});
+  if (process.env.FOTO_DA_FOLHA) await page.screenshot({ path: `${process.env.FOTO_DA_FOLHA}.png` });
   expect(erros, erros.join('\n')).toEqual([]);
 });

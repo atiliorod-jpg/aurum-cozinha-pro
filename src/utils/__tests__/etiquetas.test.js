@@ -1132,7 +1132,7 @@ describe('plano Etiquetas não abre tela do plano completo', () => {
       // como endereço antigo que leva para lá.
       // `/desperdicio` e `/relatorio-desperdicio` entraram em 24/11/2026: o
       // checklist de desperdício do Magurō, com a mesma base (itens, equipe).
-      ['*', '/', '/admin', '/administracao', '/administracao/:grupo', '/ajustes', '/desperdicio', '/etiquetas', '/impressas', '/itens', '/novidades', '/pagamento', '/relatorio-desperdicio', '/relatorio-etiquetas'].sort(),
+      ['*', '/', '/admin', '/administracao', '/administracao/:grupo', '/ajustes', '/desperdicio', '/etiquetas', '/folha-vigilancia', '/impressas', '/itens', '/novidades', '/pagamento', '/relatorio-desperdicio', '/relatorio-etiquetas'].sort(),
     );
   });
 

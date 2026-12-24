@@ -74,6 +74,10 @@ export default function Administracao() {
       to: '/relatorio-desperdicio', icone: 'perda', titulo: 'Relatório de desperdício',
       desc: 'Por item, grupo e motivo',
     },
+    can('verRelatorioEtiquetas') && {
+      to: '/folha-vigilancia', icone: 'check', titulo: 'Folha para a vigilância',
+      desc: 'Etiquetas e validades, para mostrar ou salvar em PDF',
+    },
     !acesso.soEtiq && can('verFinanceiro') && {
       to: '/financeiro', icone: 'financeiro', titulo: 'Custos e valor do estoque', desc: 'Valor parado, curva ABC, consumo e perdas em R$',
     },

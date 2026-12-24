@@ -21,7 +21,7 @@ export const NOVIDADES = [
       'Prazo em horas e minutos, e métodos de conservação criados por você, como "pista fria".',
       'Sal, açúcar e farinha: ligue "Não vence depois de aberto" no item, e a etiqueta usa a data da embalagem.',
       'Em Planos e pagamento, você vê cada cobrança e avisa ali mesmo que pagou.',
-      'A cópia dos seus dados agora leva também as etiquetas impressas e o desperdício.',
+      'Folha para a vigilância: as etiquetas e validades do período, em Administração, para mostrar ou salvar em PDF.',
     ],
   },
   {

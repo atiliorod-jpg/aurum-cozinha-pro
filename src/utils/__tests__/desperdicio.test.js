@@ -222,7 +222,7 @@ describe('ligado no app (o Etiquetas com o desperdício)', () => {
     expect(ler('../../pages/Desperdicio.jsx')).toMatch(/<TrocaEtiquetaDesperdicio atual="desperdicio" \/>/);
     const barra = ler('../../components/NavBar.jsx');
     expect(barra).toMatch(/\{ to: '\/',\s+icon: 'etiqueta', label: 'Imprimir', tambem: \['\/desperdicio'\] \}/);
-    expect(barra).toMatch(/tambem: \['\/relatorio-etiquetas', '\/relatorio-desperdicio'\]/);
+    expect(barra).toMatch(/tambem: \['\/relatorio-etiquetas', '\/relatorio-desperdicio', '\/folha-vigilancia'\]/);
   });
 
   it('a mesma pessoa vale nas duas telas, e o minuto parado também vale no desperdício', () => {

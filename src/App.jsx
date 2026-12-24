@@ -72,6 +72,7 @@ const Reimprimir = lazy(() => import('./pages/Reimprimir'));
 // o registro de desperdício (24/11/2026, o checklist do Magurō)
 const Desperdicio = lazy(() => import('./pages/Desperdicio'));
 const RelatorioDesperdicio = lazy(() => import('./pages/RelatorioDesperdicio'));
+const FolhaVigilancia = lazy(() => import('./pages/FolhaVigilancia'));
 // Baixa pela etiqueta (M59): só o Pro imprime QR, então só o Pro tem a tela
 const LerEtiquetas = lazy(() => import('./pages/LerEtiquetas'));
 
@@ -416,6 +417,7 @@ function Rotas() {
           <Route path="/impressas"  element={can('verImpressas') ? <Reimprimir /> : <Navigate to="/" replace />} />
           <Route path="/relatorio-etiquetas" element={<ComSenha liberado={can('verRelatorioEtiquetas')} titulo="Relatório de etiquetas"><RelatorioEtiquetas /></ComSenha>} />
           <Route path="/relatorio-desperdicio" element={<ComSenha liberado={can('verRelatorioEtiquetas')} titulo="Relatório de desperdício"><RelatorioDesperdicio /></ComSenha>} />
+          <Route path="/folha-vigilancia" element={<ComSenha liberado={can('verRelatorioEtiquetas')} titulo="Folha para a vigilância"><FolhaVigilancia /></ComSenha>} />
           {/* ⚠️ Estava SEM TRAVA: qualquer pessoa logada — inclusive o
               cozinheiro que entrou por convite — mudava temperatura, tamanho
               de etiqueta, dados do estabelecimento, suporte remoto e
@@ -507,6 +509,7 @@ function Rotas() {
           existe aqui também. O Pro ainda registra perda em Aparas e perdas, e
           ganha a tela do desperdício na reformulação. */}
       <Route path="/relatorio-desperdicio" element={<ComSenha liberado={can('verRelatorioEtiquetas')} titulo="Relatório de desperdício"><RelatorioDesperdicio /></ComSenha>} />
+      <Route path="/folha-vigilancia" element={<ComSenha liberado={can('verRelatorioEtiquetas')} titulo="Folha para a vigilância"><FolhaVigilancia /></ComSenha>} />
       {/* ⚠️ O ETIQUETAS É UM RECORTE DO PRO, e esta tela faltava aqui (15/09):
           reimprimir com as datas originais, totais, apagar a etiqueta que
           contou errado (M44) e a porta do relatório só existiam no plano

@@ -184,6 +184,39 @@ O nome impresso vem do **estoque** (opcional) com queda para o da conta.
 
 ---
 
+## Onde paramos (24/12/2026, tarde) — PACOTE 3 (M71), DECISÕES A–E E A FOLHA DA VIGILÂNCIA
+
+O dono liberou o trabalho na noite de 23 para 24/12. Fora da liberação: gastar dinheiro, texto dos
+Termos, conta em outro serviço, o que não tem volta e a regra **R12** (escolha dele).
+
+**Pacote 3, cobrança (`migration71_regras_de_cobranca.sql`, aplicada em 24/12):**
+- As contas moram em DOIS lugares, e têm de dar o mesmo: `_acesso_com_mais` (banco) e
+  `acessoDepoisDe` (`utils/painel.js`). Mudou um, mude o outro e confira com datas sorteadas.
+- Contrato: um pagamento = uma parcela, e o dia do vencimento é sempre o combinado
+  (`restaurantes.contrato_dia`). Com dias de graça no meio, a parcela paga vale pelo menos meio mês.
+  Dias de graça em conta vencida contam de hoje.
+- Impressora com **Pix próprio** (`pix_proprio`): não entra no Pix do plano. O recibo e o aviso levam
+  o NÚMERO da parcela: repetir o toque não baixa a seguinte.
+- ⚠️ `minhas_impressoras()` é a do app antigo e esconde as de Pix próprio; o app novo chama
+  `minhas_impressoras_todas()`.
+- Pix avisado se resolve ("recebi" ou "não caiu") antes de cobrar saldo, remover ou dispensar. O
+  banco recusa também.
+- Cobrança à parte e parcela da impressora entram no histórico, com a data do Pix.
+- Apagar uma conta guarda o histórico financeiro dela, sem nomes ("Contas apagadas").
+- `scripts/pentest-cobranca.mjs` testa tudo isso no banco de verdade.
+
+**Etiqueta:** "Não vence depois de aberto" (`valeEmbalagem`, na ficha do item): a validade é a da
+embalagem, digitada na hora de imprimir; em branco sai "VER EMBALAGEM". Tirar a validade ou a data de
+preparo da etiqueta agora pergunta antes.
+
+**Cópia dos dados** (`lib/copiaCompleta.js`): leva também etiquetas impressas, desperdício e as
+outras cozinhas, em `soParaLeitura`. "Restaurar" não usa essa parte.
+
+**Folha para a vigilância** (`/folha-vigilancia`, `utils/folhaVigilancia.js`): uma linha por
+etiqueta do período, uma casa por folha, até 92 dias. Imprime ou salva em PDF pelo navegador.
+
+**Janela de imprimir:** cabe sem rolar a partir de 360×690. Em 360×640 já rolava antes disso.
+
 ## Onde paramos (24/12/2026, madrugada) — PACOTE 4: A FILA SEM INTERNET (M70)
 
 O dono liberou, na noite de 23 para 24/12, tudo o que o relatório recomenda e não pede uma
