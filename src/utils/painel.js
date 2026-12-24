@@ -13,8 +13,9 @@
 
 import {
   statusRestaurante, mensalCombinado, descontoDaLinha, PLANOS, precoPlano, parcelaDasImpressoras, impressoraEmPagamento, produtoDe, rotuloRegime, fmtPreco,
+  somarMeses, diasAte, saldoDaImpressora, ADICIONAL_APARELHO, TOLERANCIA_CONTRATO_DIAS,
 } from './assinatura';
-import { fmtDataDoBanco, fmtNum } from './formatters';
+import { fmtDataDoBanco, fmtNum, isoLocal } from './formatters';
 
 // Aviso primeiro: é o único caso em que o CLIENTE está esperando resposta —
 // ele avisou que pagou e está olhando para uma conta que ainda não liberou.
@@ -41,6 +42,11 @@ export const DIAS_TESTE_ACABANDO = 2;
  * nunca sai é uma fila que se aprende a ignorar.
  */
 export const DIAS_CADASTRO_NOVO = 30;
+/**
+ * E por quantos dias a conta vencida fica nela (24/12/2026, regra R13): quem
+ * saiu em março ainda era "coisa para hoje" em dezembro. Continua no placar.
+ */
+export const DIAS_VENCIDO_NA_FILA = 30;
 
 /**
  * As situações do placar: a chave do filtro e o rótulo. O selo do filtro ligado
@@ -94,8 +100,13 @@ export function resumoDoFeedback(f) {
  *
  * Devolve `[{ r, tipo, quando }]` ordenado por urgência e, dentro de cada
  * tipo, do mais antigo para o mais novo — quem esperou mais aparece primeiro.
+ *
+ * ⚠️ CADA PIX AVISADO É UMA LINHA (24/12/2026, regra R8). O aviso era um campo
+ * só na conta: quem pagava a visita e a mensalidade no mesmo dia deixava aqui
+ * só o último. `avulsas` e `impressoras` são os mapas por conta; a linha vem com
+ * `cobranca: { id, de, texto, valor, quem }`, e `de` diz em que lista ela está.
  */
-export function filaDoPainel(restaurantes, agora = Date.now(), feedbacks = []) {
+export function filaDoPainel(restaurantes, agora = Date.now(), feedbacks = [], { avulsas = {}, impressoras = {} } = {}) {
   const itens = [];
 
   // ⚠️ FEEDBACK ENTRA NA FILA (G5). O painel já contava feedback aberto num
@@ -131,6 +142,14 @@ export function filaDoPainel(restaurantes, agora = Date.now(), feedbacks = []) {
     if (r.aviso_pagamento_em) {
       itens.push({ r, tipo: 'aviso', quando: new Date(r.aviso_pagamento_em).getTime() });
     }
+    for (const a of avulsas[r.id] || []) {
+      if (a.avisado_em) itens.push({ r, tipo: 'aviso', quando: new Date(a.avisado_em).getTime(),
+        cobranca: { id: a.id, de: 'avulsas', texto: a.descricao, valor: Number(a.valor) || 0, quem: a.avisado_por || '' } });
+    }
+    for (const i of impressoras[r.id] || []) {
+      if (i.avisado_em && i.pix_proprio && impressoraEmPagamento(i)) itens.push({ r, tipo: 'aviso', quando: new Date(i.avisado_em).getTime(),
+        cobranca: { id: i.id, de: 'impressoras', texto: `impressora, parcela ${(Number(i.parcelas_pagas) || 0) + 1} de ${i.parcelas}`, valor: Number(i.valor_parcela) || 0, quem: i.avisado_por || '' } });
+    }
     for (const a of r.aparelhos || []) {
       if (a?.pedido_em) itens.push({ r, tipo: 'aparelho', quando: new Date(a.pedido_em).getTime(), aparelho: a });
     }
@@ -153,7 +172,8 @@ export function filaDoPainel(restaurantes, agora = Date.now(), feedbacks = []) {
     if (st.tipo === 'vencido') {
       // a última data que valeu: o teste de quem nunca assinou também vence
       const datas = [r.assinatura_ate, r.teste_ate, r.cortesia_ate].filter(Boolean).map(d => new Date(d).getTime());
-      itens.push({ r, tipo: 'vencido', quando: datas.length ? Math.max(...datas) : new Date(r.created_at || 0).getTime() });
+      const quando = datas.length ? Math.max(...datas) : new Date(r.created_at || 0).getTime();
+      if (agora - quando <= DIAS_VENCIDO_NA_FILA * 86400000) itens.push({ r, tipo: 'vencido', quando });
     }
   }
   return itens.sort((a, b) => ORDEM[a.tipo] - ORDEM[b.tipo] || a.quando - b.quando);
@@ -212,22 +232,114 @@ export function cobrancaDaConta(r, { encargo, impressoras, planoId, incluiEncarg
   const avisado = r?.aviso_pagamento_em ? planoDoAviso(r) : null;
   const quando = avisado ? new Date(r.aviso_pagamento_em).getTime() : Date.now();
   const depoisDoAviso = (carimbo) => !!avisado && !!carimbo && new Date(carimbo).getTime() > quando;
-  const daImpressora = parcelaDasImpressoras(impressoras);
+  const contrato = temContrato(r);
+  const daImpressora = parcelaDasImpressoras(impressoras, Date.now(), { contrato });
   // sem contrato, a impressora em pagamento TRAVA o plano na forma dela: aviso
   // de outro plano só pode ser de antes da venda
   const impressoraDepois = !!avisado && daImpressora.total > 0
-    && ((!temContrato(r) && daImpressora.forma !== avisado.id)
-      || !parcelaDasImpressoras(impressoras, quando).total
-      || (impressoras || []).filter(impressoraEmPagamento).every(i => depoisDoAviso(i.criada_em)));
+    && ((!contrato && daImpressora.forma !== avisado.id)
+      || !parcelaDasImpressoras(impressoras, quando, { contrato }).total
+      || (impressoras || []).filter(i => impressoraEmPagamento(i) && !i.pix_proprio).every(i => depoisDoAviso(i.criada_em)));
   const id = planoId || (impressoraDepois ? avisado.id : daImpressora.forma) || planoDoAviso(r)?.id;
   const planos = planosDaConta(r);
   const plano = planos.find(p => p.id === id) || planos[0];
   const comEncargo = !!encargo && (incluiEncargo ?? !depoisDoAviso(encargo.lancado_em));
   const comImpressora = daImpressora.total > 0 && (incluiImpressora ?? !impressoraDepois);
-  const base = temContrato(r) ? Number(r.parcela_contrato)
+  const base = contrato ? Number(r.parcela_contrato)
     : precoPlano(plano, r?.produto, r?.aparelhos_extras, descontoDaLinha(r), quando);
   const valor = base + (comEncargo ? Number(encargo.valor) || 0 : 0) + (comImpressora ? daImpressora.total : 0);
-  return { plano, valor: Math.round(valor * 100) / 100, incluiEncargo: comEncargo, incluiImpressora: comImpressora };
+  return {
+    plano, valor: Math.round(valor * 100) / 100, incluiEncargo: comEncargo, incluiImpressora: comImpressora,
+    // as impressoras que vieram NESTE Pix: só elas avançam uma parcela
+    parcelas: comImpressora ? daImpressora.linhas.map(l => l.id) : [], quando,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────
+//  Até quando a conta vai (24/12/2026, regras R3 e R4)
+// ─────────────────────────────────────────────────────────────────────
+
+const somarDias = (iso, n) => { const [a, m, d] = iso.split('-').map(Number); return isoLocal(new Date(a, m - 1, d + n)); };
+/** O primeiro "dia do contrato" DEPOIS de uma data (dia 31 em mês curto = o último). */
+export function proximoDiaDoContrato(de, dia) {
+  const doMes = somarMeses(de, 0, dia);
+  return doMes > de ? doMes : somarMeses(`${de.slice(0, 7)}-01`, 1, dia);
+}
+
+/**
+ * Até quando a conta vai com mais `dias`: { ate: 'AAAA-MM-DD', puladas, dia }.
+ *
+ * ⚠️ PARIDADE com _acesso_com_mais() (M71): quem grava é o banco, e esta é a
+ * data que o painel mostra ANTES de confirmar. Os mesmos exemplos estão nas
+ * provas da migração e no teste daqui.
+ *
+ * • Sem contrato: soma a partir do que ainda vale. O teste e a cortesia com data
+ *   contam — quem pagava no teste perdia os dias que faltavam.
+ * • Contrato, em 30, 60, 90…: conta em meses, no dia combinado. A parcela do dia
+ *   10 paga no dia 19 vence de novo no dia 10.
+ * • `puladas`: parcelas que continuam em aberto. Quem ficou meses sem pagar e
+ *   paga UMA volta a ter acesso, então a data pula as que já passaram.
+ */
+export function acessoDepoisDe(r, dias, { pagou = true, agora = Date.now() } = {}) {
+  const ms = (v) => (v ? new Date(v).getTime() : 0);
+  const valendo = (v) => (ms(v) > agora ? ms(v) : 0);
+  const pagante = (r?.regime || 'pagante') === 'pagante';
+  const base = Math.max(ms(r?.assinatura_ate), valendo(r?.teste_ate), pagante ? 0 : valendo(r?.cortesia_ate));
+  if (!temContrato(r) || !pagante || dias % 30 !== 0) {
+    return { ate: isoLocal(new Date(Math.max(base, agora) + dias * 86400000)), puladas: [], dia: r?.contrato_dia ?? null };
+  }
+  const hoje = isoLocal(new Date(agora));
+  let ate = isoLocal(new Date(r.contrato_dia && base ? base : Math.max(base, agora)));
+  const dia = Number(r.contrato_dia) || Number(ate.slice(8));
+  for (let i = 0; i < dias / 30; i++) ate = proximoDiaDoContrato(ate, dia);
+  const puladas = [];
+  while (somarDias(ate, pagou ? TOLERANCIA_CONTRATO_DIAS : -1) < hoje) { puladas.push(ate); ate = proximoDiaDoContrato(ate, dia); }
+  return { ate, puladas, dia };
+}
+
+/**
+ * O que falta cobrar do aparelho a mais posto no MEIO de um plano já pago
+ * (regra R2): { meses, valor, desconto } ou null.
+ *
+ * O Pix que libera o aparelho é o 1º mês. No mensal o resto vem na próxima
+ * cobrança; quem pagou o ano só ia pagar o 2º mês no ano seguinte, e os do meio
+ * ninguém cobrava. `pagamentos` são os da conta: o desconto é o do último plano
+ * pago (Termos: os mesmos descontos do semestral e do anual).
+ */
+export function faltaDoAparelho(r, pagamentos, { primeiroPago = true, agora = Date.now() } = {}) {
+  if (temContrato(r) || (r?.regime || 'pagante') !== 'pagante') return null;
+  const dias = r?.assinatura_ate ? diasAte(r.assinatura_ate, agora) : 0;
+  if (dias < 60) return null; // a próxima cobrança já vem com ele
+  const meses = Math.floor((dias - (primeiroPago ? 30 : 0)) / 30);
+  const dePlano = (pagamentos || []).filter(p => Number(p.dias) > 0 && PLANOS.some(x => x.id === p.plano));
+  const ultimo = dePlano.sort((a, b) => String(b.pago_em).localeCompare(String(a.pago_em)))[0];
+  const desconto = PLANOS.find(p => p.id === ultimo?.plano)?.desconto || 0;
+  return { meses, desconto, valor: Math.round(meses * ADICIONAL_APARELHO * (1 - desconto) * 100) / 100 };
+}
+
+/**
+ * O que a conta ainda deve, para avisar antes de apagá-la (regra R7):
+ * { total, linhas: [{ texto, valor }] }.
+ */
+export function dividaDaConta({ encargo, avulsas, impressoras } = {}) {
+  const linhas = [
+    ...(avulsas || []).map(a => ({ texto: a.descricao, valor: Number(a.valor) || 0 })),
+    ...(impressoras || []).map(i => ({ texto: 'saldo da impressora', valor: saldoDaImpressora(i) })),
+    ...(encargo ? [{ texto: 'juros de atraso', valor: Number(encargo.valor) || 0 }] : []),
+  ].filter(l => l.valor > 0);
+  return { linhas, total: Math.round(linhas.reduce((s, l) => s + l.valor, 0) * 100) / 100 };
+}
+
+/** O resumo do histórico guardado de uma conta apagada: { recebido, quantos, deve }. */
+export function resumoDoFinanceiro(f) {
+  const pagos = f?.pagamentos || [];
+  const aberto = (x) => !x.quitado_em && !x.dispensado_em;
+  const { total } = dividaDaConta({
+    avulsas: (f?.cobrancas || []).filter(aberto), impressoras: f?.impressoras,
+    encargo: { valor: (f?.encargos || []).filter(aberto).reduce((s, e) => s + (Number(e.valor) || 0), 0) },
+  });
+  const recebido = pagos.reduce((s, p) => s + (Number(p.valor) || 0) + (Number(p.valor_extras) || 0), 0);
+  return { quantos: pagos.length, recebido: Math.round(recebido * 100) / 100, deve: total };
 }
 
 /**
@@ -341,12 +453,13 @@ const VERBOS = { INSERT: 'Lançou', UPDATE: 'Mudou', DELETE: 'Apagou', COPIA: 'B
 const CAMPOS = {
   assinatura_ate: 'assinatura até', teste_ate: 'teste até', cortesia_ate: 'cortesia até', regime: 'cobrança', regime_motivo: 'motivo',
   produto: 'plano', produto_teste: 'plano emprestado', produto_teste_ate: 'emprestado até', bloqueado: 'suspensa', ativo: 'ativa',
-  parcela_contrato: 'parcela do contrato', desconto_tipo: 'tipo do desconto', desconto_valor: 'desconto', desconto_ate: 'desconto até',
+  parcela_contrato: 'parcela do contrato', contrato_dia: 'dia do vencimento', desconto_tipo: 'tipo do desconto', desconto_valor: 'desconto', desconto_ate: 'desconto até',
   desconto_motivo: 'motivo do desconto', aparelhos_extras: 'aparelhos a mais', max_usuarios: 'limite de logins',
   aviso_pagamento_em: 'aviso de pagamento', aviso_pagamento_plano: 'plano avisado', aviso_pagamento_nome: 'quem pagou',
   nome: 'nome', cnpj: 'CNPJ', whatsapp: 'WhatsApp', cidade: 'cidade', uf: 'UF', apelido: 'apelido', email: 'e-mail',
   forma: 'forma de pagamento', parcelas: 'parcelas', parcelas_pagas: 'parcelas pagas', valor_parcela: 'valor da parcela',
   inicio: 'início', observacao: 'observação', saldo_cobrado_em: 'saldo cobrado em', removida_em: 'removida em',
+  pix_proprio: 'Pix próprio', avisado_em: 'aviso de pagamento', avisado_por: 'quem pagou',
   dados: 'conteúdo', versao: 'versão', encargo: 'juros',
 };
 // carimbo de quem gravou: repete a linha de cima

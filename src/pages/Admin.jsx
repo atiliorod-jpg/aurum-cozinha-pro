@@ -6,12 +6,13 @@ import { useUI } from '../store/UIContext';
 import { supabase } from '../lib/supabase';
 import { buscarTodas } from '../lib/paginar';
 import ErrosDosAparelhos from '../components/ErrosDosAparelhos';
-import { statusRestaurante, diasAte, produtoDe, precoPlano, planoPorId, rotuloRegime, fmtPreco, mensalComAparelhos, mensalCombinado, ADICIONAL_APARELHO, aparelhosInclusos, descontoDaLinha, descontoAtivo, rotuloDesconto, IMPRESSORA_PARCELADA, parcelaDasImpressoras, impressoraEmPagamento, saldoDaImpressora } from '../utils/assinatura';
+import ContasApagadas from '../components/ContasApagadas';
+import { statusRestaurante, diasAte, produtoDe, precoPlano, planoPorId, rotuloRegime, fmtPreco, mensalComAparelhos, mensalCombinado, ADICIONAL_APARELHO, aparelhosInclusos, descontoDaLinha, descontoAtivo, rotuloDesconto, IMPRESSORA_PARCELADA, parcelaDasImpressoras, impressoraEmPagamento, saldoDaImpressora, formaTravada, vencimentoDaParcela, mesesComDesconto } from '../utils/assinatura';
 import { quandoFoiVisto } from '../lib/aparelhos';
 import { calcularEncargo } from '../utils/encargos';
 import {
   filaDoPainel, numerosDoPainel, passaNoFiltro, situacaoPresenca, contasEmUso, planosDaConta, cobrancaDaConta, avisoDaConta, mesDaConta,
-  SITUACOES, abaDoFeedback, resumoDoFeedback, linhaDoRegistro,
+  SITUACOES, abaDoFeedback, resumoDoFeedback, linhaDoRegistro, acessoDepoisDe, faltaDoAparelho, dividaDaConta,
 } from '../utils/painel';
 import { lerDinheiro } from '../utils/dinheiro';
 import { temCaixaDeEntrada } from '../utils/contas';
@@ -99,7 +100,9 @@ const dataHoraOuNunca = (iso) => iso ? dataHoraBR(iso) : 'nunca';
 // chamado durante o render, e com razão — resultado que muda a cada desenho
 // faz a tela discordar de si mesma. Aqui elas só rodam em clique ou dentro de
 // um `useMemo` com dependência declarada.
-const daquiADias = (n) => new Date(Date.now() + n * 86400000).toISOString();
+// ⚠️ FIM DO DIA (24/12/2026): "10 dias" de teste acabavam às 15h do 10º, no
+// meio do serviço. O banco arredonda igual (M71).
+const daquiADias = (n) => { const d = new Date(); d.setDate(d.getDate() + n); d.setHours(23, 59, 59, 0); return d.toISOString(); };
 // Aparelhos a mais PAGOS da conta (M64, 24/11/2026): R$ 20 cada, por mês.
 // (Substituiu as unidades extras da M46: "outro CNPJ" saiu do app.)
 const extrasDe = (r) => Math.max(0, Number(r?.aparelhos_extras) || 0);
@@ -118,7 +121,10 @@ const fotoDaConta = (r) => ({ aviso_pagamento_em: r.aviso_pagamento_em, assinatu
 // Quantas vezes o cliente falou neste recado: se aumentou, ele escreveu de novo
 const falasDoCliente = (fb) => (Array.isArray(fb?.mensagens) ? fb.mensagens.filter(m => m?.de !== 'aurum').length : 0);
 
-const COLUNAS_DO_PAINEL = 'id, nome, created_at, assinatura_ate, max_usuarios, bloqueado, aviso_pagamento_em, aviso_pagamento_plano, aviso_pagamento_nome, produto, cnpj, whatsapp, cidade, uf, teste_ate, produto_teste, produto_teste_ate, regime, cortesia_ate, parcela_contrato, desconto_tipo, desconto_valor, desconto_ate, aparelhos_extras';
+const COLUNAS_DO_PAINEL = 'id, nome, created_at, assinatura_ate, max_usuarios, bloqueado, aviso_pagamento_em, aviso_pagamento_plano, aviso_pagamento_nome, produto, cnpj, whatsapp, cidade, uf, teste_ate, produto_teste, produto_teste_ate, regime, cortesia_ate, parcela_contrato, contrato_dia, desconto_tipo, desconto_valor, desconto_ate, aparelhos_extras';
+// Como o histórico chama o que não é plano (o banco grava a palavra curta)
+const NOMES_DO_PAGAMENTO = { avulsa: 'cobrança à parte', impressora: 'impressora', aparelho: 'aparelho a mais' };
+const listaE = (itens) => (itens.length < 2 ? itens.join('') : `${itens.slice(0, -1).join(', ')} e ${itens[itens.length - 1]}`);
 const agrupar = (linhas) => {
   const por = {};
   (linhas || []).forEach(l => { (por[l.restaurante_id] ||= []).push(l); });
@@ -215,6 +221,7 @@ export default function Admin() {
   const [impressoras, setImpressoras] = useState({});
   const [impForm, setImpForm] = useState(null);          // { restId, forma, parcelas, valor, inicio, unidade, obs }
   const [impCorrige, setImpCorrige] = useState(null);    // { id, pagas }
+  const [apagadas, setApagadas] = useState(0);           // conta apagada agora: a lista delas relê
   // Presença (M58): { [restauranteId]: { agora, quem, ultimo } } e o filtro "em uso agora"
   const [presenca, setPresenca] = useState({});
   const [soEmUso, setSoEmUso] = useState(false);
@@ -401,11 +408,11 @@ export default function Admin() {
   // perguntas prometiam acesso a quem continuava na tela de conta suspensa.
   const avisoDeSuspensa = (r) => (r.bloqueado ? '\n\nA conta está SUSPENSA e continua assim. Para ela voltar a usar, reative depois.' : '');
   const liberarDias = async (r, dias) => {
+    const { ate } = acessoDepoisDe(r, dias, { pagou: false });
     const ok = await confirm({
       titulo: 'Liberar dias de cortesia',
-      mensagem: `Liberar ${plural(dias, 'dia', 'dias')} para "${r.nome}"?\n\nNenhum pagamento é registrado. Se o cliente pagou, use "Registrar pagamento".`
+      mensagem: `Liberar ${plural(dias, 'dia', 'dias')} para "${r.nome}"?\n\nA assinatura vai até ${dataBR(ate)}, sem perder os dias que ele já tem.\n\nNenhum pagamento é registrado. Se o cliente pagou, use "Registrar pagamento".`
         + (r.aviso_pagamento_em ? '\n\nEle avisou que pagou, e esse aviso sai da fila.' : '')
-        + '\n\nA assinatura soma a partir do vencimento atual (renova sem perder dias).'
         + avisoDeSuspensa(r),
       confirmar: `Liberar ${plural(dias, 'dia', 'dias')}`,
     });
@@ -434,7 +441,7 @@ export default function Admin() {
       mensagem: ate
         ? `A assinatura de "${r.nome}" passa a valer até ${dataBR(ate)}.
 
-Isto SUBSTITUI a data atual (${r.assinatura_ate ? dataBR(r.assinatura_ate) : 'sem data'}) — não soma dias.`
+Isto SUBSTITUI a data atual (${r.assinatura_ate ? dataBR(r.assinatura_ate) : 'sem data'}) — não soma dias.${Number(r.parcela_contrato) > 0 ? `\n\nE a parcela do contrato passa a vencer todo dia ${Number(valor.slice(8))}.` : ''}`
         : `"${r.nome}" fica SEM data de assinatura.
 
 Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
@@ -444,7 +451,7 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
     if (!ok) return;
     const { data, error } = await supabase.rpc('definir_assinatura', { p_restaurante: r.id, p_ate: ate });
     if (error) { toast('Erro ao alterar: ' + error.message, 'erro'); return; }
-    setRestaurantes(prev => prev.map(x => x.id === r.id ? { ...x, assinatura_ate: data } : x));
+    setRestaurantes(prev => prev.map(x => x.id === r.id ? { ...x, assinatura_ate: data, contrato_dia: Number(x.parcela_contrato) > 0 && valor ? Number(valor.slice(8)) : null } : x));
     // ⚠️ apaga o digitado, não grava '' (22/12/2026): vazio, o campo escondia a
     // data nova, e "Gravar data" de novo perguntava se era para TIRAR a assinatura
     setVencCustom(p => { const n = { ...p }; delete n[r.id]; return n; });
@@ -499,6 +506,7 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       incluiEncargo: c.incluiEncargo,
       incluiImpressora: c.incluiImpressora,
       obs: v?.id === r.id ? v.obs : '',
+      pagoEm: v?.id === r.id ? v.pagoEm : hoje(),
       visto: fotoDaConta(r),      // a conta como estava ao abrir (ver contaMudou)
       sugerido: fmtPreco(c.valor),
     }));
@@ -541,6 +549,17 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
     const { valor, erro: valorErrado } = lerDinheiro(c.valor, 'o valor recebido');
     if (valorErrado) { toast(valorErrado, 'aviso'); return; }
     const dias = parseInt(c.dias, 10) || 0;
+    if (c.pagoEm > hoje()) { toast('A data do Pix está no futuro. Confira.', 'aviso'); return; }
+    // ⚠️ A DATA QUE O BANCO VAI GRAVAR, ANTES DE GRAVAR (24/12/2026, regras R3 e
+    // R4). A parcela do contrato mantém o dia combinado, e quem paga no teste
+    // não perde os dias que faltavam: "mais 30 dias" já não dizia qual era.
+    const contrato = Number(r.parcela_contrato) > 0 && (r.regime || 'pagante') === 'pagante';
+    const depois = dias > 0 ? acessoDepoisDe(r, dias) : null;
+    // depois de registrar, a parcela deixa de estar atrasada e os juros dela
+    // não podem mais ser lançados
+    const semJuros = contrato && depois && !encargos[r.id] ? calcularEncargo(r.parcela_contrato, r.assinatura_ate) : null;
+    // só as impressoras que vieram NESTE Pix avançam
+    const parcelas = c.incluiImpressora ? cobrancaDe(r, { planoId: c.plano, incluiImpressora: true }).parcelas : [];
     // ⚠️ OS APARELHOS A MAIS (M64) JÁ ESTÃO NO VALOR — é a conta do QR do
     // cliente. O número deles vai junto só para o histórico dizer quantos.
     // (Os campos de contas a mais saíram com as contas da equipe, 24/11/2026.)
@@ -550,7 +569,11 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
       titulo: 'Registrar pagamento',
       mensagem: `${r.nome}\n\nRecebido: ${brlAdmin(valor + valorExtras)}`
         + (c.incluiImpressora ? '\nInclui a parcela da impressora.' : '')
-        + (dias > 0 ? `\n${r.bloqueado ? 'Assinatura' : 'Acesso liberado'} por mais ${plural(dias, 'dia', 'dias')}.` : '\nSem alterar a data de acesso.')
+        + (!depois ? '\nSem alterar a data de acesso.'
+          : contrato && dias % 30 === 0 ? `\nA próxima parcela vence em ${dataBR(depois.ate)}.`
+          : `\n${r.bloqueado ? 'Assinatura' : 'Acesso'} até ${dataBR(depois.ate)} (mais ${plural(dias, 'dia', 'dias')}).`)
+        + (depois?.puladas.length ? `\n\nEste pagamento cobre ${plural(dias / 30, 'parcela', 'parcelas')}. ${depois.puladas.length > 1 ? 'Continuam em aberto as' : 'Continua em aberto a'} de ${listaE(depois.puladas.map(dataBR))}: se ele vai pagar, lance como cobrança à parte.` : '')
+        + (semJuros ? `\n\nA parcela está com ${plural(semJuros.dias, 'dia', 'dias')} de atraso, e os juros de ${brlAdmin(semJuros.total)} não foram lançados. Depois de registrar não dá mais: para cobrar na próxima, cancele e lance antes, em Contrato.` : '')
         // o registro apaga o aviso, qualquer que ele seja: é um campo só
         + (r.aviso_pagamento_em && avisoDe(r).aParte ? `\n\nO aviso deste cliente é de "${avisoDe(r).texto}", e ele sai da fila. A cobrança à parte continua aberta.` : '')
         + avisoDeSuspensa(r)
@@ -564,9 +587,8 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
         p_restaurante: r.id, p_valor: valor, p_dias: dias, p_plano: c.plano,
         p_meio: 'pix', p_contas_extras: extras, p_valor_extras: valorExtras,
         p_observacao: c.obs || null,
-        // ⚠️ O DIA DAQUI: em branco, o banco usa o dele (UTC), e o Pix das 22h
-        // do dia 31 entrava no mês seguinte.
-        p_pago_em: hoje(),
+        // o dia em que o Pix caiu: o de sábado, registrado na segunda, é de sábado
+        p_pago_em: c.pagoEm || hoje(),
       });
       if (error) {
         // ⚠️ SEM RESPOSTA NÃO É "NÃO GRAVOU": pode ter gravado e a volta se
@@ -577,7 +599,7 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
         return undefined;
       }
       setRestaurantes(prev => prev.map(x => x.id === r.id
-        ? { ...x, assinatura_ate: data, aviso_pagamento_em: null, aviso_pagamento_plano: null, aviso_pagamento_nome: null }
+        ? { ...x, assinatura_ate: data, contrato_dia: depois ? depois.dia : x.contrato_dia, aviso_pagamento_em: null, aviso_pagamento_plano: null, aviso_pagamento_nome: null }
         : x));
       // Encargo de atraso (M45): dado como pago junto, SÓ se a caixa dizia que
       // este pagamento o incluía. Quem pagou só a parcela continua devendo.
@@ -586,12 +608,13 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
         if (eEnc) toast('Pagamento registrado, mas o encargo não foi baixado: ' + eEnc.message, 'aviso');
         else setEncargos(prev => { const n = { ...prev }; delete n[r.id]; return n; });
       }
-      // Impressora parcelada (M60): avança uma parcela de cada impressora em
-      // pagamento, SÓ se a caixa dizia que este pagamento a incluía.
-      if (c.incluiImpressora && parcelaDasImpressoras(impressoras[r.id]).total > 0) {
-        const { error: eImp } = await supabase.rpc('pagar_parcela_impressora', { p_restaurante: r.id });
+      // Impressora parcelada (M60): avança uma parcela das que vieram no Pix, SÓ
+      // se a caixa dizia que este pagamento a incluía. ⚠️ Com a lista (M71): sem
+      // ela, a impressora combinada para março avançava no Pix de dezembro.
+      if (parcelas.length) {
+        const { error: eImp } = await supabase.rpc('pagar_parcela_impressora', { p_restaurante: r.id, p_ids: parcelas });
         if (eImp) toast('Pagamento registrado, mas a parcela da impressora não avançou: ' + eImp.message + ' Corrija na seção Impressoras.', 'aviso', { duracao: 8000 });
-        else setImpressoras(prev => ({ ...prev, [r.id]: (prev[r.id] || []).map(i => (impressoraEmPagamento(i) ? { ...i, parcelas_pagas: i.parcelas_pagas + 1 } : i)) }));
+        else setImpressoras(prev => ({ ...prev, [r.id]: (prev[r.id] || []).map(i => (parcelas.includes(i.id) ? { ...i, parcelas_pagas: i.parcelas_pagas + 1 } : i)) }));
       }
       setCobrando(null);
       if (pagamentos?.id === r.id) carregarPagamentos(r);
@@ -622,11 +645,13 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
     const avisoAparelhos = v !== null && extras > 0
       ? `\n\nA conta paga ${plural(extras, 'aparelho', 'aparelhos')} a mais: com eles, o mês fica em R$ ${fmtPreco(mensalComAparelhos(r.produto, extras))}. A parcela é o que o cliente paga — confira se ela inclui os aparelhos.`
       : '';
+    // o dia do vencimento: o que já vale, ou o do 1º pagamento (M71)
+    const dia = r.contrato_dia || (aindaVale(r.assinatura_ate) ? Number(diaDoBanco(r.assinatura_ate).slice(8)) : null);
     const ok = await confirm({
       titulo: v === null ? 'Encerrar contrato' : (r.parcela_contrato ? 'Alterar parcela do contrato' : 'Registrar contrato parcelado'),
       mensagem: v === null
         ? `Encerrar o contrato de "${r.nome}"?\n\nEle deixa de ter os 10 dias de tolerância e os juros de atraso. Faça isso quando o contrato terminar ou for rescindido.`
-        : `"${r.nome}" — parcela de R$ ${fmtPreco(v)} por mês.\n\nCom isso: 10 dias de tolerância antes de suspender o acesso (cláusula 7ª) e juros de atraso calculados sobre esta parcela (cláusula 6ª).${avisoAparelhos}`,
+        : `"${r.nome}" — parcela de R$ ${fmtPreco(v)} por mês, ${dia ? `todo dia ${dia}` : 'no dia em que ele fizer o 1º pagamento'}. Para combinar outro dia, use "Vencimento exato".\n\nCom isso: 10 dias de tolerância antes de suspender o acesso (cláusula 7ª) e juros de atraso calculados sobre esta parcela (cláusula 6ª).${avisoAparelhos}`,
       confirmar: v === null ? 'Encerrar' : 'Salvar',
       perigo: v === null,
     });
@@ -634,7 +659,7 @@ Se não houver teste nem cortesia em dia, a conta perde o acesso na hora.`,
     await umaPorVez('parcela', async () => {
       const { error } = await supabase.rpc('definir_parcela_contrato', { p_restaurante: r.id, p_valor: v });
       if (error) { toast('Não salvou: ' + error.message, 'erro'); return; }
-      setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x, parcela_contrato: v } : x)));
+      setRestaurantes(prev => prev.map(x => (x.id === r.id ? { ...x, parcela_contrato: v, contrato_dia: v === null ? null : dia } : x)));
       recalcularCobranca({ ...r, parcela_contrato: v });
       setParcelaEdit(null);
       toast(v === null ? 'Contrato encerrado.' : `Contrato registrado: parcela de R$ ${fmtPreco(v)}.`, 'sucesso');
@@ -738,7 +763,29 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
       return 'sim';
     });
     if (feito === 'mudou') await atualizar();
-    if (feito === 'sim') await oferecerAjusteParcela(r, ADICIONAL_APARELHO, 'somando o aparelho a mais');
+    if (feito === 'sim') {
+      await oferecerAjusteParcela(r, ADICIONAL_APARELHO, 'somando o aparelho a mais');
+      await oferecerMesesDoAparelho(r, true);
+    }
+  };
+  // ⚠️ APARELHO NO MEIO DE UM PLANO JÁ PAGO (24/12/2026, regra R2). O Pix que
+  // libera é o 1º mês; no mensal o resto vem na próxima cobrança. Quem pagou o
+  // ano só ia pagar o 2º mês no ano seguinte: onze meses que ninguém cobrava.
+  // O painel faz a conta e OFERECE; quem decide é a Aurum.
+  const oferecerMesesDoAparelho = async (r, primeiroPago) => {
+    if (!faltaDoAparelho(r, [], { primeiroPago })) return;
+    const { data, error } = await supabase.rpc('pagamentos_do_restaurante', { p_restaurante: r.id });
+    if (error) {
+      toast(`Não li os pagamentos de ${r.nome}. O plano está pago até ${dataBR(r.assinatura_ate)}: veja se falta cobrar o aparelho até lá.`, 'aviso', { duracao: 9000 });
+      return;
+    }
+    const falta = faltaDoAparelho(r, data, { primeiroPago });
+    const ok = await confirm({
+      titulo: 'Cobrar o aparelho até o fim do plano?',
+      mensagem: `O plano de "${r.nome}" está pago até ${dataBR(r.assinatura_ate)}, e até lá nenhum Pix inclui este aparelho.\n\n${plural(falta.meses, 'mês', 'meses')} × ${brlAdmin(ADICIONAL_APARELHO)}${falta.desconto ? `, com os ${Math.round(falta.desconto * 100)}% do plano dele` : ''}: ${brlAdmin(falta.valor)}.\n\nLançar como cobrança à parte? O cliente vê na hora, com o Pix.`,
+      confirmar: 'Lançar', cancelar: 'Agora não',
+    });
+    if (ok) await gravarAvulsa(r, `Aparelho a mais: ${plural(falta.meses, 'mês', 'meses')}, até ${dataBR(r.assinatura_ate)}`, falta.valor);
   };
   const dispensarAparelho = async (r, a) => {
     const ok = await confirm({
@@ -782,10 +829,20 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
       toast(`${r.nome}: ${plural(n, 'aparelho', 'aparelhos')} a mais.`, 'sucesso');
       return true;
     });
-    if (feito) await oferecerAjusteParcela(r, (n - extrasDe(r)) * ADICIONAL_APARELHO, n > extrasDe(r) ? 'somando o aparelho a mais' : 'tirando o aparelho a mais');
+    if (feito) {
+      await oferecerAjusteParcela(r, (n - extrasDe(r)) * ADICIONAL_APARELHO, n > extrasDe(r) ? 'somando o aparelho a mais' : 'tirando o aparelho a mais');
+      if (n > extrasDe(r)) await oferecerMesesDoAparelho(r, false);
+    }
   };
 
   // ── Desconto combinado e cobrança à parte (M54) ─────────────────
+  const gravarAvulsa = (r, descricao, valor) => umaPorVez('avulsa', async () => {
+    const { data, error } = await supabase.rpc('lancar_cobranca_avulsa', { p_restaurante: r.id, p_descricao: descricao, p_valor: valor });
+    if (error || !data) { toast('Não lançou: ' + (error?.message || 'sem resposta'), 'erro'); return false; }
+    setAvulsas(prev => ({ ...prev, [r.id]: [...(prev[r.id] || []), data] }));
+    toast('Cobrança à parte lançada: o cliente vê em Planos e pagamento, com o Pix.', 'sucesso');
+    return true;
+  });
   const lancarAvulsa = async (r) => {
     const f = avulsaForm;
     const descricao = (f?.descricao || '').trim();
@@ -800,13 +857,24 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
       confirmar: 'Lançar',
     });
     if (!ok) return;
-    await umaPorVez('avulsa', async () => {
-      const { data, error } = await supabase.rpc('lancar_cobranca_avulsa', { p_restaurante: r.id, p_descricao: descricao, p_valor: valor });
-      if (error || !data) { toast('Não lançou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
-      setAvulsas(prev => ({ ...prev, [r.id]: [...(prev[r.id] || []), data] }));
-      setAvulsaForm(null);
-      toast('Cobrança à parte lançada: o cliente vê em Planos e pagamento, com o Pix.', 'sucesso');
+    if (await gravarAvulsa(r, descricao, valor)) setAvulsaForm(null);
+  };
+
+  // O Pix avisado não caiu (M71): o aviso sai da fila, e a cobrança (ou a
+  // parcela da impressora) volta a aparecer em aberto para o cliente.
+  const pixNaoCaiu = async (r, id, texto, por) => {
+    const ok = await confirm({
+      titulo: 'O Pix não caiu?',
+      mensagem: `${r.nome}${por ? ` (${por})` : ''} avisou que pagou: ${texto}.\n\nO aviso sai da fila, e a cobrança volta a aparecer em aberto para ele.`,
+      confirmar: 'Não caiu',
     });
+    if (!ok) return;
+    const { error } = await supabase.rpc('limpar_aviso_a_parte', { p_id: id });
+    if (error) { toast('Erro: ' + error.message, 'erro'); return; }
+    const semAviso = (lista) => ({ ...lista, [r.id]: (lista[r.id] || []).map(x => (x.id === id ? { ...x, avisado_em: null, avisado_por: null } : x)) });
+    setAvulsas(semAviso);
+    setImpressoras(semAviso);
+    toast('Aviso dispensado.', 'sucesso');
   };
 
   // ⚠️ O "recebi" da cobrança à parte não apaga o aviso no banco (só o registro
@@ -839,7 +907,8 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     const { error } = await supabase.rpc('baixar_cobranca_avulsa', { p_id: a.id, p_pago: pago });
     if (error) { toast('Erro: ' + error.message, 'erro'); return; }
     setAvulsas(prev => ({ ...prev, [r.id]: (prev[r.id] || []).filter(x => x.id !== a.id) }));
-    toast(pago ? 'Cobrança marcada como paga.' : 'Cobrança dispensada.', 'sucesso');
+    toast(pago ? 'Cobrança marcada como paga: está em Pagamentos.' : 'Cobrança dispensada.', 'sucesso');
+    if (pago && pagamentos?.id === r.id) carregarPagamentos(r);
     // com outra cobrança à parte ainda aberta, o aviso pode ser dela: fica
     const temOutra = (avulsas[r.id] || []).some(x => x.id !== a.id);
     if (pago && !temOutra && r.aviso_pagamento_em && avisoDe(r).aParte) await encerrarAvisoAParte(r);
@@ -847,14 +916,21 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
 
   // ── Impressora parcelada (M60) ──────────────────────────────────────
   const ROTULO_FORMA_IMP = { mensal: 'mensal', semestral: 'semestral', anual: 'anual' };
-  const abrirVendaImpressora = (r, forma = null) => {
-    const travada = (impressoras[r.id] || []).find(impressoraEmPagamento)?.forma || null;
-    const f = travada || forma || 'mensal';
-    setImpForm({
-      restId: r.id, forma: f, parcelas: String(IMPRESSORA_PARCELADA[f].parcelas),
-      valor: fmtPreco(IMPRESSORA_PARCELADA[f].valor), inicio: '', unidade: '', obs: '',
-    });
+  const daForma = (f) => ({ forma: f, parcelas: String(IMPRESSORA_PARCELADA[f].parcelas), valor: fmtPreco(IMPRESSORA_PARCELADA[f].valor) });
+  // ⚠️ PIX PRÓPRIO JÁ VEM MARCADO quando o plano não vai pedir a parcela tão
+  // cedo (24/12/2026, regra R11): quem pagou o ano só veria a 1ª parcela no ano
+  // seguinte, e a cortesia, que não paga plano, nunca. Com contrato há Pix todo mês.
+  const planoNaoPedeLogo = (r) => !(Number(r.parcela_contrato) > 0)
+    && ((r.regime || 'pagante') !== 'pagante' || (aindaVale(r.assinatura_ate) && diasAte(r.assinatura_ate) > 45));
+  const abrirVendaImpressora = (r) => {
+    const proprio = planoNaoPedeLogo(r);
+    setImpForm({ restId: r.id, ...daForma((!proprio && formaTravada(impressoras[r.id])) || 'mensal'), proprio, inicio: '', unidade: '', obs: '' });
   };
+  // junto do plano, a forma tem de ser a da impressora que ele já está pagando
+  const marcarPixProprio = (r, proprio) => setImpForm(v => {
+    const travada = !proprio && formaTravada(impressoras[r.id]);
+    return { ...v, proprio, ...(travada && travada !== v.forma ? daForma(travada) : {}) };
+  });
   const venderImpressora = async (r) => {
     const f = impForm;
     const parcelas = parseInt(f?.parcelas, 10);
@@ -864,12 +940,17 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     // ⚠️ DIZ QUANDO O DINHEIRO ENTRA (23/12/2026): a parcela vai junto do plano.
     // Quem pagou o ano adiantado só vê o próximo Pix quando ele acabar, e a
     // Aurum contava com R$ 60 por mês que ninguém ia pedir.
+    const contrato = Number(r.parcela_contrato) > 0;
+    const inicio = f.inicio || hoje();
     const pagoAte = aindaVale(r.assinatura_ate) ? r.assinatura_ate : null;
-    const quandoEntra = (parcelas === 1 ? 'A parcela entra no próximo pagamento do cliente' : `Uma parcela entra em cada um dos próximos ${parcelas} pagamentos do cliente`)
-      + (f.inicio > hoje() ? `, a partir de ${dataBR(f.inicio)}` : '')
-      + (pagoAte ? `. O plano dele está pago até ${dataBR(pagoAte)}` : '') + '.'
-      + (pagoAte && diasAte(pagoAte) > 45 ? ' Para receber antes, use "Cobrança à parte".' : '');
-    const travaPlano = Number(r.parcela_contrato) > 0 ? '' : `\n\nEnquanto a impressora estiver sendo paga, o plano dele fica no ${ROTULO_FORMA_IMP[f.forma]}.`;
+    const nasDatas = `A 1ª parcela vence em ${dataBR(inicio)}${parcelas > 1 ? ` e as outras ${{ mensal: 'de mês em mês', semestral: 'de 6 em 6 meses', anual: 'de ano em ano' }[f.forma]}` : ''}`;
+    const quandoEntra = f.proprio ? `${nasDatas}, cada uma com o Pix dela, em Planos e pagamento. O plano dele não muda.`
+      : contrato && f.forma !== 'mensal' ? `${nasDatas}, junto da parcela do contrato daquele mês.`
+      : (parcelas === 1 ? 'A parcela entra no próximo pagamento do cliente' : `Uma parcela entra em cada um dos próximos ${parcelas} pagamentos do cliente`)
+        + (f.inicio > hoje() ? `, a partir de ${dataBR(f.inicio)}` : '')
+        + (pagoAte ? `. O plano dele está pago até ${dataBR(pagoAte)}` : '') + '.'
+        + (planoNaoPedeLogo(r) ? ' Para receber antes, marque "Pix próprio".' : '');
+    const travaPlano = contrato || f.proprio ? '' : `\n\nEnquanto a impressora estiver sendo paga, o plano dele fica no ${ROTULO_FORMA_IMP[f.forma]}.`;
     const ok = await confirm({
       titulo: 'Vender impressora',
       mensagem: `${r.nome}\n\n${parcelas} × R$ ${fmtPreco(valor)} (${ROTULO_FORMA_IMP[f.forma]}) = R$ ${fmtPreco(parcelas * valor)}.\n\n${quandoEntra}${travaPlano}`,
@@ -879,13 +960,46 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     await umaPorVez('impressora', async () => {
       const { data, error } = await supabase.rpc('adicionar_impressora', {
         p_restaurante: r.id, p_forma: f.forma, p_parcelas: parcelas, p_valor_parcela: valor,
-        p_inicio: f.inicio || hoje(), p_unidade: f.unidade || null, p_observacao: f.obs || null,
+        p_inicio: inicio, p_unidade: f.unidade || null, p_observacao: f.obs || null, p_pix_proprio: !!f.proprio,
       });
       if (error || !data) { toast('Não lançou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
       setImpressoras(prev => ({ ...prev, [r.id]: [...(prev[r.id] || []), data] }));
       setImpForm(null);
-      toast(f.inicio > hoje() ? `Impressora lançada: a parcela entra no Pix a partir de ${dataBR(f.inicio)}.` : 'Impressora lançada: a parcela entra no próximo Pix do cliente.', 'sucesso');
+      toast(f.proprio ? `Impressora lançada: a 1ª parcela aparece para o cliente ${inicio > hoje() ? `em ${dataBR(inicio)}` : 'agora'}, com o Pix dela.`
+        : f.inicio > hoje() ? `Impressora lançada: a parcela entra no Pix a partir de ${dataBR(f.inicio)}.` : 'Impressora lançada: a parcela entra no próximo Pix do cliente.', 'sucesso');
     });
+  };
+  const trocarImpressora = (r, data) => setImpressoras(prev => ({ ...prev, [r.id]: (prev[r.id] || []).map(x => (x.id === data.id ? data : x)) }));
+  const receberParcelaImpressora = async (r, i) => {
+    const numero = i.parcelas_pagas + 1;
+    const ok = await confirm({
+      titulo: 'Parcela da impressora recebida',
+      mensagem: `${r.nome}\n\nParcela ${numero} de ${i.parcelas}: ${brlAdmin(i.valor_parcela)}.\n\nEla vai para o histórico de pagamentos${numero === i.parcelas ? ', e a impressora fica quitada: é do cliente' : ''}. A data de acesso não muda.`,
+      confirmar: 'Recebi',
+    });
+    if (!ok) return;
+    await umaPorVez('impressora', async () => {
+      const { data, error } = await supabase.rpc('receber_parcela_impressora', { p_id: i.id });
+      if (error || !data) { toast('Não registrou: ' + (ehFalhaDeRede(error) ? 'o banco não respondeu. Confira em Pagamentos se entrou, antes de tentar de novo.' : error?.message || 'sem resposta'), 'erro', { duracao: 8000 }); return; }
+      trocarImpressora(r, data);
+      if (pagamentos?.id === r.id) carregarPagamentos(r);
+      toast(`Parcela ${numero} de ${i.parcelas} registrada.`, 'sucesso');
+    });
+  };
+  const mudarPixProprio = async (r, i) => {
+    const proprio = !i.pix_proprio;
+    const ok = await confirm({
+      titulo: proprio ? 'Dar Pix próprio à parcela' : 'Pôr a parcela junto do plano',
+      mensagem: proprio
+        ? `${r.nome}\n\nA parcela sai do Pix do plano e ganha o dela, com vencimento em ${dataBR(vencimentoDaParcela(i))}. O plano dele deixa de ficar preso no ${ROTULO_FORMA_IMP[i.forma]}.`
+        : `${r.nome}\n\nA parcela volta para o Pix do plano${Number(r.parcela_contrato) > 0 ? '' : `, que fica no ${ROTULO_FORMA_IMP[i.forma]} até ela ser quitada`}.${aindaVale(r.assinatura_ate) ? ` O próximo é em ${dataBR(r.assinatura_ate)}.` : ''}`,
+      confirmar: proprio ? 'Dar Pix próprio' : 'Pôr no plano',
+    });
+    if (!ok) return;
+    const { data, error } = await supabase.rpc('definir_pix_proprio', { p_id: i.id, p_sim: proprio });
+    if (error || !data) { toast('Não mudou: ' + (error?.message || 'sem resposta'), 'erro'); return; }
+    trocarImpressora(r, data);
+    toast(proprio ? 'A parcela agora tem Pix próprio.' : 'A parcela voltou para o Pix do plano.', 'sucesso');
   };
   const cobrarSaldoImpressora = async (r, i) => {
     const saldo = saldoDaImpressora(i);
@@ -909,7 +1023,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
     if (!(pagas >= 0 && pagas <= i.parcelas)) { toast(`Digite de 0 a ${i.parcelas}.`, 'aviso'); return; }
     const { data, error } = await supabase.rpc('corrigir_parcelas_impressora', { p_id: i.id, p_pagas: pagas });
     if (error || !data) { toast('Não corrigiu: ' + (error?.message || 'sem resposta'), 'erro'); return; }
-    setImpressoras(prev => ({ ...prev, [r.id]: (prev[r.id] || []).map(x => (x.id === i.id ? data : x)) }));
+    trocarImpressora(r, data);
     setImpCorrige(null);
     toast('Parcelas corrigidas.', 'sucesso');
   };
@@ -1022,10 +1136,10 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
       });
       if (!ok) return;
     }
-    const { error } = await supabase.rpc('definir_teste', { p_restaurante: r.id, p_ate: ate });
+    const { data, error } = await supabase.rpc('definir_teste', { p_restaurante: r.id, p_ate: ate });
     if (error) { toast('Erro: ' + error.message, 'erro'); return; }
-    setRestaurantes(prev => prev.map(x => x.id === r.id ? { ...x, teste_ate: ate } : x));
-    toast(ate ? `${r.nome}: teste liberado por ${plural(dias, 'dia', 'dias')}.` : `${r.nome}: teste zerado.`, 'sucesso');
+    setRestaurantes(prev => prev.map(x => x.id === r.id ? { ...x, teste_ate: ate && (data || ate) } : x));
+    toast(ate ? `${r.nome}: teste liberado por ${plural(dias, 'dia', 'dias')}, até ${dataBR(ate)}.` : `${r.nome}: teste zerado.`, 'sucesso');
   };
 
   // ⚠️ DIAS À ESCOLHA (pedido do dono, 15/09/2026): o painel só oferecia 7, 14
@@ -1189,10 +1303,15 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
   //   3. a exclusão deixa uma lápide em `admin_exclusoes`, sem chave
   //      estrangeira, para sobreviver ao restaurante que descreve.
   const apagarRestaurante = async (r) => {
+    // ⚠️ A DÍVIDA APARECE ANTES (24/12/2026, regra R7): apagada a conta, a
+    // cobrança em aberto e o saldo da impressora sumiam junto, sem ninguém ver.
+    const divida = dividaDaConta({ ...contasDe(r), avulsas: avulsas[r.id] });
     const digitado = window.prompt(
       `APAGAR DEFINITIVAMENTE "${r.nome}"?\n\n`
+      + (divida.total > 0 ? `ATENÇÃO: falta receber ${brlAdmin(divida.total)} (${divida.linhas.map(l => `${l.texto}: ${brlAdmin(l.valor)}`).join('; ')}).\n\n` : '')
       + 'Some tudo: itens, lançamentos, etiquetas, histórico, feedback, o login '
       + 'e os aparelhos. Não tem desfazer.\n\n'
+      + 'Fica só o financeiro (datas e valores), em "Contas apagadas".\n\n'
       + 'Uma cópia dos dados será baixada antes.\n\n'
       + 'Para confirmar, digite o nome do restaurante:',
     );
@@ -1212,6 +1331,7 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
 
     setRestaurantes(prev => prev.filter(x => x.id !== r.id));
     setAberto('');
+    setApagadas(n => n + 1);
     const sobra = resp.sobraram?.length
       ? ` ${plural(resp.sobraram.length, 'login não saiu', 'logins não saíram')}: me avise.`
       : '';
@@ -1324,7 +1444,7 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
   // que o painel faz desde a M13. Era só ninguém estar olhando para elas juntas.
   const fila = useMemo(
     // eslint-disable-next-line react-hooks/purity -- a fila é do AGORA; recalcular a cada render é o desejado
-    () => filaDoPainel(restaurantes, Date.now(), feedbacks), [restaurantes, feedbacks]);
+    () => filaDoPainel(restaurantes, Date.now(), feedbacks, { avulsas, impressoras }), [restaurantes, feedbacks, avulsas, impressoras]);
 
   // ⚠️ RECEITA ESTIMADA, e a palavra importa: sai do preço do plano de cada
   // conta ativa, não de pagamento registrado — porque pagamento registrado não
@@ -1337,16 +1457,16 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
 
   // Leva ao restaurante do aviso: abre o cartão e rola até ele. Sem o scroll,
   // com a lista longa o cartão abre fora da tela e parece que nada aconteceu.
-  // ⚠️ `aParte`: o aviso é de uma cobrança à parte, e quem resolve é o "recebi"
-  // da lista dela. Sem nenhuma aberta, vai ao topo do cartão, onde está o aviso.
-  const irAoRestaurante = (id, aParte = false) => {
+  // ⚠️ `lista` ('avulsas' ou 'impressoras'): o Pix avisado é de lá, e quem
+  // resolve é o "recebi" dela. Sem a lista, vai ao topo do cartão, onde está o aviso.
+  const irAoRestaurante = (id, lista = '') => {
     setSituacao('todos');   // senão o filtro ativo pode estar escondendo justo ele
     setSoEmUso(false);
     setBusca('');
     setAberto(id);
     // No quadro seguinte: o cartão precisa existir aberto antes de rolar.
     requestAnimationFrame(() => {
-      const alvo = (aParte && document.getElementById(`avulsas-${id}`)) || document.getElementById(`rest-${id}`);
+      const alvo = (lista && document.getElementById(`${lista}-${id}`)) || document.getElementById(`rest-${id}`);
       alvo?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   };
@@ -1600,11 +1720,12 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
               </p>
             </div>
             <div className="divide-y divide-gray-100">
-              {fila.map(({ r, tipo, quando, feedback, aparelho }) => {
-                const aviso = tipo === 'aviso' ? avisoDe(r) : null;
+              {fila.map(({ r, tipo, quando, feedback, aparelho, cobranca }) => {
+                const aviso = tipo === 'aviso' ? cobranca || avisoDe(r) : null;
+                const quem = cobranca ? cobranca.quem : r.aviso_pagamento_nome;
                 return (
-                  <button key={`${tipo}-${feedback?.id || aparelho?.id || r.id}`}
-                    onClick={() => (tipo === 'feedback' ? irAoFeedback() : irAoRestaurante(r.id, aviso?.aParte))}
+                  <button key={`${tipo}-${feedback?.id || aparelho?.id || cobranca?.id || r.id}`}
+                    onClick={() => (tipo === 'feedback' ? irAoFeedback() : irAoRestaurante(r.id, cobranca?.de || (aviso?.aParte ? 'avulsas' : '')))}
                     className="w-full text-left px-4 py-2.5 flex items-center justify-between gap-3
                                active:bg-gray-50">
                     <span className="min-w-0 flex-1">
@@ -1612,8 +1733,8 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                       <span className="block text-xs text-gray-600">
                         {aviso && <>
                           Avisou pagamento — {aviso.texto}
-                          {r.aviso_pagamento_nome ? ` por ${r.aviso_pagamento_nome}` : ''}
-                          {' · '}{dataBRHora(r.aviso_pagamento_em)}
+                          {quem ? ` por ${quem}` : ''}
+                          {' · '}{dataBRHora(cobranca ? quando : r.aviso_pagamento_em)}
                         </>}
                         {/* ⚠️ Mostra o COMEÇO DA MENSAGEM, não só "tem feedback".
                             Ler a primeira linha aqui é o que deixa decidir se
@@ -2305,12 +2426,16 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                     {(avulsas[r.id] || []).length > 0 && (
                       <div id={`avulsas-${r.id}`} className="scroll-mt-24 space-y-2">
                         {avulsas[r.id].map(a => (
-                          <div key={a.id} className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                          <div key={a.id} className={`flex flex-wrap items-center justify-between gap-x-2 border rounded-lg px-2.5 py-1.5 ${a.avisado_em ? 'bg-polo-gold/15 border-polo-gold/40' : 'bg-amber-50 border-amber-200'}`}>
                             <span className="min-w-0 text-xs text-amber-900">
                               À parte: <strong>{a.descricao}</strong> · R$ {fmtPreco(a.valor)} · desde {dataBR(a.lancado_em)}
+                              {a.avisado_em && <> · <strong>avisou o Pix</strong>{a.avisado_por ? ` (${a.avisado_por})` : ''} em {dataBRHora(a.avisado_em)}</>}
                             </span>
-                            <span className="flex items-center gap-2 flex-shrink-0">
+                            <span className="flex flex-wrap items-center gap-x-3 flex-shrink-0">
                               <button onClick={() => baixarAvulsa(r, a, true)} className="text-xs font-bold text-green-700 underline underline-offset-2 min-h-11 min-w-11">recebi</button>
+                              {a.avisado_em && (
+                                <button onClick={() => pixNaoCaiu(r, a.id, `${a.descricao}, ${brlAdmin(a.valor)}`, a.avisado_por)} className="text-xs font-semibold text-polo-navy underline underline-offset-2 min-h-11">não caiu</button>
+                              )}
                               <button onClick={() => baixarAvulsa(r, a, false)} className="text-xs font-semibold text-gray-600 underline underline-offset-2 min-h-11">dispensar</button>
                             </span>
                           </div>
@@ -2343,7 +2468,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                   {/* ⚠️ IMPRESSORA PARCELADA (M60): vendida no 1º ano, no mesmo Pix
                       do plano. "Cobrar o saldo" é para quem cancela antes de
                       quitar; "remover" é só para lançamento feito por engano. */}
-                  <div className="px-4 py-2.5 border-b border-gray-50 space-y-2">
+                  <div id={`impressoras-${r.id}`} className="scroll-mt-24 px-4 py-2.5 border-b border-gray-50 space-y-2">
                     <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">Impressoras</p>
                     {(impressoras[r.id] || []).length === 0 && impForm?.restId !== r.id && (
                       <p className="text-xs text-gray-600">Nenhuma impressora vendida.</p>
@@ -2359,6 +2484,12 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                             : 'quitada: é do cliente'}
                           {i.observacao ? ` · ${i.observacao}` : ''}
                         </p>
+                        {i.pix_proprio && impressoraEmPagamento(i) && (
+                          <p className="text-xs text-polo-navy">
+                            Pix próprio: a parcela {i.parcelas_pagas + 1} vence em <strong>{dataBR(vencimentoDaParcela(i))}</strong>
+                            {i.avisado_em && <> · <strong>avisou o Pix</strong>{i.avisado_por ? ` (${i.avisado_por})` : ''} em {dataBRHora(i.avisado_em)}</>}
+                          </p>
+                        )}
                         {impCorrige?.id === i.id ? (
                           <div className="flex items-center gap-2">
                             <input type="number" min="0" max={i.parcelas} value={impCorrige.pagas} aria-label="Parcelas pagas"
@@ -2369,7 +2500,16 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                             <button onClick={() => setImpCorrige(null)} className="text-xs font-semibold text-gray-600 underline underline-offset-2 min-h-11">cancelar</button>
                           </div>
                         ) : (
-                          <div className="flex flex-wrap items-center gap-3">
+                          <div className="flex flex-wrap items-center gap-x-3">
+                            {i.pix_proprio && impressoraEmPagamento(i) && (
+                              <button onClick={() => receberParcelaImpressora(r, i)} disabled={!!gravando} className="text-xs font-bold text-green-700 underline underline-offset-2 min-h-11 disabled:opacity-50">recebi a parcela</button>
+                            )}
+                            {i.pix_proprio && i.avisado_em && impressoraEmPagamento(i) && (
+                              <button onClick={() => pixNaoCaiu(r, i.id, `parcela da impressora, ${brlAdmin(i.valor_parcela)}`, i.avisado_por)} className="text-xs font-semibold text-polo-navy underline underline-offset-2 min-h-11">não caiu</button>
+                            )}
+                            {impressoraEmPagamento(i) && (
+                              <button onClick={() => mudarPixProprio(r, i)} className="text-xs font-semibold text-polo-navy underline underline-offset-2 min-h-11">{i.pix_proprio ? 'pôr junto do plano' : 'dar Pix próprio'}</button>
+                            )}
                             {impressoraEmPagamento(i) && (
                               <button onClick={() => cobrarSaldoImpressora(r, i)} className="text-xs font-semibold text-red-700 underline underline-offset-2 min-h-11">cobrar o saldo</button>
                             )}
@@ -2385,10 +2525,10 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                       <div className="bg-polo-beige border border-polo-gold/40 rounded-lg p-2.5 space-y-2">
                         <div className="flex gap-2">
                           {Object.keys(IMPRESSORA_PARCELADA).map(f => {
-                            const travada = (impressoras[r.id] || []).find(impressoraEmPagamento)?.forma || null;
+                            const travada = impForm.proprio ? null : formaTravada(impressoras[r.id]);
                             return (
                               <button key={f} disabled={!!travada && travada !== f}
-                                onClick={() => setImpForm(v => ({ ...v, forma: f, parcelas: String(IMPRESSORA_PARCELADA[f].parcelas), valor: fmtPreco(IMPRESSORA_PARCELADA[f].valor) }))}
+                                onClick={() => setImpForm(v => ({ ...v, ...daForma(f) }))}
                                 aria-pressed={impForm.forma === f}
                                 className={`flex-1 text-xs font-bold py-1.5 rounded border min-h-11 disabled:opacity-40
                                   ${impForm.forma === f ? 'bg-polo-navy text-polo-gold border-polo-navy' : 'bg-white text-gray-600 border-gray-200'}`}>
@@ -2409,6 +2549,14 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                               className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm bg-white" />
                           </label>
                         </div>
+                        <label className="flex items-start gap-2 text-xs text-gray-700 min-h-11 py-1.5">
+                          <input type="checkbox" checked={!!impForm.proprio} className="mt-0.5"
+                            onChange={e => marcarPixProprio(r, e.target.checked)} />
+                          <span>
+                            <strong>Pix próprio</strong>: a parcela não espera o próximo pagamento do plano.
+                            {planoNaoPedeLogo(r) ? ((r.regime || 'pagante') !== 'pagante' ? ' Esta conta não paga plano.' : ` O dele está pago até ${dataBR(r.assinatura_ate)}.`) : ''}
+                          </span>
+                        </label>
                         <div className="grid grid-cols-2 gap-2">
                           <label className="text-xs text-gray-600">Cobrar a partir de (opcional)
                             <input type="date" value={impForm.inicio} aria-label="Início do pagamento da impressora"
@@ -2653,7 +2801,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                         </>) : (<>
                           <div>
                             <p className="text-sm font-bold text-polo-navy">
-                              Contrato ativo — R$ {fmtPreco(r.parcela_contrato)}/mês
+                              Contrato ativo — R$ {fmtPreco(r.parcela_contrato)}/mês{r.contrato_dia ? `, todo dia ${r.contrato_dia}` : ''}
                             </p>
                             <p className="text-xs text-gray-600">
                               {cortesia ? 'Conta em cortesia: sem juros de atraso enquanto durar.'
@@ -2783,7 +2931,24 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                               onChange={e => setCobrando(v => ({ ...v, dias: e.target.value }))}
                               className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm bg-white" />
                           </div>
+                          <div>
+                            <label htmlFor={`pg-quando-${r.id}`} className="block text-xs text-gray-600 mb-0.5">Data do Pix</label>
+                            <input id={`pg-quando-${r.id}`} type="date" max={hoje()} value={cobrando.pagoEm}
+                              onChange={e => setCobrando(v => ({ ...v, pagoEm: e.target.value }))}
+                              className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm bg-white" />
+                          </div>
                         </div>
+                        {/* o desconto com data vale mês a mês (R1): diz em quantos */}
+                        {(() => {
+                          const { plano, quando } = cobrancaDe(r, { planoId: cobrando.plano });
+                          const d = !(Number(r.parcela_contrato) > 0) && descontoAtivo(descontoDaLinha(r), quando);
+                          const n = d ? mesesComDesconto(d, plano.meses, quando) : 0;
+                          return n > 0 && n < plano.meses && (
+                            <p className="text-xs text-gray-600">
+                              O desconto de {rotuloDesconto(d)} acaba em {dataBR(d.ate)}: vale em {n} dos {plano.meses} meses.
+                            </p>
+                          );
+                        })()}
                         {/* com contrato o valor é a parcela, que não muda sozinha */}
                         {extrasDe(r) > 0 && !(Number(r.parcela_contrato) > 0) && (
                           <p className="text-xs text-gray-600">
@@ -2882,7 +3047,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                           {pagamentos.itens.map(pg => (
                             <div key={pg.id} className="flex items-center justify-between gap-2 py-1.5 text-xs">
                               <span className="min-w-0">
-                                <span className="block text-gray-700">{dataBR(pg.pago_em)} · {pg.plano || '—'}</span>
+                                <span className="block text-gray-700">{dataBR(pg.pago_em)} · {NOMES_DO_PAGAMENTO[pg.plano] || pg.plano || '—'}</span>
                                 {(pg.observacao || pg.contas_extras > 0) && (
                                   <span className="block text-gray-500 truncate">
                                     {pg.contas_extras > 0 ? `${plural(pg.contas_extras, 'aparelho', 'aparelhos')} a mais · ` : ''}{pg.observacao || ''}
@@ -3182,8 +3347,8 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                       <div className="mt-2 bg-red-50 border border-red-200 rounded-lg p-2.5 space-y-2">
                         <p className="text-xs text-red-800">
                           Some tudo: itens, lançamentos, etiquetas, histórico, feedback, o login e
-                          os aparelhos. Uma cópia é baixada antes, e você precisa digitar
-                          o nome do restaurante para confirmar.
+                          os aparelhos. Fica só o financeiro, em &ldquo;Contas apagadas&rdquo;. Uma cópia é
+                          baixada antes, e você precisa digitar o nome do restaurante para confirmar.
                         </p>
                         <button onClick={() => apagarRestaurante(r)}
                           className="text-xs font-bold text-white bg-red-700 rounded-lg px-3 py-2 min-h-11">
@@ -3223,6 +3388,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
                 </div>
               );
             })}
+            <ContasApagadas rodada={apagadas} />
           </>
         )}
       </div>

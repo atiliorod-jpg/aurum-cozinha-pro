@@ -15,7 +15,9 @@ const CHAVE = 'aurum_aviso_venc';
 // sumia até as 21h de amanhã.
 const hojeStr = () => hoje();
 
-export default function AvisoVencimento() {
+// `senao`: o que mostrar quando não há vencimento por perto. O canto é um só, e
+// dois cartões ali se cobririam (a cobrança à parte espera a vez dela).
+export default function AvisoVencimento({ senao = null }) {
   const { sessao } = useAuth();
   const [dispensadoEm, setDispensadoEm] = useState(() => {
     try { return localStorage.getItem(CHAVE); } catch { return null; }
@@ -27,11 +29,10 @@ export default function AvisoVencimento() {
   const agora = Date.now();
   const st = statusAssinatura(sessao, agora);
   // vencido já mostra a tela de bloqueio; aqui só avisamos quando está PERTO de vencer
-  if (st.tipo !== 'teste' && st.tipo !== 'assinatura') return null;
+  if (st.tipo !== 'teste' && st.tipo !== 'assinatura') return senao;
   // dias de CALENDÁRIO: no próprio dia é "vence hoje" (ver diasAte)
   const dias = diasAte(st.ate, agora);
-  if (dias > 3) return null;
-  if (dispensadoEm === hojeStr()) return null;
+  if (dias > 3 || dispensadoEm === hojeStr()) return senao;
 
   const dispensar = () => {
     try { localStorage.setItem(CHAVE, hojeStr()); } catch { /* sem storage */ }

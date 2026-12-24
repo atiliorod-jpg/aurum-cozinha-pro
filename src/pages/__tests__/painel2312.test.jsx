@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // O PAINEL DA AURUM E O PIX DO CLIENTE (auditoria de 23/12/2026), montados
-// contra UM banco de mentira com estado: as funções abaixo repetem as regras
-// das funções de verdade. O que se confere é o dinheiro: um Pix registrado uma
+// contra UM banco de mentira com estado (bancoDoPainel.js), com as regras das
+// funções de verdade. O que se confere é o dinheiro: um Pix registrado uma
 // vez só, o valor pedido igual ao que o cliente pagou, e pergunta que diz a
 // verdade.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -15,112 +15,7 @@ const banco = vi.hoisted(() => {
   return { contas: [], impressoras: [], encargos: [], avulsas: [], aparelhos: [], pagamentos: [], feedback: [], chamadas: [], falha: {}, demora: {}, perde: {}, metade: false, auth: {}, eu: 'r1' };
 });
 
-vi.mock('../../lib/supabase', () => {
-  const DIA = 86400000;
-  const copia = (v) => (v === undefined || v === null ? v : JSON.parse(JSON.stringify(v)));
-  const conta = (id) => banco.contas.find(c => c.id === id);
-  const somar = (c, dias) => { c.assinatura_ate = new Date(Math.max(new Date(c.assinatura_ate || 0).getTime(), Date.now()) + dias * DIA).toISOString(); return c.assinatura_ate; };
-  const semAviso = (c) => Object.assign(c, { aviso_pagamento_em: null, aviso_pagamento_plano: null, aviso_pagamento_nome: null });
-  const emPagamento = (i) => !i.removida_em && !i.saldo_cobrado_em && i.parcelas_pagas < i.parcelas;
-  const daConta = (lista) => lista.filter(x => x.restaurante_id === banco.eu);
-  let n = 0;
-  const funcoes = {
-    // o painel
-    impressoras_admin: () => banco.impressoras.filter(i => !i.removida_em),
-    encargos_pendentes_admin: () => banco.encargos,
-    cobrancas_avulsas_admin: () => banco.avulsas.filter(a => !a.quitado_em && !a.dispensado_em),
-    aparelhos_admin: () => banco.aparelhos,
-    feedback_todos: () => banco.feedback,
-    registrar_pagamento: (p) => {
-      const c = conta(p.p_restaurante);
-      banco.pagamentos.push({ id: `p${++n}`, restaurante_id: c.id, pago_em: p.p_pago_em || new Date().toISOString().slice(0, 10), valor: p.p_valor, plano: p.p_plano, dias: p.p_dias, valor_extras: p.p_valor_extras });
-      if (p.p_dias > 0) somar(c, p.p_dias);
-      semAviso(c);
-      return c.assinatura_ate;
-    },
-    ativar_assinatura: (p) => { const c = conta(p.p_restaurante); semAviso(c); return somar(c, p.p_dias); },
-    quitar_encargo: (p) => { banco.encargos = banco.encargos.filter(e => e.restaurante_id !== p.p_restaurante); return null; },
-    pagar_parcela_impressora: (p) => { banco.impressoras.filter(i => i.restaurante_id === p.p_restaurante && emPagamento(i)).forEach(i => { i.parcelas_pagas += 1; }); return 1; },
-    confirmar_aparelho_extra: (p) => {
-      const c = conta(p.p_restaurante);
-      c.aparelhos_extras = Math.min(50, (c.aparelhos_extras || 0) + 1);
-      const a = banco.aparelhos.find(x => x.id === p.p_aparelho);
-      if (a) Object.assign(a, { situacao: 'ativo', pedido_em: null, pagador: null });
-      banco.pagamentos.push({ id: `p${++n}`, restaurante_id: c.id, valor: 0, valor_extras: p.p_valor, plano: 'aparelho', dias: 0 });
-      return c.aparelhos_extras;
-    },
-    definir_aparelhos_extras: (p) => { conta(p.p_restaurante).aparelhos_extras = p.p_extras; return p.p_extras; },
-    definir_parcela_contrato: (p) => { conta(p.p_restaurante).parcela_contrato = p.p_valor; return p.p_valor; },
-    limpar_aviso_pagamento: (p) => { semAviso(conta(p.p_restaurante)); return true; },
-    baixar_cobranca_avulsa: (p) => { const a = banco.avulsas.find(x => x.id === p.p_id); a[p.p_pago ? 'quitado_em' : 'dispensado_em'] = new Date().toISOString(); return null; },
-    cobrar_saldo_impressora: (p) => {
-      const i = banco.impressoras.find(x => x.id === p.p_id);
-      const saldo = (i.parcelas - i.parcelas_pagas) * i.valor_parcela;
-      i.saldo_cobrado_em = new Date().toISOString();
-      banco.avulsas.push({ id: `a${++n}`, restaurante_id: i.restaurante_id, descricao: 'Saldo da impressora', valor: saldo, lancado_em: new Date().toISOString() });
-      return saldo;
-    },
-    responder_feedback: (p) => {
-      const f = banco.feedback.find(x => x.id === p.p_id);
-      Object.assign(f, { resposta: p.p_resposta, resposta_lida: false, status: f.status === 'novo' ? 'visto' : f.status,
-        mensagens: [...f.mensagens, { de: 'aurum', texto: p.p_resposta, em: new Date().toISOString() }] });
-      return true;
-    },
-    marcar_feedback: (p) => { banco.feedback.find(x => x.id === p.p_id).status = p.p_status; return true; },
-    definir_produto: (p) => { conta(p.p_restaurante).produto = p.p_produto; return p.p_produto; },
-    adicionar_impressora: (p) => {
-      const i = { id: `i${++n}`, restaurante_id: p.p_restaurante, forma: p.p_forma, parcelas: p.p_parcelas, valor_parcela: p.p_valor_parcela, parcelas_pagas: 0,
-        inicio: p.p_inicio || new Date().toISOString().slice(0, 10), saldo_cobrado_em: null, removida_em: null };
-      banco.impressoras.push(i);
-      return i;
-    },
-    // o cliente
-    minhas_cobrancas_avulsas: () => daConta(banco.avulsas).filter(a => !a.quitado_em && !a.dispensado_em),
-    minhas_impressoras: () => daConta(banco.impressoras).filter(i => !i.removida_em),
-    meu_encargo_pendente: () => daConta(banco.encargos),
-    avisar_pagamento: (p) => {
-      const c = conta(banco.eu);
-      if (c.aviso_pagamento_em && new Date(c.aviso_pagamento_em).getTime() > Date.now() - 3600000) throw new Error('Você já avisou há pouco. Aguarde a confirmação da equipe.');
-      Object.assign(c, { aviso_pagamento_em: new Date().toISOString(), aviso_pagamento_plano: (p.p_plano || '').trim() || 'mensal', aviso_pagamento_nome: p.p_nome });
-      return true;
-    },
-  };
-  const rpc = (nome, params = {}) => {
-    banco.chamadas.push([nome, copia(params)]);
-    const fazer = async () => {
-      if (banco.demora[nome]) await banco.demora[nome];
-      if (banco.falha[nome]) return { data: null, error: { message: banco.falha[nome] } };
-      try {
-        const data = funcoes[nome] ? copia(funcoes[nome](params)) ?? null : [];
-        // o banco gravou, e a resposta se perdeu no caminho de volta
-        if (banco.perde[nome]) { const message = banco.perde[nome]; delete banco.perde[nome]; return { data: null, error: { message } }; }
-        return { data, error: null };
-      } catch (e) { return { data: null, error: { message: e.message } }; }
-    };
-    const resposta = fazer();
-    resposta.range = () => resposta;
-    return resposta;
-  };
-  const consulta = (linhas) => ({
-    select() { return this; }, order() { return this; }, in() { return this; },
-    eq(campo, valor) { return consulta(linhas.filter(l => l[campo] === valor)); },
-    then: (ok, erro) => Promise.resolve(banco.falha.restaurantes && linhas.daContas ? { data: null, error: { message: banco.falha.restaurantes } } : { data: copia([...linhas]), error: null }).then(ok, erro),
-  });
-  const from = (tabela) => {
-    const l = tabela === 'restaurantes' ? [...banco.contas] : [];
-    l.daContas = tabela === 'restaurantes';
-    const q = consulta(l);
-    // a 1ª leitura das contas falha; as seguintes devolvem só as colunas pedidas
-    if (l.daContas && banco.metade) {
-      q.select = (colunas) => {
-        if (colunas.includes('produto')) { const vazia = consulta([]); vazia.then = (ok) => Promise.resolve({ data: null, error: { message: 'TypeError: Failed to fetch' } }).then(ok); return vazia; }
-        return consulta(l.map(c => Object.fromEntries(colunas.split(',').map(x => x.trim()).map(x => [x, c[x] ?? null]))));
-      };
-    }
-    return q;
-  };
-  return { supabase: { rpc, from } };
-});
+vi.mock('../../lib/supabase', async () => ({ supabase: (await import('./bancoDoPainel')).bancoDeMentira(banco) }));
 vi.mock('../../store/AuthContext', () => ({ useAuth: () => banco.auth }));
 vi.mock('../../components/Layout', () => ({ default: ({ children }) => <main>{children}</main> }));
 vi.mock('../../components/ErrosDosAparelhos', () => ({ default: () => null }));
@@ -198,11 +93,24 @@ describe('A — um aviso só por conta: quem paga duas coisas no mesmo dia', () 
     await clicar('Confirmar e enviar comprovante');
   };
 
-  it('A1: pagou a cobrança à parte e, em seguida, o plano: o comprovante do plano tem de poder sair pelo WhatsApp', async () => {
+  it('A1: pagou a cobrança à parte e, em seguida, o plano: os dois avisos chegam à fila', async () => {
     Object.assign(banco, { contas: [conta()], avulsas: [avulsa()] });
     abrirPagamento();
     await screen.findByText('Rolos de etiqueta');
     await pagarAvulsa();
+    await pagarPlano();
+    await screen.findByText(/Aviso registrado/);
+    expect(screen.getByText('Abrir WhatsApp e enviar comprovante')).toBeTruthy();
+    cleanup();
+    await abrirPainel();
+    const fila = linhasDaFila().filter(l => /Avisou pagamento/.test(l)).join(' | ');
+    expect(fila).toMatch(/Rolos de etiqueta.*R\$ 150,00/);
+    expect(fila).toMatch(/mensal.*R\$ 99,90/);
+  });
+
+  it('A2: o aviso do plano foi recusado (já avisou há pouco): o comprovante tem de poder sair pelo WhatsApp', async () => {
+    Object.assign(banco, { contas: [conta(aviso('mensal', { aviso_pagamento_em: emDias(-0.01) }))] });
+    abrirPagamento();
     await pagarPlano();
     await screen.findByText(/O aviso não entrou/);
     expect(screen.getByText('Abrir WhatsApp e enviar comprovante'), 'o botão do WhatsApp').toBeTruthy();
@@ -267,7 +175,8 @@ describe('B — o painel mostra a fila de quando foi aberto', () => {
 
   it('B2: o mesmo Pix, já registrado no celular, não pode ser registrado de novo no computador que ficou aberto', async () => {
     await abrirPainel({ contas: [conta(aviso('mensal'))], impressoras: [impressora()] });
-    const vencimento = new Date(banco.contas[0].assinatura_ate).getTime();
+    const fimDoDia = () => new Date(banco.contas[0].assinatura_ate).setHours(23, 59, 59, 0);
+    const vencimento = fimDoDia();
     // no celular, de manhã
     await supabase.rpc('registrar_pagamento', { p_restaurante: 'r1', p_valor: 159.9, p_dias: 30, p_plano: 'mensal', p_valor_extras: 0 });
     await supabase.rpc('pagar_parcela_impressora', { p_restaurante: 'r1' });
@@ -277,7 +186,7 @@ describe('B — o painel mostra a fila de quando foi aberto', () => {
     await clicar('Registrar');
     await responder('Registrar');
     await act(async () => { await new Promise(ok => setTimeout(ok, 30)); });
-    const dias = Math.round((new Date(banco.contas[0].assinatura_ate).getTime() - vencimento) / 86400000);
+    const dias = Math.round((fimDoDia() - vencimento) / 86400000);
     expect({ pagamentos: banco.pagamentos.length, dias, parcelasDaImpressora: banco.impressoras[0].parcelas_pagas })
       .toEqual({ pagamentos: 1, dias: 30, parcelasDaImpressora: 1 });
   });
@@ -519,24 +428,31 @@ describe('E — frases do painel que não são verdade', () => {
     expect(valorDoPix(), 'o Pix do cliente em 23/12/2026').toBe('R$ 99,90');
   });
 
-  it('E10: impressora "semestral: 2 × 290,00" em conta de contrato: a pergunta diz que as duas parcelas vão nos dois próximos pagamentos', async () => {
+  it('E10: impressora "semestral: 2 × 290,00" em conta de contrato: a pergunta diz quando cada parcela vence', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(2026, 11, 23, 10, 0) });
     await abrir({ contas: [conta({ parcela_contrato: 149.9 })] });
     await clicar('+ Vender impressora');
     await clicar(/^semestral: 2 × 290,00/);
     await clicar('Vender impressora');
     const texto = (await pergunta()).textContent;
-    expect(texto).toMatch(/cada um dos próximos 2 pagamentos/);
+    expect(texto).toMatch(/A 1ª parcela vence em 23\/12\/2026 e as outras de 6 em 6 meses, junto da parcela do contrato/);
+    expect(texto).not.toMatch(/próximos 2 pagamentos/);
     expect(texto).not.toMatch(/o plano dele fica no semestral/);
   });
 
-  it('E12: impressora vendida a quem já pagou o ano: a pergunta tem de dizer que a 1ª parcela só entra no Pix quando o ano acabar', async () => {
+  it('E12: impressora vendida a quem já pagou o ano: já vem com Pix próprio; junto do plano, a pergunta diz quando o dinheiro entra', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(2026, 11, 23, 10, 0) });
     await abrir({ contas: [conta({ assinatura_ate: new Date(2027, 11, 1, 12).toISOString() })] });
     await clicar('+ Vender impressora');
     await clicar('Vender impressora');
+    expect((await pergunta()).textContent).toMatch(/A 1ª parcela vence em 23\/12\/2026 e as outras de mês em mês, cada uma com o Pix dela.*O plano dele não muda/);
+    await responder('Cancelar');
+    await userEvent.click(screen.getByLabelText(/^Pix próprio/));
+    await clicar('Vender impressora');
     const texto = (await pergunta()).textContent;
     expect(texto).toMatch(/pago até 01\/12\/2027/);
-    expect(texto).toMatch(/Para receber antes, use "Cobrança à parte"/);
+    expect(texto).toMatch(/Para receber antes, marque "Pix próprio"/);
+    expect(texto).toMatch(/o plano dele fica no mensal/);
   });
 
   it('E11: "cobrar o saldo" e depois "dispensar" a cobrança: a pergunta tem de dizer que as parcelas da impressora não voltam', async () => {

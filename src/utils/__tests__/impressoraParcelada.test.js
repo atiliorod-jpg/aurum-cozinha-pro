@@ -97,8 +97,9 @@ describe('as telas usam a mesma conta', () => {
     const conta = { produto: 'etiquetas' };
     expect(cobrancaDaConta(conta, { impressoras: [imp()] }).valor).toBe(159.9);
     expect(cobrancaDaConta(conta, { impressoras: [imp()], incluiImpressora: false }).valor).toBe(99.9);
-    expect(adm).toMatch(/if \(c\.incluiImpressora && parcelaDasImpressoras\(impressoras\[r\.id\]\)\.total > 0\) \{/);
-    expect(adm).toMatch(/supabase\.rpc\('pagar_parcela_impressora', \{ p_restaurante: r\.id \}\)/);
+    // desde a M71, com a lista das que vieram no Pix (regrasDeCobranca2412)
+    expect(adm).toMatch(/const parcelas = c\.incluiImpressora \? .+\.parcelas : \[\];/);
+    expect(adm).toMatch(/supabase\.rpc\('pagar_parcela_impressora', \{ p_restaurante: r\.id, p_ids: parcelas \}\)/);
   });
 
   it('cancelou antes de quitar: "Cobrar o saldo" vira cobrança à parte', () => {

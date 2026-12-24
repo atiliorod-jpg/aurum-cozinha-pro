@@ -631,7 +631,7 @@ describe('a fila do painel inclui o feedback (G5)', () => {
 
   it('aviso de pagamento vem antes do feedback, e os dois antes do vencido', () => {
     // Os dois primeiros têm alguém esperando resposta; vencido é assunto nosso.
-    const vencido = { id: 'r2', nome: 'Casa B', created_at: '2026-01-01', assinatura_ate: '2026-08-01' };
+    const vencido = { id: 'r2', nome: 'Casa B', created_at: '2026-01-01', assinatura_ate: '2026-08-20' };
     const comAviso = { ...ativo, aviso_pagamento_em: '2026-09-02T09:00:00Z' };
     const fila = filaDoPainel([vencido, comAviso], hoje, [
       { id: 'f1', restaurante_id: 'r2', restaurante_nome: 'Casa B', status: 'novo', created_at: '2026-09-01' },

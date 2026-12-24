@@ -16,6 +16,7 @@ import PwaUpdatePrompt from './components/PwaUpdatePrompt';
 import PwaInstallPrompt from './components/PwaInstallPrompt';
 import EtiquetaPrint from './components/EtiquetaPrint';
 import AvisoVencimento from './components/AvisoVencimento';
+import AvisoCobranca from './components/AvisoCobranca';
 import NovidadesPopup from './components/NovidadesPopup';
 import Login from './pages/Login';
 // ⚠️ SOB DEMANDA TAMBÉM (Lote 10 da auditoria, 15/10/2026): nova senha,
@@ -539,7 +540,7 @@ function Rotas() {
       </Routes>
       )}
       </Suspense>
-      <AvisoVencimento />
+      <AvisoVencimento senao={<AvisoCobranca />} />
       <NovidadesPopup />
     </>
   );

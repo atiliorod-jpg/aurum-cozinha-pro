@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import Layout from '../components/Layout';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
-import { statusAssinatura, PLANOS, precoPlano, precoMensalEquivalente, economiaPlano, produtoDe, descontoAtivo, rotuloDesconto, parcelaDasImpressoras, aparelhosInclusos, ADICIONAL_APARELHO, fmtPreco } from '../utils/assinatura';
+import { statusAssinatura, PLANOS, precoPlano, precoMensalEquivalente, economiaPlano, produtoDe, descontoAtivo, mesesComDesconto, rotuloDesconto, parcelaDasImpressoras, aparelhosInclusos, ADICIONAL_APARELHO, fmtPreco } from '../utils/assinatura';
 import { montarPixBRCode } from '../utils/pix';
 import { supabase } from '../lib/supabase';
 import { fmtData, isoLocal } from '../utils/formatters';
@@ -119,13 +119,13 @@ export default function Pagamento() {
   // a impressora está sendo paga a forma de pagamento fica TRAVADA na dela —
   // senão o cliente pagaria o semestral com a parcela de um mês, ou o mensal
   // com a de um semestre, e as contas não fechariam.
-  const impressoras = useMinhasImpressoras();
-  const imp = parcelaDasImpressoras(impressoras);
-
   // ⚠️ CONTRATO PARCELADO NÃO ESCOLHE PLANO: a parcela é a do contrato,
   // congelada por 12 meses (cl. 5ª § 3º). Mostrar mensal/semestral/anual a
   // quem assinou contrato convidaria a pagar um valor que não é o dele.
   const parcela = Number(sessao?.parcelaContrato) || 0;
+  const impressoras = useMinhasImpressoras();
+  const imp = parcelaDasImpressoras(impressoras, undefined, { contrato: parcela > 0 });
+
   const [planoEscolhido, setPlanoId] = useState('mensal');
   const planoId = imp.forma || planoEscolhido;
   const planosVisiveis = imp.forma ? PLANOS.filter(p => p.id === imp.forma) : PLANOS;
@@ -245,7 +245,7 @@ export default function Pagamento() {
       </div>
 
       {/* cobrança à parte lançada pela Aurum (M54) — logo no começo: é conta a pagar */}
-      <SecaoCobrancasAvulsas pix={{ chave: PIX_CHAVE, nome: PIX_NOME, cidade: PIX_CIDADE }} whatsapp={WPP_NUMERO} />
+      <SecaoCobrancasAvulsas pix={{ chave: PIX_CHAVE, nome: PIX_NOME, cidade: PIX_CIDADE }} whatsapp={WPP_NUMERO} impressoras={impressoras} />
 
       {/* Aviso de antecedência — a reativação é manual */}
       <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 mb-5 flex items-start gap-2">
@@ -285,6 +285,7 @@ export default function Pagamento() {
           const sel = p.id === planoId;
           const total = precoPlano(p, prod.id, extras, desconto);
           const cheio = precoPlano(p, prod.id, extras);
+          const comDesconto = mesesComDesconto(desconto, p.meses);
           return (
             <button key={p.id} onClick={() => setPlanoId(p.id)} role="radio" aria-checked={sel}
               className={`w-full text-left rounded-2xl p-4 border-2 transition-colors
@@ -303,6 +304,10 @@ export default function Pagamento() {
                     {p.meses === 1 ? 'Cobrado todo mês'
                       : `${brl(precoMensalEquivalente(p, prod.id, extras, desconto))}/mês · economize ${brl(economiaPlano(p, prod.id, extras, desconto))}`}
                   </p>
+                  {/* o desconto com data vale mês a mês (24/12/2026) */}
+                  {comDesconto > 0 && comDesconto < p.meses && (
+                    <p className="text-xs text-green-800 mt-0.5">Desconto combinado em {comDesconto} dos {p.meses} meses</p>
+                  )}
                 </div>
                 <div className="text-right flex items-center gap-2">
                   <div>

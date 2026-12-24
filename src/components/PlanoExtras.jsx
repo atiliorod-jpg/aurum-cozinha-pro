@@ -8,8 +8,9 @@ import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
 import { supabase } from '../lib/supabase';
 import {
-  statusAssinatura, produtoDe, PRODUTOS, fmtPreco, mensalCombinado,
+  statusAssinatura, produtoDe, PRODUTOS, fmtPreco, mensalCombinado, diasAte,
   IMPRESSORA_PARCELADA, totalDaImpressora, impressoraEmPagamento, parcelaDasImpressoras, saldoDaImpressora, planoPorId,
+  formaTravada, parcelasComPixProprio, vencimentoDaParcela,
 } from '../utils/assinatura';
 import { useMinhasImpressoras } from './useMinhasImpressoras';
 import { fmtData, isoLocal } from '../utils/formatters';
@@ -57,12 +58,12 @@ const comoParcela = (f) => `${IMPRESSORA_PARCELADA[f].parcelas} × ${brl(IMPRESS
 export function ResumoDoPlano() {
   const { sessao, aparelho } = useAuth();
   const impressoras = useMinhasImpressoras();
-  const imp = parcelaDasImpressoras(impressoras);
+  const parcela = Number(sessao?.parcelaContrato) || 0;
+  const imp = parcelaDasImpressoras(impressoras, undefined, { contrato: parcela > 0 });
   const st = statusAssinatura(sessao);
   const prod = produtoDe(sessao);
   // aparelhos a mais (M64): R$ 20 cada, no valor do mês
   const extras = Number(aparelho?.extras) || 0;
-  const parcela = Number(sessao?.parcelaContrato) || 0;
   const data = (ms) => fmtData(isoLocal(new Date(ms)));
   const alerta = st.tipo === 'atraso' || st.tipo === 'vencido';
   const situacao = st.tipo === 'assinatura' ? `em dia até ${data(st.ate)}`
@@ -108,7 +109,10 @@ export function SecaoImpressora({ impressoras }) {
   const { toast } = useUI();
   const podePedir = usePodePedir();
   const lista = impressoras || [];
-  const travada = lista.find(impressoraEmPagamento)?.forma || null;
+  const travada = formaTravada(lista);
+  // plano pago lá na frente: a parcela nova vem com Pix próprio (M71)
+  const st = statusAssinatura(sessao);
+  const pagoAte = st.tipo === 'assinatura' && !sessao?.parcelaContrato && diasAte(st.ate) > 45 ? fmtData(isoLocal(new Date(st.ate))) : '';
   const [forma, setForma] = useState('mensal');
   const [pedindo, setPedindo] = useState(false);
   const [enviando, setEnviando] = useState(false);
@@ -143,7 +147,8 @@ export function SecaoImpressora({ impressoras }) {
             <li key={i.id} className="bg-gray-50 rounded-lg px-3 py-2 text-xs text-gray-700">
               <strong className="text-polo-navy">Sua impressora</strong>
               {impressoraEmPagamento(i)
-                ? <> · parcela {Number(i.parcelas_pagas) + 1} de {i.parcelas} ({brl(i.valor_parcela)}, {ROTULO_FORMA[i.forma].toLowerCase()}) · falta {brl(saldoDaImpressora(i))}</>
+                ? <> · parcela {Number(i.parcelas_pagas) + 1} de {i.parcelas} ({brl(i.valor_parcela)}, {ROTULO_FORMA[i.forma].toLowerCase()}) · falta {brl(saldoDaImpressora(i))}
+                  {i.pix_proprio ? ` · Pix próprio, vence em ${fmtData(vencimentoDaParcela(i))}` : ''}</>
                 : i.saldo_cobrado_em ? ' · o que faltava foi lançado como cobrança à parte, no começo desta tela'
                 : ' · paga: é sua'}
             </li>
@@ -181,7 +186,10 @@ export function SecaoImpressora({ impressoras }) {
               </select>
             </label>
           )}
-          <p className="text-xs text-gray-600">O plano passa a ser pago no {planoPorId(formaDoPedido).label.toLowerCase()} enquanto a impressora estiver sendo paga.</p>
+          <p className="text-xs text-gray-600">
+            {pagoAte && !travada ? `Seu plano está pago até ${pagoAte}: a parcela da impressora vem com Pix próprio, e o plano não muda.`
+              : `O plano passa a ser pago no ${planoPorId(formaDoPedido).label.toLowerCase()} enquanto a impressora estiver sendo paga.`}
+          </p>
           <div className="flex gap-2">
             <Botao tamanho="sm" variante="secundario" onClick={() => setPedindo(false)} disabled={enviando}>Cancelar</Botao>
             <Botao tamanho="sm" onClick={pedir} disabled={enviando}>{enviando ? 'Enviando…' : 'Enviar pedido'}</Botao>
@@ -228,15 +236,20 @@ export function SecaoCozinhaPro() {
 }
 
 /**
- * COBRANÇA À PARTE (M54): o que a Aurum lançou fora do plano — por exemplo a
- * unidade criada no meio de um semestral ou anual já pago. Cada uma com o seu
- * Pix (valor já no código) e o "Já paguei", que avisa a equipe e abre o
- * WhatsApp para o comprovante. Some quando não há nada pendente.
+ * COBRANÇA À PARTE (M54): o que a Aurum lançou fora do plano — por exemplo o
+ * aparelho posto no meio de um anual já pago — e a parcela da impressora com
+ * Pix próprio (M71). Cada uma com o seu Pix (valor já no código) e o "Já
+ * paguei", que avisa a equipe e abre o WhatsApp para o comprovante. Some quando
+ * não há nada pendente.
+ *
+ * ⚠️ O AVISO É DE CADA UMA (24/12/2026). Era um campo só na conta: avisar a
+ * visita apagava o aviso da mensalidade, e a Aurum via um Pix de dois.
  */
-export function SecaoCobrancasAvulsas({ pix, whatsapp }) {
-  const { sessao, impersonando, avisarPagamento } = useAuth();
+export function SecaoCobrancasAvulsas({ pix, whatsapp, impressoras }) {
+  const { sessao, impersonando } = useAuth();
   const { toast } = useUI();
-  const [lista, setLista] = useState([]);
+  const [avulsas, setAvulsas] = useState([]);
+  const [avisadas, setAvisadas] = useState({}); // avisadas agora: { chave: quando }
   const [aberta, setAberta] = useState(''); // id com o Pix à mostra
   const [qr, setQr] = useState('');
 
@@ -244,14 +257,22 @@ export function SecaoCobrancasAvulsas({ pix, whatsapp }) {
     if (!sessao?.restauranteId || sessao.demo || sessao.eSuperAdmin || impersonando) return undefined;
     let vivo = true;
     supabase.rpc('minhas_cobrancas_avulsas')
-      .then(({ data }) => { if (vivo) setLista(Array.isArray(data) ? data : []); })
+      .then(({ data }) => { if (vivo) setAvulsas(Array.isArray(data) ? data : []); })
       .catch(() => { /* sem rede: a seção só não aparece */ });
     return () => { vivo = false; };
   }, [sessao?.restauranteId, sessao?.demo, sessao?.eSuperAdmin, impersonando]);
 
+  const lista = [
+    ...avulsas.map(a => ({ id: a.id, chave: a.id, descricao: a.descricao, valor: Number(a.valor), avisadoEm: a.avisado_em })),
+    ...parcelasComPixProprio(impersonando ? [] : impressoras).map(p => ({
+      // ⚠️ com o número: a impressora é a mesma, e o aviso é de UMA parcela
+      id: p.id, chave: `${p.id}-${p.numero}`, impressora: true, descricao: `Impressora: parcela ${p.numero} de ${p.de}, vence em ${fmtData(p.vence)}`, valor: p.valor, avisadoEm: p.avisadoEm,
+    })),
+  ].map(x => ({ ...x, avisadoEm: x.avisadoEm || avisadas[x.chave] || null }));
+
   const c = lista.find(x => x.id === aberta);
   const brcode = c && pix?.chave
-    ? montarPixBRCode({ chave: pix.chave, nome: pix.nome, cidade: pix.cidade, valor: Number(c.valor), txid: 'AVULSA' })
+    ? montarPixBRCode({ chave: pix.chave, nome: pix.nome, cidade: pix.cidade, valor: c.valor, txid: c.impressora ? 'IMPRESSORA' : 'AVULSA' })
     : '';
   useEffect(() => {
     let vivo = true;
@@ -262,14 +283,17 @@ export function SecaoCobrancasAvulsas({ pix, whatsapp }) {
 
   if (!lista.length) return null;
 
+  const comprovante = (item) => `https://wa.me/${whatsapp}?text=${encodeURIComponent(
+    `Olá! Paguei a cobrança à parte "${item.descricao}" (${brl(item.valor)}) — restaurante ${sessao?.restauranteNome || ''}. Segue o comprovante:`)}`;
   const jaPaguei = (item) => {
-    const msg = encodeURIComponent(`Olá! Paguei a cobrança à parte "${item.descricao}" (${brl(Number(item.valor))}) — restaurante ${sessao?.restauranteNome || ''}. Segue o comprovante:`);
     // abre ANTES de qualquer espera: o celular bloqueia janela aberta depois de um await
-    window.open(`https://wa.me/${whatsapp}?text=${msg}`, '_blank', 'noopener,noreferrer');
-    avisarPagamento?.('cobrança à parte', sessao?.nome || null).then(erro => {
-      if (erro) toast(`O aviso não foi registrado: ${erro}`, 'aviso');
-      else toast('Aviso enviado. Mande o comprovante no WhatsApp.', 'sucesso');
-    });
+    window.open(comprovante(item), '_blank', 'noopener,noreferrer');
+    supabase.rpc(item.impressora ? 'avisar_parcela_impressora' : 'avisar_cobranca_avulsa', { p_id: item.id, p_nome: sessao?.nome || null })
+      .then(({ data, error }) => {
+        if (error) { toast(`O aviso não foi registrado: ${error.message}`, 'aviso'); return; }
+        setAvisadas(v => ({ ...v, [item.chave]: data || new Date().toISOString() }));
+        toast('Aviso enviado. Mande o comprovante no WhatsApp.', 'sucesso');
+      });
   };
 
   return (
@@ -282,9 +306,15 @@ export function SecaoCobrancasAvulsas({ pix, whatsapp }) {
         <div key={item.id} className="bg-polo-beige rounded-xl p-3 space-y-2">
           <div className="flex items-start justify-between gap-3">
             <p className="text-sm text-polo-navy min-w-0">{item.descricao}</p>
-            <strong className="text-polo-navy flex-shrink-0">{brl(Number(item.valor))}</strong>
+            <strong className="text-polo-navy flex-shrink-0">{brl(item.valor)}</strong>
           </div>
-          {aberta === item.id ? (
+          {item.avisadoEm ? (
+            <div className="space-y-2">
+              <p className="text-xs text-gray-700">Pagamento avisado em {fmtData(isoLocal(new Date(item.avisadoEm)))}. A Aurum confere e tira daqui.</p>
+              <a href={comprovante(item)} target="_blank" rel="noopener noreferrer"
+                className="inline-flex items-center min-h-11 text-sm font-semibold text-polo-navy underline underline-offset-2">Mandar o comprovante</a>
+            </div>
+          ) : aberta === item.id ? (
             <div className="space-y-2">
               {qr && <img src={qr} alt="QR Code do Pix da cobrança à parte" className="w-48 h-48 mx-auto rounded-lg border border-gray-200" />}
               {brcode && (

@@ -6,7 +6,8 @@ import SenhaDaAdministracao, { TecladoVariavel } from './SenhaDaAdministracao';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
 import { montarPixBRCode } from '../utils/pix';
-import { ADICIONAL_APARELHO, fmtPreco } from '../utils/assinatura';
+import { ADICIONAL_APARELHO, fmtPreco, diasAte } from '../utils/assinatura';
+import { fmtData, isoLocal } from '../utils/formatters';
 import { textoDaRecusa } from '../utils/senhaAdministracao';
 import { WHATSAPP_SUPORTE } from '../utils/suporte';
 import { quandoFoiVisto } from '../lib/aparelhos';
@@ -36,6 +37,11 @@ export default function AparelhoAMais({ aoSair }) {
   const limite = aparelho?.limite || 3;
   const pediu = !!aparelho?.pedido_em;
   const valor = fmtPreco(ADICIONAL_APARELHO);
+  // ⚠️ PLANO PAGO LÁ NA FRENTE (24/12/2026, regra R2): "vem junto da
+  // mensalidade" não valia para quem pagou o ano, e os outros meses chegam
+  // como cobrança à parte. É aqui, antes do Pix, que a pessoa fica sabendo.
+  const pagoAte = !sessao?.parcelaContrato && (sessao?.regime || 'pagante') === 'pagante'
+    && sessao?.assinaturaAte && diasAte(sessao.assinaturaAte) >= 60 ? fmtData(isoLocal(new Date(sessao.assinaturaAte))) : '';
 
   const [qr, setQr] = useState('');
   const [pagando, setPagando] = useState(false);   // mostra o Pix
@@ -176,7 +182,11 @@ export default function AparelhoAMais({ aoSair }) {
               </>
             ) : !pagando ? (
               <>
-                <p className="text-xs text-gray-600">O 1º mês agora, pelo Pix. Depois, vem junto da mensalidade.</p>
+                <p className="text-xs text-gray-600">
+                  O 1º mês agora, pelo Pix. {pagoAte
+                    ? `Os outros, até ${pagoAte}, a Aurum cobra à parte, com o desconto do seu plano.`
+                    : 'Depois, vem junto da mensalidade.'}
+                </p>
                 <button onClick={() => setPagando(true)} className={`${botao} bg-polo-navy text-polo-gold`}>Pagar R$ {valor} pelo Pix</button>
               </>
             ) : brcode ? (

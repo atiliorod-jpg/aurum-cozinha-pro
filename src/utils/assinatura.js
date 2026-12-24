@@ -139,6 +139,12 @@ const diaLocalISO = (ms) => {
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+/** 'AAAA-MM-DD' mais `meses`, no mesmo dia (ou no `dia` pedido). Dia 31 em mês curto = o último. */
+export function somarMeses(iso, meses, dia = 0) {
+  const [a, m, d] = String(iso).slice(0, 10).split('-').map(Number);
+  const ultimo = new Date(a, m + meses, 0).getDate();
+  return diaLocalISO(new Date(a, m - 1 + meses, Math.min(dia || d, ultimo)));
+}
 /** O desconto que vale HOJE, ou null. */
 export function descontoAtivo(desconto, agora = Date.now()) {
   const tipo = desconto?.tipo;
@@ -165,15 +171,38 @@ export const descontoDaLinha = (r) => (r?.desconto_tipo
 export const rotuloDesconto = (d) => (!d ? '' : d.tipo === 'percentual'
   ? `${String(d.valor).replace('.', ',')}%` : `R$ ${fmtPreco(d.valor)}/mês`);
 
+/**
+ * Em quantos dos `meses` pagos agora o desconto combinado vale: os que começam
+ * até a data dele. Sem data, em todos. O 1º conta sempre que ele vale hoje.
+ *
+ * ⚠️ O DESCONTO COM DATA VALIA NO PERÍODO INTEIRO (24/12/2026, regra R1). R$ 30
+ * a menos até 31/12, no anual pago em 21/12, saía por R$ 754,92: doze meses de
+ * desconto por um combinado de onze dias. São R$ 1.051,92.
+ */
+export function mesesComDesconto(desconto, meses, agora = Date.now()) {
+  const d = descontoAtivo(desconto, agora);
+  if (!d) return 0;
+  if (!d.ate) return meses;
+  let n = 0;
+  while (n < meses && somarMeses(diaLocalISO(agora), n) <= String(d.ate).slice(0, 10)) n++;
+  return n;
+}
+// O período antes do desconto do semestral/anual: cada mês no preço dele.
+const brutoDoPeriodo = (plano, produto, extras, desconto, agora) => {
+  const comDesconto = mesesComDesconto(desconto, plano.meses, agora);
+  return mensalCombinado(produto, extras, desconto, agora) * comDesconto
+    + mensalComAparelhos(produto, extras) * (plano.meses - comDesconto);
+};
+
 export const precoPlano = (plano, produto, extras = 0, desconto = null, agora = Date.now()) =>
-  r2(mensalCombinado(produto, extras, desconto, agora) * plano.meses * (1 - plano.desconto));
+  r2(brutoDoPeriodo(plano, produto, extras, desconto, agora) * (1 - plano.desconto));
 // Quanto sai por mês naquele plano (para mostrar "equivale a R$X/mês").
 export const precoMensalEquivalente = (plano, produto, extras = 0, desconto = null, agora = Date.now()) =>
   r2(precoPlano(plano, produto, extras, desconto, agora) / plano.meses);
 // Quanto o cliente economiza no período vs. pagar mês a mês (o desconto
 // combinado já está nos dois lados: aqui é só o do semestral/anual).
 export const economiaPlano = (plano, produto, extras = 0, desconto = null, agora = Date.now()) =>
-  r2(mensalCombinado(produto, extras, desconto, agora) * plano.meses - precoPlano(plano, produto, extras, desconto, agora));
+  r2(brutoDoPeriodo(plano, produto, extras, desconto, agora) - precoPlano(plano, produto, extras, desconto, agora));
 
 export const planoPorId = (id) => PLANOS.find(p => p.id === id) || PLANOS[0];
 
@@ -196,18 +225,36 @@ export const totalDaImpressora = (forma) => {
 /** Ainda em pagamento: não removida, saldo não cobrado à parte, parcelas faltando. */
 export const impressoraEmPagamento = (i) => !!i && !i.removida_em && !i.saldo_cobrado_em
   && (Number(i.parcelas_pagas) || 0) < (Number(i.parcelas) || 0);
+// De quantos em quantos meses vem a parcela, e com quantos dias de folga ela
+// aparece antes de vencer.
+const MESES_DA_FORMA = { mensal: 1, semestral: 6, anual: 12 };
+export const FOLGA_DA_PARCELA_DIAS = 15;
+/** Quando vence a PRÓXIMA parcela ('AAAA-MM-DD'): o início mais o que já foi pago. */
+export const vencimentoDaParcela = (i) => (i?.inicio
+  ? somarMeses(i.inicio, (Number(i.parcelas_pagas) || 0) * (MESES_DA_FORMA[i.forma] || 1)) : null);
+const daquiAFolga = (agora) => diaLocalISO(agora + FOLGA_DA_PARCELA_DIAS * 86400000);
+/** A forma que trava o plano: a da impressora em pagamento que vem junto dele. */
+export const formaTravada = (lista) =>
+  (lista || []).find(i => impressoraEmPagamento(i) && !i.pix_proprio)?.forma || null;
+
 /**
- * A parcela das impressoras que entra no PRÓXIMO pagamento.
+ * A parcela das impressoras que entra no PRÓXIMO pagamento do plano.
  * Devolve { forma, linhas: [{ id, valor, numero, de }], total }. `forma` é a
  * forma de pagamento travada enquanto houver impressora em pagamento (a tela
  * de Planos e pagamento só oferece ela, senão as parcelas não batem).
  *
  * ⚠️ `inicio` É QUANDO A COBRANÇA COMEÇA (23/12/2026). O painel tem o campo e
  * ninguém o lia: a impressora combinada para março entrava no Pix de dezembro.
+ *
+ * ⚠️ COM CONTRATO O PIX É TODO MÊS (24/12/2026, regra R10), e a parcela do
+ * semestral vencia nos dois primeiros: R$ 580 em 30 dias, para quem combinou
+ * duas vezes no ano. Ali ela só entra quando chega a data dela.
  */
-export function parcelaDasImpressoras(lista, agora = Date.now()) {
+export function parcelaDasImpressoras(lista, agora = Date.now(), { contrato = false } = {}) {
   const hoje = diaLocalISO(agora);
-  const ativas = (lista || []).filter(i => impressoraEmPagamento(i) && !(i.inicio && String(i.inicio).slice(0, 10) > hoje));
+  const ativas = (lista || []).filter(i => impressoraEmPagamento(i) && !i.pix_proprio
+    && !(i.inicio && String(i.inicio).slice(0, 10) > hoje)
+    && !(contrato && i.forma !== 'mensal' && i.inicio && vencimentoDaParcela(i) > daquiAFolga(agora)));
   const linhas = ativas.map(i => ({
     id: i.id, unidadeId: i.unidade_id || null, forma: i.forma,
     valor: r2(Number(i.valor_parcela) || 0),
@@ -215,6 +262,21 @@ export function parcelaDasImpressoras(lista, agora = Date.now()) {
     de: Number(i.parcelas) || 0,
   }));
   return { forma: ativas[0]?.forma || null, linhas, total: r2(linhas.reduce((s, l) => s + l.valor, 0)) };
+}
+/**
+ * As parcelas com Pix PRÓPRIO que o cliente já pode pagar (regra R11), da que
+ * vence antes para a que vence depois: { id, valor, numero, de, vence, avisadoEm }.
+ *
+ * ⚠️ É PARA QUEM JÁ PAGOU O PLANO. A impressora vendida a quem pagou o ano em
+ * dezembro só entraria no Pix do dezembro seguinte.
+ */
+export function parcelasComPixProprio(lista, agora = Date.now()) {
+  const hoje = diaLocalISO(agora);
+  return (lista || []).filter(i => i.pix_proprio && impressoraEmPagamento(i)).map(i => ({
+    id: i.id, valor: r2(Number(i.valor_parcela) || 0), numero: (Number(i.parcelas_pagas) || 0) + 1, de: Number(i.parcelas) || 0,
+    vence: vencimentoDaParcela(i) || hoje, avisadoEm: i.avisado_em || null,
+  })).filter(p => p.vence <= (p.numero === 1 ? hoje : daquiAFolga(agora)))
+    .sort((a, b) => a.vence.localeCompare(b.vence));
 }
 /** O que falta pagar de uma impressora (0 se quitada, removida ou já cobrada). */
 export const saldoDaImpressora = (i) => (impressoraEmPagamento(i)

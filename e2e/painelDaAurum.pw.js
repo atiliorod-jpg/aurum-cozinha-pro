@@ -33,8 +33,9 @@ const chamadas = (pedidos, funcao) => pedidos.filter(p => p.nome === funcao).map
 
 test('a fila diz o que cada um espera, e a lista diz de quem é', async ({ page }) => {
   const { erros } = await abrirPainel(page);
-  const fila = page.getByText('10 coisas para hoje').locator('xpath=../..');
+  const fila = page.getByText('11 coisas para hoje').locator('xpath=../..');
   await expect(fila.getByRole('button')).toHaveText([
+    /Sabor do Agreste Pernambucano\s*Avisou pagamento — impressora, parcela 1 de 1 por Pedro Lima .*R\$ 560,00/,
     /Bistrô da Praça\s*Avisou pagamento — mensal por João da Silva .*R\$ 119,90/,
     /Bistrô da Praça\s*Pagou o aparelho a mais — Ana Souza .*R\$ 20,00/,
     /Padaria Nova\s*Cadastro novo, falta liberar/,
@@ -141,6 +142,24 @@ test('aviso de cobrança à parte leva à lista dela, sem valor de plano', async
   await expect(page.locator(`#avulsas-${CONTRATO}`)).toContainText('Bobina de etiqueta');
 });
 
+// (24/12/2026, M71) A parcela com Pix próprio não vem no pagamento do plano: tem
+// a linha dela na fila, e o "recebi" dela.
+test('Pix da impressora: a fila leva à parcela, e "recebi" registra só ela', async ({ page }) => {
+  const paga = { ...PAINEL.rpc.impressoras_admin()[1], parcelas_pagas: 1, avisado_em: null, avisado_por: null };
+  const { erros, pedidos } = await abrirPainel(page, { rpc: { receber_parcela_impressora: () => paga } });
+  await page.getByRole('button', { name: /Avisou pagamento — impressora, parcela 1 de 1/ }).click();
+  const lista = page.locator(`#impressoras-${CONTRATO}`);
+  await expect(lista.getByText(/avisou o Pix/)).toBeInViewport();
+  await lista.getByRole('button', { name: 'recebi a parcela' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Parcela 1 de 1: R$ 560,00');
+  await page.getByRole('dialog').getByRole('button', { name: 'Recebi' }).click();
+  await expect(page.getByText('Parcela 1 de 1 registrada.')).toBeVisible();
+  await expect(page.getByText('10 coisas para hoje')).toBeVisible();
+  expect(chamadas(pedidos, 'receber_parcela_impressora')).toEqual([{ p_id: paga.id }]);
+  expect(chamadas(pedidos, 'registrar_pagamento')).toEqual([]);
+  expect(erros, erros.join('\n')).toEqual([]);
+});
+
 // ⚠️ O fim do dia 25 no Brasil já é 26 no banco: o campo abria um dia à frente,
 // e gravar sem mexer dava um dia a mais ao cliente.
 test('modo suporte: só com autorização, e no celular dá para ler se está editando', async ({ page }) => {
@@ -234,12 +253,17 @@ test('o painel aberto inteiro: toque de 44 px, contraste e letra de 12 px', asyn
     const c = await abrirCliente(page, id);
     // tudo o que abre dentro do cartão, uma vez cada
     const nomes = await c.getByRole('button').evaluateAll(bs => bs.map(b => (b.getAttribute('aria-label') || b.textContent).trim()));
-    for (const n of nomes.filter(x => /^(Ver pag|Uso|O que fizemos|Histórico|Pagamentos|Mudar regime|Editar|Lançar|Vender|Dar desconto|Desconto|Registrar)/.test(x))) {
+    for (const n of nomes.filter(x => /^(\+ |Ver pag|Uso|O que fizemos|Histórico|Pagamentos|Mudar regime|Editar|Lançar|Vender|Dar desconto|Desconto|Registrar)/.test(x))) {
       await c.getByRole('button', { name: n, exact: true }).first().click({ timeout: 1_500 }).catch(() => { /* um abriu e o outro sumiu */ });
     }
     await medir(nome(id));
     await page.keyboard.press('Escape');
   }
+  await page.getByRole('button', { name: /^Contas apagadas/ }).click();
+  await page.getByRole('button', { name: /Restaurante que Fechou/ }).click();
+  await expect(page.getByText(/ficou devendo R\$ 729,50/)).toBeVisible();
+  await medir('contas apagadas');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   for (const k of Object.keys(juntos)) juntos[k] = [...new Set(juntos[k])];
   expect(juntos).toEqual({ pequenos: [], contraste: [], letrasPequenas: [] });
   expect(erros).toEqual([]);
