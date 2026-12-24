@@ -112,11 +112,18 @@ export function TecladoVariavel({
  * A tela travada: pede a senha da Administração. Também cria a primeira senha
  * e resolve o "esqueci" — os dois pela senha do LOGIN da conta dona.
  */
-export default function SenhaDaAdministracao() {
-  const { sessao, abrirAdministracao, temSenhaAdministracao, confirmarSenhaDoLogin, definirSenhaAdministracao } = useAuth();
+export default function SenhaDaAdministracao({ comecarPeloLogin = false, aoAbrir = null }) {
+  const {
+    sessao, abrirAdministracao, temSenhaAdministracao, confirmarSenhaDoLogin, definirSenhaAdministracao,
+    conferirSenhaDaAdministracao,
+  } = useAuth();
   const demo = !!sessao?.demo;
-  const [fase, setFase] = useState(() => (temSenhaAdministracao === false ? 'login' : 'senha')); // senha | login | criar1 | criar2
+  const [fase, setFase] = useState(() => (comecarPeloLogin || temSenhaAdministracao === false ? 'login' : 'senha')); // senha | login | criar1 | criar2
   const [primeira, setPrimeira] = useState('');
+  // ⚠️ MORA AQUI, e não no teclado (23/12/2026, auditoria): repetir errado
+  // troca de teclado, e o aviso sumia com o antigo. A pessoa via a tela voltar
+  // ao começo sem saber por quê.
+  const [naoIguais, setNaoIguais] = useState(false);
   const [senhaLogin, setSenhaLogin] = useState('');
   const [conferindo, setConferindo] = useState(false);
   const [erroLogin, setErroLogin] = useState('');
@@ -124,9 +131,20 @@ export default function SenhaDaAdministracao() {
   const semSenha = temSenhaAdministracao === false;
   const faseVista = fase === 'senha' && semSenha ? 'login' : fase;
 
+  // ⚠️ "ESTA CONTA NÃO TEM SENHA" PODE SER VELHO (23/12/2026, auditoria): ela
+  // pode ter sido criada agora, noutro aparelho. Pergunta de novo ao abrir a
+  // tela; se já existe, a tela passa a pedir a senha.
+  const eraSemSenha = useRef(semSenha);
+  useEffect(() => { if (eraSemSenha.current) conferirSenhaDaAdministracao?.(); }, [conferirSenhaDaAdministracao]);
+  const [viuSemSenha, setViuSemSenha] = useState(semSenha);
+  if (viuSemSenha !== semSenha) {
+    setViuSemSenha(semSenha);
+    if (!semSenha && fase === 'login' && !comecarPeloLogin) setFase('senha');
+  }
+
   const entrar = async (pin) => {
     const r = await abrirAdministracao(pin);
-    if (r?.ok) return '';
+    if (r?.ok) { aoAbrir?.(); return ''; }
     if (r?.motivo === 'sem_senha') { setFase('login'); return ''; }
     return textoDaRecusa(r);
   };
@@ -186,15 +204,18 @@ export default function SenhaDaAdministracao() {
           subtitulo={faseVista === 'criar1' ? `De ${MIN_DIGITOS_ADM} a ${MAX_DIGITOS_ADM} números. Ela abre a Administração em qualquer aparelho.` : ''}
           rotuloCampo={faseVista === 'criar1' ? 'Senha nova da Administração' : 'Repita a senha nova da Administração'}
           textoBotao={faseVista === 'criar1' ? 'Continuar' : 'Salvar'}
+          aviso={faseVista === 'criar1' && naoIguais ? 'As duas não ficaram iguais. Crie de novo.' : ''} avisoTom="erro"
           aoEnviar={async (pin) => {
-            if (faseVista === 'criar1') { setPrimeira(pin); setFase('criar2'); return ''; }
-            if (pin !== primeira) { setPrimeira(''); setFase('criar1'); return 'As duas não ficaram iguais. Crie de novo.'; }
+            if (faseVista === 'criar1') { setPrimeira(pin); setNaoIguais(false); setFase('criar2'); return ''; }
+            if (pin !== primeira) { setPrimeira(''); setNaoIguais(true); setFase('criar1'); return ''; }
             const erro = await definirSenhaAdministracao(pin, { peloLogin: true });
             // demorou mais de 10 minutos aqui: volta a pedir a senha do login
             if (erro === PROVA_VENCEU) { setPrimeira(''); setErroLogin(erro); setFase('login'); return ''; }
             if (erro) return erro;
             const r = await abrirAdministracao(pin);
-            return r?.ok ? '' : textoDaRecusa(r);
+            if (!r?.ok) return textoDaRecusa(r);
+            aoAbrir?.();
+            return '';
           }} />
       </div>
     );
@@ -240,8 +261,9 @@ export function CartaoSenhaDaAdministracao() {
   const { toast } = useUI();
   const [fase, setFase] = useState(null); // null | 'nova' | 'repetir'
   const [nova, setNova] = useState('');
+  const [naoIguais, setNaoIguais] = useState(false); // ver SenhaDaAdministracao
   if (!administracaoComSenha) return null; // banco sem a M62: não há senha para trocar
-  const fechar = () => { setFase(null); setNova(''); };
+  const fechar = () => { setFase(null); setNova(''); setNaoIguais(false); };
   return (
     // redesign (26/11/2026): o ícone da chave, e o botão em contorno
     <div className="cartao space-y-3">
@@ -272,12 +294,13 @@ export function CartaoSenhaDaAdministracao() {
             subtitulo={fase === 'nova' ? `De ${MIN_DIGITOS_ADM} a ${MAX_DIGITOS_ADM} números.` : ''}
             rotuloCampo={fase === 'nova' ? 'Senha nova da Administração' : 'Repita a senha nova da Administração'}
             textoBotao={fase === 'nova' ? 'Continuar' : 'Salvar'}
+            aviso={fase === 'nova' && naoIguais ? 'As duas não ficaram iguais. Digite de novo.' : ''} avisoTom="erro"
             aoEnviar={async (pin) => {
               if (fase === 'nova') {
                 if (!senhaAdmValida(pin)) return `De ${MIN_DIGITOS_ADM} a ${MAX_DIGITOS_ADM} números.`;
-                setNova(pin); setFase('repetir'); return '';
+                setNova(pin); setNaoIguais(false); setFase('repetir'); return '';
               }
-              if (pin !== nova) { setNova(''); setFase('nova'); return 'As duas não ficaram iguais. Digite de novo.'; }
+              if (pin !== nova) { setNova(''); setNaoIguais(true); setFase('nova'); return ''; }
               const erro = await definirSenhaAdministracao(pin);
               if (erro) return erro;
               fechar();

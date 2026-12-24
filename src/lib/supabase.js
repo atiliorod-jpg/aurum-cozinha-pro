@@ -1,9 +1,18 @@
 import { createClient } from '@supabase/supabase-js';
+import { buscaDoServidor } from './buscaDoServidor';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
+// ⚠️ `(...a) => fetch(...a)`, e não `fetch` direto: o fetch é procurado na hora
+// do pedido (os testes o trocam) e não perde o `this` da janela.
+const naRede = (...a) => fetch(...a);
+
 export const supabase = createClient(url, key, {
+  global: {
+    // servidor fora do ar e relógio errado não tiram ninguém da conta
+    fetch: buscaDoServidor(naRede, async () => (await supabase.auth.refreshSession()).data?.session?.access_token || null),
+  },
   auth: {
     persistSession: true,
     autoRefreshToken: true,
@@ -23,6 +32,7 @@ let avulsos = 0;
  * não existe. Quem usa este tem de soltar no fim (soltarAvulso).
  */
 export const clienteAvulso = () => createClient(url, key, {
+  global: { fetch: buscaDoServidor(naRede) },
   auth: {
     persistSession: false,
     autoRefreshToken: false,

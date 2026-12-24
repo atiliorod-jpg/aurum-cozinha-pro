@@ -44,7 +44,7 @@ test('a fila diz o que cada um espera, e a lista diz de quem é', async ({ page 
     /Bistrô da Praça\s*Problema — A impressora desconecta sozinha depois do almoço/,
     /Sabor do Agreste Pernambucano\s*Contrato em atraso há 4 dias — juros já lançados/,
     /Café Aurora\s*Teste acabando: 2 dias/,
-    /Cantina Velha\s*Vencido desde/,
+    /Cantina Velha\s*Sem acesso desde/,
   ]);
 
   // o nome inteiro, dentro da tela, e nenhum selo por cima dele

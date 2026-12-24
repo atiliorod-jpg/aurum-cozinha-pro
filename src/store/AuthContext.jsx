@@ -9,7 +9,7 @@ import { desvioDoRelogio, horaConfiavel } from '../utils/semInternet';
 import { unidadeFixaDe } from '../utils/unidades';
 import { enviarPendentes, definirUsuarioDosErros } from '../lib/relatarErro';
 import { statusAssinatura } from '../utils/assinatura';
-import { FALHA_DE_REDE, textoDaFalhaDeRede, ehFalhaDeRede } from '../utils/conexao';
+import { FALHA_DE_REDE, TEXTO_SERVIDOR_FORA, textoDaFalhaDeRede, ehFalhaDeRede } from '../utils/conexao';
 import {
   cargoEfetivo, senhaAdmValida, ehFuncaoAusente, textoDaRecusa, SENHA_DA_DEMO, MINUTOS_PARADA_ADM,
   ERROS_ANTES_DE_ESPERAR, SEGUNDOS_DE_ESPERA_DEMO, MIN_DIGITOS_ADM, MAX_DIGITOS_ADM, PROVA_VENCEU, provaVencida,
@@ -160,6 +160,14 @@ async function sairDoSupabase() {
 }
 
 const COLUNAS_RESTAURANTE ='nome, created_at, assinatura_ate, max_usuarios, bloqueado, produto, apelido, cnpj, regime, cortesia_ate, teste_ate, produto_teste, produto_teste_ate, parcela_contrato, desconto_tipo, desconto_valor, desconto_ate, desconto_motivo';
+
+// Banco sem as migrações 9 e 27: a mesma linha, com o que existir.
+const COLUNAS_DE_BANCO_ANTIGO = [
+  'nome, created_at, assinatura_ate, max_usuarios, bloqueado',
+  'nome, created_at, assinatura_ate',
+  'nome, created_at',
+];
+const faltaColuna = (erro) => erro?.code === '42703' || erro?.code === 'PGRST204';
 
 // Chave que uma aba usa para contar às outras que a senha já foi trocada.
 const AVISO_SENHA_TROCADA = 'aurum_senha_trocada';
@@ -396,38 +404,21 @@ export function AuthProvider({ children }) {
     if (perfil) setCadastroPendenteErro(null);
 
     if (perfil) {
-      // select completo → fallback progressivo p/ bancos sem as colunas novas
-      let { data: rest, error: errRest } = await supabase
-        .from('restaurantes')
-        .select(COLUNAS_RESTAURANTE)
-        .eq('id', perfil.restaurante_id)
-        .maybeSingle();
-      if (errRest) {
-        // ⚠️ Cair para cá significa banco SEM a migração 27, e aí toda conta
-        // vira 'completo' — que é o fallback seguro (ninguém perde tela por
-        // acidente). Mas se a queda for por outro motivo, um cliente do plano
-        // Etiquetas ganha o app inteiro EM SILÊNCIO. O aviso existe para esse
-        // defeito não ser invisível no console de quem for investigar.
-        console.warn('[sessão] fallback do select de restaurantes — banco sem a coluna `produto` (migração 27)?', errRest?.message);
-        ({ data: rest, error: errRest } = await supabase
-          .from('restaurantes')
-          .select('nome, created_at, assinatura_ate, max_usuarios, bloqueado')
-          .eq('id', perfil.restaurante_id)
-          .maybeSingle());
-      }
-      if (errRest) {
-        ({ data: rest, error: errRest } = await supabase
-          .from('restaurantes')
-          .select('nome, created_at, assinatura_ate')
-          .eq('id', perfil.restaurante_id)
-          .maybeSingle());
-      }
-      if (errRest) {
-        ({ data: rest } = await supabase
-          .from('restaurantes')
-          .select('nome, created_at')
-          .eq('id', perfil.restaurante_id)
-          .maybeSingle());
+      // ⚠️ MENOS COLUNAS, SÓ QUANDO FALTA COLUNA (23/12/2026, auditoria). A
+      // leitura curta existe para banco sem as migrações novas, mas valia para
+      // QUALQUER erro: um tropeço do servidor na 1ª consulta e a conta chegava
+      // sem teste, sem cortesia, sem contrato e sem plano — como se fosse
+      // verdade. Quem estava em dia lia "Falta liberarmos o seu acesso", e o
+      // Pix do Etiquetas saía com o preço do Cozinha Pro. Outro erro: tenta de
+      // novo, inteira; não deu, vale a última confirmação (logo abaixo).
+      const lerCasa = (colunas) => supabase
+        .from('restaurantes').select(colunas).eq('id', perfil.restaurante_id).maybeSingle();
+      let { data: rest, error: errRest } = await lerCasa(COLUNAS_RESTAURANTE);
+      if (errRest && !faltaColuna(errRest)) ({ data: rest, error: errRest } = await lerCasa(COLUNAS_RESTAURANTE));
+      for (const colunas of COLUNAS_DE_BANCO_ANTIGO) {
+        if (!faltaColuna(errRest)) break;
+        console.warn('[sessão] banco sem as colunas novas de restaurantes:', errRest.message);
+        ({ data: rest, error: errRest } = await lerCasa(colunas));
       }
       // Restaurante não lido (a rede caiu no meio da abertura): os campos dele
       // vêm da última confirmação desta mesma conta, se houver — senão vale a
@@ -536,7 +527,11 @@ export function AuthProvider({ children }) {
     const { data: rest, error } = await supabase
       .from('restaurantes').select(COLUNAS_RESTAURANTE).eq('id', s.restauranteId).maybeSingle();
     if (geracaoRef.current !== geracao) return false; // saiu da conta no meio
-    if (error || !rest) {
+    // ⚠️ RESPONDEU E NÃO TROUXE A CASA: não é falta de internet (23/12/2026).
+    // O banco esconde a casa de quem foi desativado. Refaz a entrada, que lê o
+    // perfil e mostra "Acesso desativado"; antes ficava "sem internet".
+    if (!error && !rest) return carregarPerfil(s.usuarioId);
+    if (error) {
       // tentativa registrada: a tela recalcula o limite das 72 h
       setConfirmacao(c => ({ ...c, semInternet: true, tentativaEm: Date.now() }));
       return false;
@@ -568,10 +563,21 @@ export function AuthProvider({ children }) {
     marcarHora(Date.now());
     let ultima = Date.now();
     const tentar = () => { ultima = Date.now(); marcarHora(ultima); reconfirmar(); };
-    const aoVoltar = () => {
-      if (document.visibilityState === 'visible' && Date.now() - ultima > 5 * 60 * 1000) tentar();
+    // ⚠️ QUEM ESTÁ ESPERANDO CONFERE LOGO (23/12/2026, auditoria): a conta
+    // venceu, a pessoa pagou, mandou o comprovante no WhatsApp e voltou em 4
+    // minutos. A Aurum já tinha liberado, e a tela continuava "Sua assinatura
+    // venceu" por até 15. O mesmo com a conta que não pôde ser lida ao abrir.
+    const esperando = () => {
+      const s = sessaoRef.current;
+      return !!s?.restauranteId && (s.assinaturaLida === false || !statusAssinatura(s).ok);
     };
-    const intervalo = setInterval(tentar, 15 * 60 * 1000);
+    const aoVoltar = () => {
+      if (document.visibilityState === 'visible' && Date.now() - ultima > (esperando() ? 10 * 1000 : 5 * 60 * 1000)) tentar();
+    };
+    const intervalo = setInterval(() => {
+      if (Date.now() - ultima >= 15 * 60 * 1000
+        || (document.visibilityState === 'visible' && esperando())) tentar();
+    }, 60 * 1000);
     window.addEventListener('online', tentar);
     document.addEventListener('visibilitychange', aoVoltar);
     return () => {
@@ -657,8 +663,14 @@ export function AuthProvider({ children }) {
       // abertura é o `getSession` logo acima (e a cópia de até 72 h). Sair de
       // verdade chega como SIGNED_OUT, que continua limpando tudo.
       if (!uid && event === 'INITIAL_SESSION') return;
+      // ⚠️ A SESSÃO ACABOU: o que ainda estava entrando não grava mais nada
+      // (23/12/2026, auditoria). Senha trocada noutro aparelho: o servidor
+      // encerra esta sessão no meio da abertura, e as consultas seguintes, já
+      // sem login, voltavam vazias — o app abria sem casa nenhuma.
+      if (!uid) geracaoRef.current += 1;
       setTimeout(() => {
         if (uid) {
+          setErroDoLink(''); // entrou: o aviso do link velho não volta ao sair
           // o token renovou (ou o código foi confirmado): o nível do login
           // do super-admin pode ter mudado — relê (M51)
           if (sessaoRef.current?.eSuperAdmin && ['TOKEN_REFRESHED', 'SIGNED_IN', 'MFA_CHALLENGE_VERIFIED'].includes(event)) {
@@ -674,6 +686,10 @@ export function AuthProvider({ children }) {
           limparCacheLocal();
           setSessao(null); setUsuarios([]); setCarregando(false); setNivelLogin(null);
           marcarRecuperacao(false); setRecuperando(false); // sem sessão, a senha nova não salvaria
+          // ⚠️ O MODO SUPORTE ACABA JUNTO (23/12/2026, auditoria): ele ficava
+          // ligado, e quem entrasse depois na mesma aba caía na casa do cliente.
+          setImpersonando(null);
+          setConfirmacao({ confirmadoEm: null, desvioMs: 0, semInternet: false });
         }
       }, 0);
     });
@@ -937,6 +953,22 @@ export function AuthProvider({ children }) {
       return error ? (error.message || 'Não foi possível tirar o aparelho.') : '';
     } catch { return 'Sem internet: tente de novo.'; }
   }, []);
+  /**
+   * A senha do login mudou: solta a vaga dos outros aparelhos.
+   *
+   * ⚠️ SENÃO A CASA FICA SEM VAGA (23/12/2026, auditoria). Trocar a senha
+   * encerra a sessão dos outros aparelhos no Supabase, mas a vaga deles
+   * continuava ocupada por 30 dias. Eles entravam de novo com a senha nova e
+   * caíam em "Limite de aparelhos", com o Pix de R$ 20 na tela — no próprio
+   * dia da entrega, seguindo o que o painel manda fazer.
+   * Só tira quem está "ativo": quem espera a confirmação de um Pix fica.
+   */
+  const soltarOutrosAparelhos = useCallback(async () => {
+    const r = await listarAparelhos();
+    const outros = (r?.lista || []).filter(a => !a.este && a.situacao === 'ativo');
+    await Promise.all(outros.map(a => removerAparelho(a.id)));
+    return outros.length;
+  }, [listarAparelhos, removerAparelho]);
   /** "Já paguei" do aparelho a mais. Devolve o erro, ou ''. */
   const pedirAparelhoExtra = useCallback(async (pagador) => {
     try {
@@ -1242,24 +1274,24 @@ export function AuthProvider({ children }) {
   // a Administração pede senha neste aparelho? (banco sem a M62: não, como antes)
   const comSenhaAdm = !!sessao && !sessao.eSuperAdmin && !!sessao.cargo && (!!sessao.demo || admNoServidor !== false);
 
-  useEffect(() => {
-    if (!uidAdm) return undefined;
-    let vivo = true;
-    supabase.rpc('tem_senha_administracao').then(({ data, error }) => {
-      if (!vivo) return;
-      if (error) {
-        // banco sem a M62: segue como antes; erro de rede: fica o guardado
-        if (ehFuncaoAusente(error)) {
-          const v = { uid: uidAdm, servidor: false, temSenha: null };
-          setAdmInfo(v); cacheSet('_adm', uidAdm, v);
-        }
-        return;
-      }
-      const v = { uid: uidAdm, servidor: true, temSenha: !!data };
-      setAdmInfo(v); cacheSet('_adm', uidAdm, v);
-    }, () => { /* sem internet: fica o guardado */ });
-    return () => { vivo = false; };
+  // ⚠️ RELÊ A CADA CONFIRMAÇÃO DA CONTA (23/12/2026, auditoria), e não só ao
+  // entrar: o dono cria a senha no celular dele, e o aparelho da cozinha, que
+  // já estava aberto, seguia oferecendo "criar a primeira" até fechar o app.
+  const uidAdmRef = useRef(null);
+  useEffect(() => { uidAdmRef.current = uidAdm; }, [uidAdm]);
+  const conferirSenhaDaAdministracao = useCallback(async () => {
+    if (!uidAdm) return;
+    let resposta;
+    try { resposta = await supabase.rpc('tem_senha_administracao'); } catch { return; /* sem internet: fica o guardado */ }
+    if (uidAdmRef.current !== uidAdm) return; // saiu ou trocou de conta no meio
+    const { data, error } = resposta;
+    // banco sem a M62: segue como antes; erro de rede: fica o guardado
+    if (error && !ehFuncaoAusente(error)) return;
+    const v = error ? { uid: uidAdm, servidor: false, temSenha: null } : { uid: uidAdm, servidor: true, temSenha: !!data };
+    setAdmInfo(v); cacheSet('_adm', uidAdm, v);
   }, [uidAdm]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- pergunta ao servidor; o estado muda quando ele responde
+  useEffect(() => { conferirSenhaDaAdministracao(); }, [conferirSenhaDaAdministracao, confirmacao.confirmadoEm]);
 
   const abrirAdministracao = useCallback(async (senha) => {
     if (!sessao) return { ok: false, motivo: 'erro' };
@@ -1283,7 +1315,10 @@ export function AuthProvider({ children }) {
       const { data, error } = await supabase.rpc('abrir_administracao', { p_senha: senha });
       if (error) {
         if (ehFuncaoAusente(error)) return { ok: false, motivo: 'sem_servidor' };
-        return { ok: false, motivo: ehFalhaDeRede(error) ? 'rede' : 'erro', mensagem: error.message };
+        if (!ehFalhaDeRede(error)) return { ok: false, motivo: 'erro', mensagem: error.message };
+        // sem internet, ou o servidor fora do ar? são conselhos diferentes
+        const texto = await textoDaFalhaDeRede();
+        return texto === TEXTO_SERVIDOR_FORA ? { ok: false, motivo: 'erro', mensagem: texto } : { ok: false, motivo: 'rede' };
       }
       if (data?.ok) { setAdmAbertaDe(sessao.usuarioId); return { ok: true }; }
       if (data?.motivo === 'sem_senha') setAdmInfo({ uid: sessao.usuarioId, servidor: true, temSenha: false });
@@ -1360,8 +1395,9 @@ export function AuthProvider({ children }) {
     soltarProva();
     let cliente = null;
     try {
-      // (o e-mail já vem na sessão; a consulta cobre uma cópia antiga sem ele)
-      const email = sessao.email || (await supabase.auth.getUser()).data?.user?.email;
+      // ⚠️ O E-MAIL DE AGORA, do servidor (23/12/2026): trocado noutro
+      // aparelho, o da sessão aberta é o velho, e a senha certa dava errada.
+      const email = (await supabase.auth.getUser()).data?.user?.email || sessao.email;
       if (!email) return 'Sua sessão expirou. Entre de novo.';
       cliente = clienteAvulso();
       const { error } = await cliente.auth.signInWithPassword({ email, password: senhaLogin });
@@ -1439,10 +1475,11 @@ export function AuthProvider({ children }) {
       derrubado, limparDerrubado,
       confirmacao, reconfirmar, definirUnidadeDaConta, nivelLogin, verificarNivel,
       // aparelhos conectados (M64)
-      aparelho, conferirAparelho, listarAparelhos, removerAparelho, pedirAparelhoExtra,
+      aparelho, conferirAparelho, listarAparelhos, removerAparelho, soltarOutrosAparelhos, pedirAparelhoExtra,
       // a Administração com senha (23/11/2026)
       administracaoComSenha: comSenhaAdm, administracaoAberta: admAberta, temSenhaAdministracao: temSenhaAdm,
       abrirAdministracao, fecharAdministracao, confirmarSenhaDoLogin, definirSenhaAdministracao, admFechaEm,
+      conferirSenhaDaAdministracao,
     }), [
     sessaoEfetiva, carregando, usuarios, recuperando, sairDaRecuperacao, erroDoLink,
     convites, carregarConvites, revogarConvite, login, logout,
@@ -1451,8 +1488,9 @@ export function AuthProvider({ children }) {
     reativarUsuario, avisarPagamento, criarConta, trocarSenhaDe, removerConta,
     definirApelido, temPermissao, impersonando, verComoRestaurante, sairImpersonacao,
     derrubado, limparDerrubado, confirmacao, reconfirmar, definirUnidadeDaConta, nivelLogin, verificarNivel,
-    aparelho, conferirAparelho, listarAparelhos, removerAparelho, pedirAparelhoExtra,
+    aparelho, conferirAparelho, listarAparelhos, removerAparelho, soltarOutrosAparelhos, pedirAparelhoExtra,
     comSenhaAdm, admAberta, temSenhaAdm, abrirAdministracao, fecharAdministracao, admFechaEm, confirmarSenhaDoLogin, definirSenhaAdministracao,
+    conferirSenhaDaAdministracao,
   ]);
 
   return (

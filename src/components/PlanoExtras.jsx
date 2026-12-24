@@ -71,7 +71,6 @@ export function ResumoDoPlano() {
     : st.tipo === 'isento' ? 'sem cobrança'
     : st.tipo === 'cortesia' ? 'cortesia'
     : st.tipo === 'aguardando' ? 'aguardando liberação'
-    : st.tipo === 'indeterminado' ? 'situação indisponível'
     : 'assinatura vencida';
   const valor = parcela ? brl(parcela) : brl(mensalCombinado(prod.id, extras, sessao?.desconto));
   // ⚠️ REDESIGN (26/11/2026): a faixa azul-marinho com o botão dourado. O
@@ -84,7 +83,9 @@ export function ResumoDoPlano() {
       <span className="min-w-0">
         <span className={`block text-xs font-bold uppercase tracking-wide ${alerta ? 'text-perigo-tinta' : 'text-polo-gold'}`}>Seu plano</span>
         <span className={`block text-sm font-bold ${alerta ? 'text-perigo-tinta' : 'text-white'}`}>
-          {prod.label} · {situacao}{st.tipo === 'isento' ? '' : ` · ${valor}/mês`}
+          {/* conta que não pôde ser lida: o plano e o valor também são chute */}
+          {st.tipo === 'indeterminado' ? 'Situação indisponível: sem conexão com o servidor'
+            : <>{prod.label} · {situacao}{st.tipo === 'isento' ? '' : ` · ${valor}/mês`}</>}
           {imp.linhas.length > 0 && ` + impressora (parcela ${imp.linhas[0].numero} de ${imp.linhas[0].de})`}
         </span>
       </span>

@@ -17,9 +17,12 @@ import { traduzErroAuth } from './erros';
 /**
  * "Failed to fetch" (Chrome), "NetworkError…" (Firefox), "Load failed" (Safari).
  * ⚠️ AuthRetryableFetchError também: é o servidor respondendo 502/503/504
- * (projeto pausado ou acordando), e a mensagem dele é só "{}".
+ * (projeto pausado ou acordando), e a mensagem dele é só "{}". O banco
+ * acordando responde PGRST000 a PGRST003, com um texto em inglês sobre
+ * "schema cache": também é o servidor, não a conta.
  */
 export const ehFalhaDeRede = (erro) => erro?.name === 'AuthRetryableFetchError'
+  || /^PGRST00[0-3]$/.test(String(erro?.code || ''))
   || /network|fetch|load failed/i.test(String(erro?.message ?? erro ?? ''));
 
 /** O próprio aparelho diz que está sem rede (quando ele diz que tem, pode não ter). */

@@ -75,5 +75,12 @@ export const provaVencida = (erro) =>
   /confirme a senha do login|jwt expired|entre com o login da casa/i.test(String(erro?.message || ''));
 
 // A resposta de "esta função não existe no banco" (banco sem a M62)
-export const ehFuncaoAusente = (erro) =>
-  /does not exist|schema cache|could not find|not find the function|PGRST202/i.test(String(erro?.message || erro?.code || ''));
+// ⚠️ PELO CÓDIGO, NÃO PELO TEXTO (23/12/2026, auditoria). O banco acordando
+// responde "Could not query the database for the schema cache. Retrying."
+// (PGRST002), e as palavras "schema cache" viravam "banco sem a senha": a
+// Administração abria sem senha naquele aparelho, e ficava assim guardado.
+export const ehFuncaoAusente = (erro) => {
+  const codigo = String(erro?.code || '');
+  if (codigo) return codigo === 'PGRST202' || codigo === '42883';
+  return /could not find the function|function .*does not exist/i.test(String(erro?.message || ''));
+};

@@ -1,8 +1,22 @@
 import { useState } from 'react';
 import Botao from '../Botao';
 import { useAuth, SENHA_PRECISA_CODIGO } from '../../store/AuthContext';
+import { explicarErroAuth } from '../../utils/conexao';
+import { cacheGet, cacheSet } from '../../lib/cache';
 
 const MIN = 8; // o mesmo mínimo do projeto (C3, scripts/travas-de-senha.mjs)
+
+// ⚠️ O CÓDIGO FOI PEDIDO, E A PESSOA FOI BUSCAR NO E-MAIL (23/12/2026,
+// auditoria). A Administração fecha sozinha em 3 minutos: na volta, este
+// cartão nascia do zero, sem o campo do código, e salvar mandava OUTRO código
+// (o que ela tinha na mão deixava de valer). Agora lembra o pedido por 1 hora,
+// que é quanto o código dura. Só a hora: as senhas digitadas não ficam
+// guardadas em lugar nenhum.
+const DURA_O_CODIGO_MS = 60 * 60 * 1000;
+const codigoPedido = (uid) => {
+  const p = cacheGet('_senha', 'codigo', null);
+  return !!uid && p?.uid === uid && Date.now() - p.em < DURA_O_CODIGO_MS;
+};
 
 /**
  * Trocar a PRÓPRIA senha, de dentro do app.
@@ -25,14 +39,14 @@ const MIN = 8; // o mesmo mínimo do projeto (C3, scripts/travas-de-senha.mjs)
  * guarda as duas senhas digitadas: a pessoa só digita o código e confirma.
  */
 export default function CartaoMinhaSenha({ toast }) {
-  const { sessao, atualizarSenha, pedirCodigoDaSenha } = useAuth();
-  const [aberto, setAberto] = useState(false);
+  const { sessao, atualizarSenha, pedirCodigoDaSenha, soltarOutrosAparelhos } = useAuth();
+  const [aberto, setAberto] = useState(() => codigoPedido(sessao?.usuarioId));
   const [senha, setSenha] = useState('');
   const [repetir, setRepetir] = useState('');
   const [ver, setVer] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   // o Supabase pediu o código do e-mail: a partir daqui o botão confirma com ele
-  const [pediuCodigo, setPediuCodigo] = useState(false);
+  const [pediuCodigo, setPediuCodigo] = useState(() => codigoPedido(sessao?.usuarioId));
   const [codigo, setCodigo] = useState('');
 
   if (!sessao || sessao.demo || sessao.eSuperAdmin || sessao.cargo !== 'diretoria') return null;
@@ -40,14 +54,16 @@ export default function CartaoMinhaSenha({ toast }) {
   const fechar = () => {
     setAberto(false); setSenha(''); setRepetir(''); setVer(false);
     setPediuCodigo(false); setCodigo('');
+    cacheSet('_senha', 'codigo', null);
   };
 
   const mandarCodigo = async () => {
     setOcupado(true);
     const erro = await pedirCodigoDaSenha();
     setOcupado(false);
-    if (erro) { toast(`O código não foi enviado: ${erro}`, 'erro'); return; }
+    if (erro) { toast(`O código não foi enviado: ${await explicarErroAuth(erro)}`, 'erro'); return; }
     setPediuCodigo(true);
+    cacheSet('_senha', 'codigo', { uid: sessao.usuarioId, em: Date.now() });
     toast('Mandamos um código para o e-mail da conta. Digite-o abaixo.', 'sucesso', { duracao: 7000 });
   };
 
@@ -61,11 +77,16 @@ export default function CartaoMinhaSenha({ toast }) {
     }
     setOcupado(true);
     const erro = await atualizarSenha(senha, pediuCodigo ? codigo : undefined);
-    setOcupado(false);
+    if (erro) setOcupado(false);
     if (erro === SENHA_PRECISA_CODIGO) { await mandarCodigo(); return; }
-    if (erro) { toast(`A senha não foi trocada: ${erro}`, 'erro'); return; }
+    if (erro) { toast(`A senha não foi trocada: ${await explicarErroAuth(erro)}`, 'erro'); return; }
+    // os outros aparelhos saem da conta com a senha velha: a vaga deles também
+    const outros = await soltarOutrosAparelhos();
+    setOcupado(false);
     fechar();
-    toast('Senha trocada. Use a nova no próximo acesso.', 'sucesso', { duracao: 7000 });
+    toast(outros
+      ? 'Senha trocada. Os outros aparelhos vão pedir a senha nova.'
+      : 'Senha trocada. Use a nova no próximo acesso.', 'sucesso', { duracao: 7000 });
   };
 
   const inputCls = 'campo';

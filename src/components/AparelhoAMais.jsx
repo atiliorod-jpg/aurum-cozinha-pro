@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import Icon from './Icons';
 import Aviso from './Aviso';
-import { TecladoVariavel } from './SenhaDaAdministracao';
+import SenhaDaAdministracao, { TecladoVariavel } from './SenhaDaAdministracao';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
 import { montarPixBRCode } from '../utils/pix';
@@ -45,6 +45,8 @@ export default function AparelhoAMais({ aoSair }) {
   const [lista, setLista] = useState(null);       // null = fechada
   const [alvo, setAlvo] = useState(null);         // o aparelho a tirar, esperando a senha
   const [tirando, setTirando] = useState('');
+  // sem a senha da Administração (esquecida, ou nunca criada): cria pela do login
+  const [semASenha, setSemASenha] = useState(false);
 
   const brcode = PIX_CHAVE
     ? montarPixBRCode({ chave: PIX_CHAVE, nome: PIX_NOME, cidade: PIX_CIDADE, valor: ADICIONAL_APARELHO, txid: 'APARELHO' })
@@ -111,9 +113,13 @@ export default function AparelhoAMais({ aoSair }) {
     // a vaga abriu: o banco põe ESTE aparelho para dentro na próxima conferência
     await conferirAparelho();
   };
-  const pedirTirar = (a) => { if (administracaoAberta) tirar(a); else setAlvo(a); };
+  const pedirTirar = (a) => { setSemASenha(false); if (administracaoAberta) tirar(a); else setAlvo(a); };
+  // ⚠️ "ESQUECI A SENHA" TAMBÉM AQUI (23/12/2026, auditoria): os outros
+  // aparelhos podem não estar mais na mão (quebraram, ou a senha do login
+  // mudou e eles saíram). Sem isto, a única saída era pagar o aparelho a mais.
   const entrarComSenha = async (pin) => {
     const r = await abrirAdministracao(pin);
+    if (r?.motivo === 'sem_senha') { setSemASenha(true); return ''; }
     if (!r?.ok) return textoDaRecusa(r);
     await tirar(alvo);
     return '';
@@ -132,14 +138,26 @@ export default function AparelhoAMais({ aoSair }) {
           <p className="text-sm text-gray-700">Esta conta já tem {limite} aparelhos conectados.</p>
         </div>
 
-        {alvo ? (
+        {alvo && semASenha ? (
+          <div className="space-y-2">
+            <SenhaDaAdministracao comecarPeloLogin aoAbrir={() => tirar(alvo)} />
+            <button type="button" onClick={() => { setAlvo(null); setSemASenha(false); }} className="w-full min-h-11 text-sm font-semibold text-polo-navy">
+              Voltar aos aparelhos
+            </button>
+          </div>
+        ) : alvo ? (
           <div className="cartao space-y-3">
             <TecladoVariavel titulo="Senha da Administração" rotuloCampo="Senha da Administração"
               subtitulo={`Para tirar ${alvo.nome} da conta.`} textoBotao="Tirar" aoEnviar={entrarComSenha}
               rodape={(
-                <button type="button" onClick={() => setAlvo(null)} className="w-full min-h-11 text-sm font-semibold text-polo-navy">
-                  Voltar
-                </button>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setAlvo(null)} className="flex-1 min-h-11 text-sm font-semibold text-polo-navy">
+                    Voltar
+                  </button>
+                  <button type="button" onClick={() => setSemASenha(true)} className="flex-1 min-h-11 text-sm font-bold text-polo-navy underline underline-offset-2">
+                    Esqueci a senha
+                  </button>
+                </div>
               )} />
           </div>
         ) : (<>

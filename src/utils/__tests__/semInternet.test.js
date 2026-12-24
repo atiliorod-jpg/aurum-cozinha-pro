@@ -156,7 +156,7 @@ describe('o app usa essas regras em todos os caminhos', () => {
   });
 
   it('com o app aberto, confere de novo: a cada 15 min, quando a internet volta e ao voltar à tela', () => {
-    expect(auth).toMatch(/setInterval\(tentar, 15 \* 60 \* 1000\)/);
+    expect(auth).toMatch(/Date\.now\(\) - ultima >= 15 \* 60 \* 1000/);
     expect(auth).toMatch(/window\.addEventListener\('online', tentar\)/);
     expect(auth).toMatch(/document\.addEventListener\('visibilitychange', aoVoltar\)/);
   });

@@ -35,6 +35,9 @@ describe('a senha', () => {
     expect(ehFuncaoAusente({ message: 'Could not find the function public.abrir_administracao(p_senha) in the schema cache' })).toBe(true);
     expect(ehFuncaoAusente({ code: 'PGRST202' })).toBe(true);
     expect(ehFuncaoAusente({ message: 'Failed to fetch' })).toBe(false);
+    // o banco acordando também fala em "schema cache": não é "banco sem a senha"
+    expect(ehFuncaoAusente({ code: 'PGRST002', message: 'Could not query the database for the schema cache. Retrying.' })).toBe(false);
+    expect(ehFuncaoAusente({ message: 'Could not query the database for the schema cache. Retrying.' })).toBe(false);
   });
 });
 
