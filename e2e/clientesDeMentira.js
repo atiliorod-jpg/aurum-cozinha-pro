@@ -26,7 +26,8 @@ export const CONTRATO = id(2);
 export const RESTAURANTES = [
   cliente(1, 'Bistrô da Praça', { assinatura_ate: dias(3), aviso_pagamento_em: dias(-0.1), aviso_pagamento_plano: 'mensal', aviso_pagamento_nome: 'João da Silva', aparelhos_extras: 1 }),
   cliente(2, 'Restaurante e Pizzaria Sabor do Agreste Pernambucano', { assinatura_ate: dias(-4), parcela_contrato: 99.9 }),
-  cliente(3, 'Café Aurora', { teste_ate: dias(1.5) }),
+  // ⚠️ dias inteiros: com 1,5 dava "2 dias" à tarde e "1 dia" de manhã, e o robô barrava a publicação
+  cliente(3, 'Café Aurora', { teste_ate: dias(2) }),
   cliente(4, 'Cantina Velha', { assinatura_ate: dias(-20) }),
   cliente(5, 'Hotel Beira-Mar', { assinatura_ate: dias(40), bloqueado: true, produto: 'completo' }),
   cliente(6, 'Escola de Gastronomia', { regime: 'cortesia', regime_motivo: 'parceria', cortesia_ate: dias(200) }),
