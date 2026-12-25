@@ -44,9 +44,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['logo-aurum.png', 'pwa-192.png', 'pwa-512.png', 'pwa-maskable-512.png'],
       manifest: {
-        name: 'Aurum Cozinha Pro',
-        short_name: 'Aurum Cozinha',
-        description: 'Controle de estoque e produção de cozinha profissional',
+        name: 'Aurum Etiquetas',
+        short_name: 'Etiquetas',
+        description: 'Etiquetas de validade e desperdício para cozinha profissional',
         start_url: base,
         scope: base,
         display: 'standalone',

@@ -8,7 +8,7 @@ import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
 import { supabase } from '../lib/supabase';
 import {
-  statusAssinatura, produtoDe, PRODUTOS, fmtPreco, mensalCombinado, diasAte,
+  statusAssinatura, produtoDe, fmtPreco, mensalCombinado, diasAte,
   IMPRESSORA_PARCELADA, totalDaImpressora, impressoraEmPagamento, parcelaDasImpressoras, saldoDaImpressora, planoPorId,
   formaTravada, parcelasComPixProprio, vencimentoDaParcela,
 } from '../utils/assinatura';
@@ -202,41 +202,6 @@ export function SecaoImpressora({ impressoras }) {
             <Botao tamanho="sm" onClick={pedir} disabled={enviando}>{enviando ? 'Enviando…' : 'Enviar pedido'}</Botao>
           </div>
         </div>
-      )}
-    </section>
-  );
-}
-
-/**
- * O Aurum Cozinha Pro — veio da Administração do plano Etiquetas. Some para
- * quem já tem o completo.
- *
- * ⚠️ Enquanto `emBreve` estiver ligado, anuncia sem prometer: o toque vira
- * PEDIDO (fila de interessados), não pagamento.
- */
-export function SecaoCozinhaPro() {
-  const { sessao } = useAuth();
-  const { abrirAjuda } = useUI();
-  const prod = produtoDe(sessao);
-  if (prod.id !== 'etiquetas') return null;
-  return (
-    <section className="bg-polo-navy rounded-2xl p-5 mb-5 space-y-3">
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-sm font-bold text-polo-gold">O Aurum Cozinha Pro</p>
-        {PRODUTOS.completo.emBreve
-          ? <span className="text-xs font-bold text-polo-navy bg-polo-gold rounded-full px-2 py-0.5 flex-shrink-0">em breve</span>
-          : <span className="text-xs text-white/80 flex-shrink-0">{brl(PRODUTOS.completo.precoMes)}/mês</span>}
-      </div>
-      <ul className="text-xs text-white/90 space-y-1">
-        <li>Estoque com entradas, saídas e contagem</li>
-        <li>Compras, produção por ficha e receitas</li>
-        <li>Relatórios de consumo, perdas e custo</li>
-      </ul>
-      <p className="text-xs text-white/70">Seus itens e etiquetas continuam onde estão.</p>
-      {PRODUTOS.completo.emBreve ? (
-        <Botao variante="sobreNavy" tamanho="sm" onClick={() => abrirAjuda('pedido')}>Quero saber quando abrir</Botao>
-      ) : (
-        <Botao variante="sobreNavy" tamanho="sm" onClick={() => abrirAjuda('pedido')}>Quero o Cozinha Pro</Botao>
       )}
     </section>
   );

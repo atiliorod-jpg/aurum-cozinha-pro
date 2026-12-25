@@ -47,9 +47,11 @@ describe('Administração do cliente enxuta; conta e dinheiro em Planos e pagame
     expect(ajustes).not.toMatch(/Preciso de outra unidade/);
   });
 
-  it('Planos e pagamento: impressora e Cozinha Pro; sem unidades e sem contas da equipe', () => {
+  it('Planos e pagamento: impressora, sem anúncio do Pro; sem unidades e sem contas da equipe', () => {
     expect(pagamento).toMatch(/<Layout title="Planos e pagamento"/);
-    expect(pagamento).toMatch(/<SecaoImpressora impressoras=\{impressoras\} \/>\s*<SecaoCozinhaPro \/>/);
+    expect(pagamento).toMatch(/<SecaoImpressora impressoras=\{impressoras\} \/>/);
+    // 25/12/2026: o Cozinha Pro saiu da venda, e nenhuma tela do cliente o anuncia
+    expect(pagamento).not.toMatch(/Cozinha Pro \/>|SecaoCozinhaPro/);
     expect(pagamento).not.toMatch(/SecaoUnidades|SecaoContas/);
     expect(extras).not.toMatch(/<section id="unidades"|<section id="contas"/);
     expect(extras).toMatch(/Planos e pagamento<\/span>/);

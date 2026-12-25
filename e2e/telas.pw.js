@@ -42,7 +42,7 @@ async function entrarNaDemo(page, plano) {
   // a demonstração abre o WhatsApp da Aurum para avisar do visitante — no
   // robô, não; e a janela de impressão do navegador travaria o teste
   await page.addInitScript(() => { window.open = () => null; window.print = () => {}; });
-  await page.goto('/');
+  await page.goto(/Pro/.test(plano) ? '/?teste=pro' : '/');
   await page.getByRole('button', { name: 'Ver demonstração' }).click();
   await page.getByPlaceholder('Seu nome').fill('Robô de teste');
   await page.getByPlaceholder('WhatsApp com DDD').fill('81999999999');
@@ -148,7 +148,7 @@ test('plano Pro, Estoque Seco: etiqueta de abertura, ambiente como padrão, e va
   const erros = [];
   page.on('pageerror', (e) => erros.push(`erro de JavaScript: ${e.message}`));
   await page.addInitScript(() => { window.open = () => null; window.print = () => {}; });
-  await page.goto('/');
+  await page.goto('/?teste=pro');
   await page.getByRole('button', { name: 'Ver demonstração' }).click();
   await page.getByPlaceholder('Seu nome').fill('Robô de teste');
   await page.getByPlaceholder('WhatsApp com DDD').fill('81999999999');
@@ -210,4 +210,17 @@ test('plano Etiquetas: a folha para a vigilância leva a etiqueta impressa para 
   if (process.env.FOTO_DA_FOLHA) await page.pdf({ path: process.env.FOTO_DA_FOLHA, format: 'A4' }).catch(() => {});
   if (process.env.FOTO_DA_FOLHA) await page.screenshot({ path: `${process.env.FOTO_DA_FOLHA}.png` });
   expect(erros, erros.join('\n')).toEqual([]);
+});
+
+// 25/12/2026: o Cozinha Pro saiu da venda e da demonstração pública
+test('quem chega para conhecer ou se cadastrar só vê o Aurum Etiquetas', async ({ page }) => {
+  await page.goto('/');
+  await expect(page).toHaveTitle('Aurum Etiquetas');
+  await expect(page.getByText(/Cozinha Pro/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ver demonstração' }).click();
+  await expect(page.getByRole('button', { name: /^Aurum Etiquetas/ })).toBeVisible();
+  await expect(page.getByText(/Cozinha Pro|em breve/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cadastrar meu restaurante →' }).click();
+  await expect(page.getByText('Aurum Etiquetas', { exact: true }).last()).toBeVisible();
+  await expect(page.getByText(/Cozinha Pro|em breve/)).toHaveCount(0);
 });

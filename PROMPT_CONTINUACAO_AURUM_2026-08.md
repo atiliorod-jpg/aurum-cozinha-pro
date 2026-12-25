@@ -184,6 +184,17 @@ O nome impresso vem do **estoque** (opcional) com queda para o da conta.
 
 ---
 
+## Onde paramos (25/12/2026) — O COZINHA PRO SAIU DA VENDA E VAI SER REFEITO DO ZERO
+
+Decisão do dono: o produto é o **Aurum Etiquetas** (etiquetas + desperdício). O Pro atual está
+confuso e **só fica para teste**; não foi apagado.
+- `PRODUTOS_A_VENDA` (`utils/assinatura.js`) é o que o cliente vê; `emTeste` marca o Pro.
+- Nenhuma tela do cliente anuncia o Pro. O app instalado passou a se chamar "Aurum Etiquetas".
+- A demonstração do Pro só abre por `/?teste=pro` (o robô usa) e pelo painel da Aurum.
+- O texto dos Termos ainda cita o Pro: muda junto com os Termos novos.
+- O Pro novo parte do Etiquetas, igual ou melhor, e só ganha o que a cozinha usa. A proposta está com
+  o dono; **não construir antes de ele aprovar**, e não apagar o Pro atual sem ele confirmar.
+
 ## Onde paramos (24/12/2026, tarde) — PACOTE 3 (M71), DECISÕES A–E E A FOLHA DA VIGILÂNCIA
 
 O dono liberou o trabalho na noite de 23 para 24/12. Fora da liberação: gastar dinheiro, texto dos

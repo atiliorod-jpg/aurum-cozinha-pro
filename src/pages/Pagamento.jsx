@@ -8,7 +8,7 @@ import { montarPixBRCode } from '../utils/pix';
 import { supabase } from '../lib/supabase';
 import { fmtData, isoLocal } from '../utils/formatters';
 import { useLocation } from 'react-router-dom';
-import { SecaoCozinhaPro, SecaoCobrancasAvulsas, SecaoImpressora } from '../components/PlanoExtras';
+import { SecaoCobrancasAvulsas, SecaoImpressora } from '../components/PlanoExtras';
 import { useMinhasImpressoras } from '../components/useMinhasImpressoras';
 import Icon from '../components/Icons';
 import { plural } from '../utils/formatters';
@@ -490,7 +490,6 @@ export default function Pagamento() {
           mostra. "Outro CNPJ" e "Contas da equipe" saíram no mesmo dia. */}
       <div className="mt-5">
         <SecaoImpressora impressoras={impressoras} />
-        <SecaoCozinhaPro />
       </div>
 
       {linkIndicacao && (

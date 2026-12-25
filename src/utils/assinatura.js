@@ -74,14 +74,14 @@ export const PRODUTOS = {
     label: 'Aurum Cozinha Pro',
     precoMes: 399,
     resumo: 'Estoque, compras, produção, receitas, relatórios — e as etiquetas junto.',
-    // ⚠️ AINDA NÃO SE VENDE. O produto existe e funciona, mas está em teste — e
-    // vender agora é assumir suporte de um app que ainda vai mudar de forma.
-    // A tela de cadastro mostra "em breve" e não deixa escolher; o super-admin
-    // continua podendo ATIVAR uma conta nele pelo painel, que é como um piloto
-    // começa.
-    emBreve: true,
+    // ⚠️ NÃO SE VENDE NEM SE ANUNCIA (25/12/2026, decisão do dono): o Pro vai ser
+    // refeito do zero, e só volta à venda se prestar. Nenhuma tela do cliente
+    // fala dele. Quem abre uma conta nele é a Aurum, pelo painel, para testar.
+    emTeste: true,
   },
 };
+/** O que o cliente pode ver e contratar. */
+export const PRODUTOS_A_VENDA = Object.values(PRODUTOS).filter(p => !p.emTeste);
 export const PRODUTO_PADRAO = 'completo';
 // Aceita tanto o id ('etiquetas') quanto a sessão inteira — as telas chamam dos
 // dois jeitos, e um `sessao.produto` indefinido tem que cair no completo.
@@ -112,7 +112,7 @@ const mensalDe = (produto) => produtoDe(produto).precoMes;
 // O Etiquetas inclui até 3 aparelhos conectados na mesma conta. O 4º mostra o
 // Pix de ADICIONAL_APARELHO e só entra depois que a Aurum confirma; daí em
 // diante, cada aparelho a mais soma ADICIONAL_APARELHO em TODA cobrança
-// (`restaurantes.aparelhos_extras`). O Cozinha Pro (em breve) não tem limite.
+// (`restaurantes.aparelhos_extras`). O Cozinha Pro (em teste) não tem limite.
 // ⚠️ PARIDADE com limite_de_aparelhos() da M64: 3 aqui, 3 lá.
 // ⚠️ SUBSTITUI AS UNIDADES (M46): "outro CNPJ" saiu do app em 24/11/2026 —
 // cada CNPJ é uma conta. `extras` em todas as contas abaixo são APARELHOS

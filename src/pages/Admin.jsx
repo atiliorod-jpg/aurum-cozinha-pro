@@ -1885,7 +1885,7 @@ O que está lá agora é guardado antes, então dá para desfazer. Os aparelhos 
             Abre a demonstração com dados de exemplo. Nada é salvo e você volta para o painel ao sair.
           </p>
           <div className="flex flex-wrap gap-2">
-            {[['etiquetas', 'Aurum Etiquetas'], ['completo', 'Aurum Cozinha Pro']].map(([id, l]) => (
+            {[['etiquetas', 'Aurum Etiquetas'], ['completo', 'Cozinha Pro (em teste)']].map(([id, l]) => (
               <button key={id} onClick={() => verDemo(id)}
                 className="text-xs font-bold text-polo-navy border border-polo-navy/30 rounded-lg px-3 min-h-11">
                 {l}

@@ -39,7 +39,8 @@ export async function entrarNaDemo(page, plano, cozinha = /^Cozinha de Produçã
   // a demonstração abre o WhatsApp da Aurum para avisar do visitante — no
   // robô, não; e a janela de impressão do navegador travaria o teste
   await page.addInitScript(() => { window.open = () => null; window.print = () => {}; });
-  await page.goto('/');
+  // o Pro saiu da demonstração pública (25/12/2026): só pela porta dos testes
+  await page.goto(/Pro/.test(plano) ? '/?teste=pro' : '/');
   await page.getByRole('button', { name: 'Ver demonstração' }).click();
   await page.getByPlaceholder('Seu nome').fill('Robô de teste');
   await page.getByPlaceholder('WhatsApp com DDD').fill('81999999999');

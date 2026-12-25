@@ -17,7 +17,7 @@ async function entrarNoPro(page) {
     if (m.type() === 'error' && !ruidoDeRede.test(m.text())) erros.push(`console: ${m.text()}`);
   });
   await page.addInitScript(() => { window.open = () => null; window.print = () => {}; });
-  await page.goto('/');
+  await page.goto('/?teste=pro');
   await page.getByRole('button', { name: 'Ver demonstração' }).click();
   await page.getByPlaceholder('Seu nome').fill('Robô de teste');
   await page.getByPlaceholder('WhatsApp com DDD').fill('81999999999');

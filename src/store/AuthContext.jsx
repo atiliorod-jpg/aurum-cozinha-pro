@@ -382,7 +382,7 @@ export function AuthProvider({ children }) {
       const { error: errPend } = await supabase.rpc('criar_restaurante', {
         p_nome_restaurante: c.nomeRestaurante,
         p_nome_admin: c.nome,
-        p_produto: c.produto || 'completo',
+        p_produto: c.produto || 'etiquetas',
         p_cnpj: c.cnpj || null,
         p_whatsapp: c.whatsapp || null,
         p_cidade: c.cidade || null,
@@ -1007,7 +1007,7 @@ export function AuthProvider({ children }) {
     };
     const argsCompletos = {
       ...args,
-      p_produto: produto || 'completo',
+      p_produto: produto || 'etiquetas',
       p_cnpj: cnpj || null,
       p_whatsapp: whatsapp || null,
       p_cidade: cidade || null,
@@ -1018,7 +1018,7 @@ export function AuthProvider({ children }) {
     // chamada inteira. Degrada em DOIS passos para o cadastro nunca falhar por
     // migração não rodada — o super-admin ajusta os dados depois no painel.
     if (errRpc && /p_cnpj|p_whatsapp|p_cidade|p_uf|does not exist|schema cache|not find|function/i.test(errRpc.message || '')) {
-      ({ error: errRpc } = await supabase.rpc('criar_restaurante', { ...args, p_produto: produto || 'completo' }));
+      ({ error: errRpc } = await supabase.rpc('criar_restaurante', { ...args, p_produto: produto || 'etiquetas' }));
     }
     if (errRpc && /p_produto|does not exist|schema cache|not find|function/i.test(errRpc.message || '')) {
       ({ error: errRpc } = await supabase.rpc('criar_restaurante', args));

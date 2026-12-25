@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../store/AuthContext';
-import { PRODUTOS, fmtPreco } from '../utils/assinatura';
+import { PRODUTOS, PRODUTOS_A_VENDA, fmtPreco } from '../utils/assinatura';
 import { validarCNPJ, formatarCNPJ, validarTelefone, formatarTelefone, soDigitos, UFS } from '../utils/documentos';
 import { explicarErroAuth as traduz } from '../utils/conexao';
 import { TERMOS_VERSAO } from './Termos';
@@ -28,30 +28,25 @@ function CampoSenha({ valor, onChange, aria, placeholder, autoComplete, onEnter 
 }
 
 
-// Produto do link direto (?produto=etiquetas) — mesmo mecanismo do convite.
-// É o link que o dono manda no WhatsApp depois da visita comercial: o cliente
-// cai já na demonstração do plano certo, em vez de ver o app inteiro e depois
-// descobrir que comprou outra coisa.
-const produtoDaURL = (() => {
-  try {
-    const p = new URLSearchParams(window.location.search).get('produto') || '';
-    return p === 'etiquetas' ? 'etiquetas' : '';
-  } catch { return ''; }
+// O link que o dono manda no WhatsApp depois da visita (?produto=etiquetas) já
+// abre a demonstração.
+const linkDaVisita = (() => {
+  try { return new URLSearchParams(window.location.search).get('produto') === 'etiquetas'; } catch { return false; }
+})();
+
+// ⚠️ A PORTA DOS TESTES (25/12/2026). O Cozinha Pro saiu da venda e da
+// demonstração pública; `?teste=pro` ainda abre a demonstração dele, para o dono
+// e para o robô. Não é segredo nem trava: a demonstração não tem dado de ninguém.
+const demoDoPro = (() => {
+  try { return new URLSearchParams(window.location.search).get('teste') === 'pro'; } catch { return false; }
 })();
 
 export default function Login() {
   const { login, esqueceuSenha, criarPrimeiroAdmin, reenviarConfirmacao, entrarDemo, erroDoLink } = useAuth();
   const [modo, setModo] = useState('entrar'); // entrar | novo | esqueci
   const [aceitouTermos, setAceitouTermos] = useState(false);
-  // Produto escolhido no cadastro. O padrao e o ETIQUETAS: e o produto de
-  // entrada, e quem quer o completo escolhe conscientemente. O link direto
-  // (?produto=etiquetas) so confirma o padrao; quem chega sem parametro ve os
-  // dois cartoes do mesmo jeito.
-  // ⚠️ Nunca nasce no plano que ainda não se vende: um `?produto=completo` na
-  // URL levaria ao cadastro com um plano que o próprio botão não oferece, e o
-  // cadastro criaria a conta nele.
-  const [produto, setProduto] = useState(
-    PRODUTOS[produtoDaURL]?.emBreve || !produtoDaURL ? 'etiquetas' : produtoDaURL);
+  // só há um plano à venda; quem abre conta em outro é a Aurum, pelo painel
+  const plano = PRODUTOS_A_VENDA[0];
   const [carregando, setCarregando] = useState(false);
   // ⚠️ Link de e-mail que falhou (expirado, já usado) começa mostrado. Sem
   // isto o app abria a tela de entrada limpa, como se nada tivesse acontecido,
@@ -84,7 +79,7 @@ export default function Login() {
   // tinha que achar sozinho o botão de demonstração e escolher o plano de novo.
   // O comentário do código dizia que "o cliente cai já na demonstração" — não
   // caía. Agora cai.
-  const [querDemo, setQuerDemo] = useState(!!produtoDaURL);
+  const [querDemo, setQuerDemo] = useState(linkDaVisita);
   const [demoNome, setDemoNome] = useState('');
   const [demoFone, setDemoFone] = useState('');
 
@@ -135,7 +130,7 @@ export default function Login() {
     setCarregando(true);
     const err = await criarPrimeiroAdmin({
       nome: nome.trim(), email: email.trim(), senha,
-      nomeRestaurante: nomeRest.trim(), produto,
+      nomeRestaurante: nomeRest.trim(), produto: plano.id,
       // só dígitos: é assim que o banco guarda, e é o que faz o índice único
       // de CNPJ funcionar de verdade
       cnpj: soDigitos(cnpj), whatsapp: soDigitos(whatsapp),
@@ -176,20 +171,8 @@ export default function Login() {
         <div className="text-center mb-8">
           <img src={`${import.meta.env.BASE_URL}logo-aurum.png`} alt="Aurum Serviços Gastronômicos"
             className="w-32 h-32 mx-auto rounded-3xl ring-1 ring-polo-gold/30 shadow-2xl object-cover mb-5" />
-          {/* ⚠️ QUEM VEM PELO LINK DE ETIQUETAS LÊ O NOME DE ETIQUETAS. A tela
-              anunciava "Aurum Cozinha Pro — Produção interna e estoque" para
-              quem tinha acabado de ser convencido a comprar impressão de
-              etiqueta: nome de outro produto e uma frase sobre estoque, que é
-              justamente o que ele não está levando. Sem parâmetro na URL fica a
-              chamada da casa, que cobre os dois. */}
-          <h1 className="text-2xl font-bold text-polo-gold">
-            {produtoDaURL ? PRODUTOS[produtoDaURL].label : 'Aurum'}
-          </h1>
-          <p className="text-white/85 text-sm mt-1">
-            {produtoDaURL
-              ? 'Etiquetas de validade para cozinha profissional'
-              : 'Etiquetas de validade e controle de cozinha profissional'}
-          </p>
+          <h1 className="text-2xl font-bold text-polo-gold">{plano.label}</h1>
+          <p className="text-white/85 text-sm mt-1">Etiquetas de validade e desperdício para cozinha profissional</p>
         </div>
 
         <div className="bg-white rounded-2xl p-6 space-y-3 shadow-2xl">
@@ -246,17 +229,14 @@ export default function Login() {
                   <input type="tel" inputMode="numeric" aria-label="Seu WhatsApp" value={demoFone}
                     onChange={e => setDemoFone(formatarTelefone(e.target.value))}
                     placeholder="WhatsApp com DDD" className={campo} />
-                  {/* ⚠️ A DEMONSTRAÇÃO ABRE OS DOIS, inclusive o que ainda não se
-                      vende: ver funcionando é o que faz alguém esperar por ele.
-                      O selo evita a promessa de que já dá para assinar. */}
-                  {Object.values(PRODUTOS).map(p => (
+                  {(demoDoPro ? Object.values(PRODUTOS) : PRODUTOS_A_VENDA).map(p => (
                     <button key={p.id} onClick={() => abrirDemo(p.id)}
                       className="w-full text-left rounded-xl p-3 border-2 border-gray-200 active:scale-[0.99] transition-transform">
                       <span className="flex items-center justify-between gap-2">
                         <span className="font-bold text-sm text-polo-navy">{p.label}</span>
                         <span className="text-xs font-bold text-polo-navy flex-shrink-0">
-                          {p.emBreve
-                            ? <span className="text-gray-600 bg-gray-200 rounded-full px-2 py-0.5">em breve</span>
+                          {p.emTeste
+                            ? <span className="text-gray-600 bg-gray-200 rounded-full px-2 py-0.5">em teste</span>
                             : <>R$ {fmtPreco(p.precoMes)}<span className="font-normal text-gray-500">/mês</span></>}
                         </span>
                       </span>
@@ -333,46 +313,12 @@ export default function Login() {
           {modo === 'novo' && !aguardandoEmail && <>
             <h2 className="font-bold text-polo-navy">Cadastrar restaurante</h2>
 
-            {/* ⚠️ A escolha do produto vem ANTES dos campos, e é decisão do
-                cliente — não algo que se descobre no dia 8. Nascer tudo como
-                etiquetas quebraria quem quer o completo; nascer tudo completo
-                e rebaixar depois é pior: a pessoa passa o teste conhecendo
-                telas que vai perder, e isso é a sensação de produto capado. */}
-            <div className="space-y-2">
-              {/* ⚠️ O COMPLETO APARECE MAS NÃO SE ESCOLHE. Ele existe e funciona,
-                  mas está em teste — vender agora é assumir suporte de um app
-                  que ainda vai mudar de forma. Escondê-lo seria pior: quem já
-                  ouviu falar acharia que sumiu, e some também a chance de dizer
-                  "já já tem". Fica visível, cinza, com "em breve". */}
-              {Object.values(PRODUTOS).map(p => {
-                const sel = produto === p.id;
-                if (p.emBreve) {
-                  return (
-                    <div key={p.id} aria-disabled="true"
-                      className="w-full text-left rounded-xl p-3 border-2 border-gray-200 bg-gray-50 opacity-70">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-sm text-gray-600">{p.label}</span>
-                        <span className="text-xs font-bold text-gray-600 bg-gray-200 rounded-full px-2 py-0.5 flex-shrink-0">
-                          em breve
-                        </span>
-                      </div>
-                      <p className="text-xs text-gray-600 mt-0.5">{p.resumo}</p>
-                    </div>
-                  );
-                }
-                return (
-                  <button key={p.id} type="button" onClick={() => setProduto(p.id)}
-                    aria-pressed={sel}
-                    className={`w-full text-left rounded-xl p-3 border-2 transition-colors
-                      ${sel ? 'border-polo-gold bg-polo-beige' : 'border-gray-200 bg-white'}`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-sm text-polo-navy">{p.label}</span>
-                      <span className="text-sm font-bold text-polo-navy flex-shrink-0">R$ {fmtPreco(p.precoMes)}<span className="text-xs font-normal text-gray-500">/mês</span></span>
-                    </div>
-                    <p className="text-xs text-gray-600 mt-0.5">{p.resumo}</p>
-                  </button>
-                );
-              })}
+            <div className="rounded-xl p-3 border-2 border-polo-gold bg-polo-beige">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-sm text-polo-navy">{plano.label}</span>
+                <span className="text-sm font-bold text-polo-navy flex-shrink-0">R$ {fmtPreco(plano.precoMes)}<span className="text-xs font-normal text-gray-500">/mês</span></span>
+              </div>
+              <p className="text-xs text-gray-600 mt-0.5">{plano.resumo}</p>
             </div>
 
             {/* ⚠️ NÃO PROMETE MAIS DIAS GRÁTIS. Até 03/09/2026 quem preenchia o
@@ -381,7 +327,7 @@ export default function Login() {
                 que não vem sozinho seria a pior das promessas falsas: a pessoa
                 termina o cadastro e encontra a porta fechada. */}
             <p className="text-xs font-semibold text-green-700">
-              R$ {PRODUTOS[produto].precoMes.toFixed(2).replace('.', ',')}/mês · fale com a Aurum para liberar seu acesso.
+              Fale com a Aurum para liberar seu acesso.
             </p>
             <p className="text-xs text-gray-600 -mt-1">
               Dá para trocar de plano depois — é só falar com a equipe. Nada do que você cadastrar se perde.
