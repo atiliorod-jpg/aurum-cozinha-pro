@@ -1,10 +1,10 @@
-# Aurum Cozinha Pro
+# Aurum Etiquetas
 
-Controle de estoque e produção para cozinhas profissionais. PWA offline-first, multi-restaurante (multi-tenant), feito para tablet compartilhado na cozinha.
+Etiquetas de validade e registro de desperdício para cozinhas profissionais. PWA offline-first, multi-restaurante (multi-tenant), feito para um aparelho compartilhado na cozinha.
 
-- **Produção:** https://atiliorod-jpg.github.io/aurum-cozinha-pro/
+- **Produção:** https://app.aurumcozinha.com.br/
 - **Stack:** React 19 + Vite + Tailwind CSS 3 · Supabase (Postgres + Auth + Realtime, RLS multi-tenant) · vite-plugin-pwa
-- Obs.: a **pasta local** tem o mesmo nome do produto e do repositório, `aurum-cozinha-pro` (renomeada em 23/11/2026, a pedido do dono).
+- Obs.: a **pasta local** e o repositório guardam o nome antigo do projeto, `aurum-cozinha-pro`.
 
 ## Rodar localmente
 
@@ -23,7 +23,7 @@ VITE_SUPABASE_URL=<url do projeto Supabase>
 VITE_SUPABASE_ANON_KEY=<publishable/anon key>
 ```
 
-**Não há login de teste** — o banco de produção tem só o super-admin (contas de teste foram apagadas em 07/07/2026). Para experimentar sem cadastrar, use o botão **"🎬 Ver demonstração"** no Login (100% local, não toca o Supabase). Para testar fluxos completos, crie contas descartáveis `teste-e2e-*@aurum.app` e apague-as depois via SQL.
+**Não há login de teste** — o banco de produção tem só o super-admin (contas de teste foram apagadas em 07/07/2026). Para experimentar sem cadastrar, use o botão **"Ver demonstração"** no Login (100% local, não toca o Supabase). Para testar fluxos completos, crie contas descartáveis `teste-e2e-*@aurum.app` e apague-as depois via SQL.
 
 ## Banco de dados — ORDEM DOS SCRIPTS SQL (importante!)
 
@@ -83,9 +83,9 @@ select policyname, cmd from pg_policies where tablename = 'perfis' and cmd = 'IN
 
 **Corte de plano também no RLS (migração 10):** conta bloqueada ou com teste+assinatura vencidos continua LENDO os dados, mas qualquer escrita em `registros`/`documentos` é negada pelo banco (`restaurante_pode_escrever`) — a tela de bloqueio do app deixou de ser a única barreira. Se o plano vencer com o app offline, o outbox falha ao sincronizar: comportamento intencional (renovou → volta a subir). O período de teste (`interval '7 days'`) precisa ficar IGUAL a `TESTE_DIAS` em `src/utils/assinatura.js`.
 
-## Permissões por função (matriz configurável)
+## Quem pode o quê
 
-A diretoria (quem cria o restaurante já entra assim) tem acesso total sempre. Em **Config → Acessos** ela ajusta uma matriz do que **cozinha** e **gerência** podem fazer (ver relatório, configurar, remover lançamentos, inventário, produtos, auditoria) — guardada em `prefs.permissoes`, com defaults que reproduzem o comportamento hierárquico antigo (`src/utils/permissoes.js`, helper `pode()`). É uma trava de **interface** (organiza a equipe, evita acidentes num time pequeno); as barreiras duras — criar convite, trocar cargo, painel admin — continuam enforçadas por cargo no banco.
+A casa tem um login só. A equipe entra pelo nome e por uma senha de 2 números, e a **Administração** abre com a senha dela (4 a 8 números), conferida no servidor. O que muda configuração, equipe e relatório é protegido também pelo banco.
 
 ## Pentest / regressão de segurança
 
@@ -99,8 +99,6 @@ node scripts/pentest-limpar.mjs        # LIMPA as contas pentest.* depois (servi
 ```
 
 Última execução (19/07/2026): 13/13 adversarial + suíte convite + m11, todas PASS; contas de teste apagadas (`pentest-limpar.mjs`).
-
-**Segurança da conta super-admin:** ative MFA (TOTP) em `atiliopinpolho@gmail.com` no Supabase Auth e use senha forte e exclusiva — `sou_super_admin()` confia no e-mail do JWT, então comprometer esse e-mail = acesso total.
 
 **Atenção:** o `aceitar_convite` do migration4 usa `perfis.ativo` e `restaurantes.max_usuarios`. Se o schema não tiver essas colunas:
 ```sql
@@ -116,11 +114,11 @@ Push na branch `main` → GitHub Actions (`.github/workflows/deploy.yml`) roda *
 `VITE_SUPABASE_URL` · `VITE_SUPABASE_ANON_KEY` · `VITE_STRIPE_PUBLISHABLE_KEY` · `VITE_STRIPE_PAYMENT_LINK`
 
 **Pagamento por Pix (manual):** a tela de Assinatura mostra a chave Pix + QR (BR Code) e um botão "Já paguei" que registra um aviso para o super-admin (RPC `avisar_pagamento`, funciona mesmo com a conta vencida) e abre o WhatsApp para o cliente mandar o comprovante. Configure via secrets:
-`VITE_PIX_CHAVE` (a chave — **use uma chave aleatória** do banco, não CPF/telefone, já que o valor fica público no app) · `VITE_PIX_NOME` (nome do recebedor, sem acento) · `VITE_PIX_CIDADE`. Sem `VITE_PIX_CHAVE`, a tela cai no fluxo só-WhatsApp. Planos: Mensal R$149, Semestral −10%, Anual −20% (`src/utils/assinatura.js`). O super-admin ativa o plano pago no `/admin` (botões Mensal/Semestral/Anual). **Teste o QR escaneando com seu banco uma vez** — o padrão BR Code é sensível a um caractere.
+`VITE_PIX_CHAVE` (a chave — **use uma chave aleatória** do banco, não CPF/telefone, já que o valor fica público no app) · `VITE_PIX_NOME` (nome do recebedor, sem acento) · `VITE_PIX_CIDADE`. Sem `VITE_PIX_CHAVE`, a tela cai no fluxo só-WhatsApp. Os preços e os planos ficam em `src/utils/assinatura.js`. O super-admin ativa o plano pago no `/admin` (botões Mensal/Semestral/Anual). **Teste o QR escaneando com seu banco uma vez** — o padrão BR Code é sensível a um caractere.
 
 Regras deste repo:
 - **Nunca `git add -A`** — adicionar arquivos por nome (protege o `.env.local`).
-- A PWA usa service worker: depois de um deploy, o tablet mostra o banner "App atualizado".
+- A PWA usa service worker: depois de um deploy, o aparelho mostra o banner "App atualizado".
 
 ## Arquitetura em 1 minuto
 
@@ -128,10 +126,8 @@ Regras deste repo:
 - **`src/store/AuthContext.jsx`** — Supabase Auth, convites, sessão única (1 aparelho/conta), modo suporte (impersonação somente leitura do super-admin).
 - **`src/utils/`** — TODAS as regras de cálculo (estoque, lotes FEFO, mín/máx, fator de correção, produção), puras e testadas — páginas não recalculam nada.
 - **Dados no banco:** `documentos` (catálogos JSONB: produtos, receitas, prefs…) + `registros` (1 tabela para todos os lançamentos, coluna `tipo`, soft-delete).
-- Cargos: `cozinha` < `gerencia` < `diretoria`. Super-admin = e-mail em `sou_super_admin()` (SQL) + `Admin.jsx`.
 
 ## Documentos do projeto
 
-- `PROMPT_NOVA_CONVERSA.md` — estado atual detalhado (para retomar o desenvolvimento)
-- `AUDITORIA_COMPLETA_2026-07-03.md` — auditoria técnica + gastronômica, roadmap 30/60/90 dias
-- `GUIA_APK_TABLET.md` — empacotar a PWA em APK (PWABuilder) para tablets Android Go
+- `PROMPT_CONTINUACAO_AURUM_2026-08.md`: estado atual detalhado, para retomar o desenvolvimento
+- `GUIA_APK_TABLET.md`: empacotar a PWA em APK (PWABuilder)
