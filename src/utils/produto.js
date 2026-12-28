@@ -118,6 +118,17 @@ export function emprestimoAtivo(sessao, agora = Date.now()) {
   return ate > agora ? p : null;
 }
 
+/**
+ * ⚠️ A PORTA DOS TESTES (28/12/2026, pedido do dono: "não é para deixar o Pro
+ * visível para as pessoas"). `?teste=pro` abre a demonstração do Pro na tela de
+ * entrada SÓ no computador de quem desenvolve, que é onde o robô roda. No
+ * endereço publicado ela não existe: o dono abre o Pro pelo painel da Aurum.
+ */
+export function portaDosTestes(local) {
+  if (!local || !/^(localhost|127\.0\.0\.1)$/.test(local.hostname || '')) return false;
+  try { return new URLSearchParams(local.search || '').get('teste') === 'pro'; } catch { return false; }
+}
+
 /** Atalho de leitura para as telas: esta conta é do produto menor? */
 export const soEtiquetas = (produto) => produto === 'etiquetas';
 

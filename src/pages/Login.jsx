@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../store/AuthContext';
 import { PRODUTOS, PRODUTOS_A_VENDA, fmtPreco } from '../utils/assinatura';
 import { validarCNPJ, formatarCNPJ, validarTelefone, formatarTelefone, soDigitos, UFS } from '../utils/documentos';
+import { portaDosTestes } from '../utils/produto';
 import { explicarErroAuth as traduz } from '../utils/conexao';
 import { TERMOS_VERSAO } from './Termos';
 import Icon from '../components/Icons';
@@ -34,12 +35,7 @@ const linkDaVisita = (() => {
   try { return new URLSearchParams(window.location.search).get('produto') === 'etiquetas'; } catch { return false; }
 })();
 
-// ⚠️ A PORTA DOS TESTES (25/12/2026). O Cozinha Pro saiu da venda e da
-// demonstração pública; `?teste=pro` ainda abre a demonstração dele, para o dono
-// e para o robô. Não é segredo nem trava: a demonstração não tem dado de ninguém.
-const demoDoPro = (() => {
-  try { return new URLSearchParams(window.location.search).get('teste') === 'pro'; } catch { return false; }
-})();
+const demoDoPro = portaDosTestes(typeof window === 'undefined' ? null : window.location);
 
 export default function Login() {
   const { login, esqueceuSenha, criarPrimeiroAdmin, reenviarConfirmacao, entrarDemo, erroDoLink } = useAuth();
