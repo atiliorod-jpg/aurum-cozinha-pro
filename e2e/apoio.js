@@ -298,3 +298,58 @@ export async function comVozDeMentira(page) {
   });
 }
 export const falar = (page, fala) => page.evaluate((f) => { window.__fala = f; }, fala);
+
+// ⚠️ A IMPRESSORA DE MENTIRA (31/12/2026): um celular Android com uma MDK-022
+// que recebe os comandos de verdade. Até aqui nenhum teste de tela imprimia por
+// Bluetooth, que é como a cozinha imprime. Usar com `page.addInitScript`.
+// O defeito é escolhido por `window.__defeito`, a qualquer momento:
+//   ''            imprime tudo
+//   'naoResponde' conecta, mas a escrita nunca volta (bateria no fim, travou)
+//   'cai:N'       a conexão cai na escrita de número N
+//   'naoConecta'  o connect() fica esperando para sempre (desligada)
+//   'semCanal'    conecta, mas não tem por onde receber (não é impressora)
+// O que chegou no papel fica em `window.__papel` (texto dos comandos).
+export function androidComImpressora() {
+  window.__defeito = ''; window.__papel = ''; window.__escritas = 0; window.__seletor = 0;
+  Object.defineProperty(navigator, 'userAgentData', { get: () => ({ mobile: true, brands: [], platform: 'Android' }), configurable: true });
+  const aoCair = new Set();
+  const presas = new Set();
+  const falha = (nome, texto) => { const e = new Error(texto); e.name = nome; return e; };
+  const canal = {
+    uuid: '00002af1-0000-1000-8000-00805f9b34fb', properties: { write: true },
+    writeValue: (dados) => new Promise((sim, nao) => {
+      if (!dev.gatt.connected) { nao(falha('NetworkError', 'GATT Server is disconnected.')); return; }
+      window.__escritas += 1;
+      const [tipo, n] = window.__defeito.split(':');
+      if (tipo === 'naoResponde') { presas.add(nao); return; }
+      if (tipo === 'cai' && window.__escritas >= Number(n)) {
+        window.__defeito = ''; dev.gatt.disconnect(); nao(falha('NetworkError', 'GATT Server is disconnected.')); return;
+      }
+      window.__papel += Array.from(new Uint8Array(dados.buffer ?? dados), (b) => String.fromCharCode(b)).join('');
+      sim();
+    }),
+  };
+  const dev = {
+    id: 'mdk-1', name: 'MDK-022',
+    addEventListener: (_, fn) => aoCair.add(fn), removeEventListener: (_, fn) => aoCair.delete(fn),
+    gatt: {
+      connected: false,
+      connect: () => (window.__defeito === 'naoConecta' ? new Promise(() => {}) : Promise.resolve().then(() => {
+        dev.gatt.connected = true;
+        const servico = { getCharacteristics: async () => (window.__defeito === 'semCanal' ? [] : [canal]) };
+        return { getPrimaryService: async () => servico, getPrimaryServices: async () => [servico] };
+      })),
+      disconnect: () => {
+        const estava = dev.gatt.connected; dev.gatt.connected = false;
+        presas.forEach((nao) => nao(falha('NetworkError', 'GATT Server is disconnected.'))); presas.clear();
+        if (estava) [...aoCair].forEach((fn) => fn());
+      },
+    },
+  };
+  const ble = {
+    getAvailability: async () => true, getDevices: async () => [],
+    requestDevice: async () => { window.__seletor += 1; return dev; },
+    addEventListener() {}, removeEventListener() {},
+  };
+  Object.defineProperty(navigator, 'bluetooth', { get: () => ble, configurable: true });
+}

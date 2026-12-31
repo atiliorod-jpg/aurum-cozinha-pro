@@ -174,9 +174,18 @@ export async function aparelhosAutorizados() {
 // `disconnect()` no mesmo dispositivo.
 export const LIMITE_CONEXAO_MS = 4000;
 export const LIMITE_CANAL_MS = 5000;
+// ⚠️ O ENVIO TAMBÉM TEM LIMITE (31/12/2026): impressora que trava, ou com a
+// bateria no fim, deixa a escrita pendurada sem cair a conexão, e a tela ficava
+// em "Enviando…" até a pessoa cancelar. São 35 s de propósito, e não 5: com
+// várias etiquetas na fila a impressora segura a resposta enquanto o papel anda,
+// e 30 s é o prazo que o próprio Bluetooth dá para uma resposta.
+export const LIMITE_ENVIO_MS = 35000;
 
 export const ERRO_CONEXAO_DEMOROU =
   'A impressora não respondeu. Confira se ela está ligada, por perto, e se não ficou presa em outro celular.';
+
+export const ERRO_ENVIO_PAROU =
+  'A impressora parou de responder. Desligue e ligue a impressora, confira a carga e o rolo, e mande de novo.';
 
 function comLimite(promessa, ms, aoEstourar, mensagem) {
   let id;
@@ -433,15 +442,19 @@ export async function enviarTSPL(comandos, aoProgredir) {
   if (!plano) throw erroPT('Conectou, mas não achei por onde enviar os comandos.');
 
   const bytes = paraBytesLatin1(comandos);
+  // ⚠️ A CONEXÃO DESTE ENVIO: se ela caiu e outra nasceu, o resto daqui não pode
+  // ir para a nova — sairia no meio da etiqueta seguinte.
+  const destaVez = canal;
+  const cortar = () => { try { dispositivo?.gatt?.disconnect(); } catch { /* já caiu */ } };
   for (let i = 0; i < bytes.length; i += plano.pedaco) {
     // ⚠️ Relê `canal` a cada volta: o ouvinte de desconexão pode tê-lo zerado
     // desde o pedaço anterior.
     const c = canal;
-    if (!c || !dispositivo?.gatt?.connected) throw erroPT(ERRO_CONEXAO_PERDIDA);
+    if (!c || c !== destaVez || !dispositivo?.gatt?.connected) throw erroPT(ERRO_CONEXAO_PERDIDA);
 
     const parte = bytes.slice(i, i + plano.pedaco);
-    if (plano.modo === 'comConfirmacao') await c.writeValue(parte);
-    else await c.writeValueWithoutResponse(parte);
+    await comLimite(plano.modo === 'comConfirmacao' ? c.writeValue(parte) : c.writeValueWithoutResponse(parte),
+      LIMITE_ENVIO_MS, cortar, ERRO_ENVIO_PAROU);
 
     // Respiro entre pedaços só onde não há confirmação: sem ele a fila do
     // firmware satura e começa a descartar pacote, o que sai como etiqueta

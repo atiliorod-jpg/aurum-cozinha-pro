@@ -433,6 +433,7 @@ export default function EtiquetaPrint() {
   const [respManual, setRespManual] = useState('');
   // Impressão direta (BLE + TSPL) — caminho a mais, nunca substituto
   const [enviando, setEnviando] = useState(false);
+  const vezDoEnvio = useRef(0); // ver `imprimirDireto`
   // ⚠️ Guarda TOM junto do texto. "Nenhuma impressora escolhida" não é erro
   // vermelho — pode ser só o dono tendo fechado o seletor —, mas precisa
   // aparecer. Antes esse caso era engolido em SILÊNCIO (ver o catch abaixo).
@@ -1236,6 +1237,12 @@ export default function EtiquetaPrint() {
     // N vezes seria N vezes o tráfego, e o `PRINT` não oscila no meio.
     const aEnviar = itens.filter(it => limitarCopias(it.quantidade) > 0);
     const saiu = [];
+    // ⚠️ A VEZ DESTE ENVIO (31/12/2026). Cancelar passa a vez: o envio antigo
+    // ainda acorda depois (a escrita dele falha ao desconectar) e não pode
+    // trocar o "Envio cancelado" por "Perdeu a conexão", nem seguir para o
+    // próximo item, nem mexer na tela de um envio novo.
+    const vez = ++vezDoEnvio.current;
+    const cancelado = () => vezDoEnvio.current !== vez;
     try {
       if (!impressoraConectada()) {
         // ⚠️ NENHUMA ESPERA ANTES DAQUI. O seletor de dispositivos só abre
@@ -1247,8 +1254,9 @@ export default function EtiquetaPrint() {
         // cima) e aqui só sobra o que precisa do gesto.
         await escolherImpressora();
       }
-      setConectada(true);
+      if (!cancelado()) setConectada(true);
       for (const it of aEnviar) {
+        if (cancelado()) throw new Error('cancelado');
         const campos = camposDe(it, loteDaCopia(it, 0));
         // ⚠️ OS BITMAPS DESTE ITEM, não os da prévia: cada nome é um desenho
         // diferente, e reaproveitar o do primeiro mandaria o mesmo nome em
@@ -1272,10 +1280,13 @@ export default function EtiquetaPrint() {
       fecharEtiquetas();
       aoTerminar?.();
     } catch (e) {
-      setEnviando(false);
-      setProgresso(null);
-      // A conexão pode ter caído no meio; o rótulo do botão tem de refletir.
-      setConectada(impressoraConectada());
+      const foiCancelado = cancelado();
+      if (!foiCancelado) {
+        setEnviando(false);
+        setProgresso(null);
+        // A conexão pode ter caído no meio; o rótulo do botão tem de refletir.
+        setConectada(impressoraConectada());
+      }
       // ⚠️ ISTO ERA UM `return` MUDO, e foi o que apareceu no celular de um
       // amigo: tocou em conectar, não achou impressora nenhuma e a tela não
       // disse NADA — parecia que o botão não funcionava.
@@ -1283,7 +1294,7 @@ export default function EtiquetaPrint() {
       // para "a lista veio vazia": não dá para separar os dois. Então o texto
       // serve aos dois casos — constata o que houve e diz o que conferir, sem
       // acusar a pessoa de ter cancelado nem gritar erro em vermelho.
-      if (e?.name === 'NotFoundError') {
+      if (e?.name === 'NotFoundError' && !foiCancelado) {
         avisarBLE('Nenhuma impressora foi escolhida. Se a lista apareceu vazia: ligue a impressora, deixe-a por perto e confira se o Bluetooth e a permissão "Dispositivos por perto" estão liberados para o app.', 'atencao');
         return;
       }
@@ -1305,7 +1316,8 @@ export default function EtiquetaPrint() {
             + ` O próximo envio leva só o que falta: ${faltam.slice(0, 5).join(', ')}${faltam.length > 5 ? ` e mais ${faltam.length - 5}` : ''}.`;
         }
       }
-      avisarBLE(erroEmPortugues(e) + parcial);
+      if (!foiCancelado) avisarBLE(erroEmPortugues(e) + parcial);
+      else if (parcial) avisarBLE(`Envio cancelado.${parcial}`, 'atencao');
     }
   };
 
@@ -1315,6 +1327,7 @@ export default function EtiquetaPrint() {
   // volta — e ele DESCONECTA, porque é o `disconnect()` que aborta uma
   // conexão pendente (não existe cancelamento próprio no Web Bluetooth).
   const cancelarEnvio = () => {
+    vezDoEnvio.current += 1;
     desconectar();
     setEnviando(false);
     setProgresso(null);
