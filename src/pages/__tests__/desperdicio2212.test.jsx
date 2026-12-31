@@ -77,6 +77,7 @@ vi.mock('xlsx', () => ({
 
 import RelatorioDesperdicio from '../RelatorioDesperdicio';
 import { listarDescartes } from '../../lib/descartes';
+import { periodoDeAntes } from '../../utils/desperdicio';
 
 // máquina ocupada não é defeito: aqui se mede o comportamento, não a pressa
 vi.setConfig({ testTimeout: 30_000 });
@@ -503,5 +504,42 @@ describe('corrigir um registro de item que mudou de nome', () => {
     await u.type(campo, 'pao italiano');
     await u.click(botao('Salvar correção'));
     await waitFor(() => expect(banco.linhas[0]).toMatchObject({ item_id: 'parado', item_nome: 'Pão italiano' }));
+  });
+});
+
+describe('comparar e somar o que é por unidade (31/12/2026)', () => {
+  it('o período de antes tem os mesmos dias, logo antes', () => {
+    expect(periodoDeAntes('2026-12-22', '2026-12-22', 'hoje')).toEqual({ de: '2026-12-21', ate: '2026-12-21', nome: 'ontem' });
+    expect(periodoDeAntes('2026-12-16', '2026-12-22', '7')).toEqual({ de: '2026-12-09', ate: '2026-12-15', nome: 'nos 7 dias antes' });
+    expect(periodoDeAntes('2026-12-01', '2026-12-22', 'mes')).toEqual({ de: '2026-11-01', ate: '2026-11-22', nome: 'mesmos dias do mês passado' });
+    // 31 de março contra fevereiro, e janeiro contra dezembro do outro ano
+    expect(periodoDeAntes('2026-03-01', '2026-03-31', 'mes')).toMatchObject({ de: '2026-02-01', ate: '2026-02-28' });
+    expect(periodoDeAntes('2027-01-01', '2027-01-05', 'mes')).toMatchObject({ de: '2026-12-01', ate: '2026-12-05' });
+    expect(periodoDeAntes('2026-12-10', '2026-12-10').nome).toBe('no dia anterior');
+  });
+
+  it('o cartão do total mostra o período de antes, sem misturar os dois', async () => {
+    registrar('2026-12-22', '10:00', 'Arroz', { quantidade: 2 });
+    registrar('2026-12-14', '10:00', 'Frango', { quantidade: 5 });
+    registrar('2026-12-14', '11:00', 'Pão', { quantidade: 3, unidade: 'unid' });
+    const u = await abrir();
+    await mostra(['Arroz']);
+    const cartao = () => screen.getByText('Total descartado').parentElement.textContent;
+    expect(cartao()).not.toContain('ontem'); // nada ontem: a linha não aparece
+    await u.click(botao('7 dias'));
+    await waitFor(() => expect(cartao()).toContain('nos 7 dias antes: 5 kg + 3 unid'));
+    expect(numeroDe('Total descartado')).toBe('2 kg');
+    expect(naTela()).toEqual(['Arroz']);
+  });
+
+  it('só descarte por unidade: "Por motivo" mostra o motivo, em vez da lista em branco', async () => {
+    registrar('2026-12-22', '10:00', 'Pão', { quantidade: 6, unidade: 'unid', motivo: 'Queimado' });
+    const u = await abrir();
+    await mostra(['Pão']);
+    await u.click(botao('Por motivo'));
+    expect(linhas()).toHaveLength(1);
+    expect(linhas()[0].textContent).toContain('Queimado');
+    expect(linhas()[0].textContent).toContain('6 unid');
+    expect(numeroDe('Motivo mais comum')).toBe('Queimado');
   });
 });

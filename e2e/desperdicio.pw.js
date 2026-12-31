@@ -213,7 +213,7 @@ test('Relatório: a planilha baixada abre com as 6 abas (turno e pessoa também)
     ['Frango desfiado', 1.75, 'kg', 2, 'Vencido (1,75 kg)'],
     ['Picanha (porção)', 2, 'unid', 1, 'Queimado (2 unid)'],
   ]);
-  expect(aba('Por motivo')).toEqual([['Motivo', 'Total (kg)'], ['Vencido', 1.75]]);
+  expect(aba('Por motivo')).toEqual([['Motivo', 'Peso (kg)', 'Unidades', 'Vezes'], ['Vencido', 1.75, 0, 2], ['Queimado', 0, 2, 1]]);
   expect(aba('Por pessoa')).toEqual([['Pessoa', 'Peso (kg)', 'Unidades', 'Vezes'], ['Maria', 1.75, 2, 3]]);
   const turnos = aba('Por turno');
   expect(turnos[0]).toEqual(['Turno', 'Peso (kg)', 'Unidades', 'Vezes']);

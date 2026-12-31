@@ -122,6 +122,22 @@ export function problemaDoPeriodo(de, ate) {
   return dias >= 0 && dias <= MAX_DIAS_DO_PERIODO ? '' : `Período inválido (até ${MAX_DIAS_DO_PERIODO} dias).`;
 }
 
+/**
+ * O período de antes, para comparar: os mesmos tantos dias, logo antes. "Este
+ * mês" compara com os mesmos dias do mês passado (1 a 15 com 1 a 15; no fim do
+ * mês, até onde o mês passado foi). Devolve { de, ate, nome }.
+ */
+export function periodoDeAntes(de, ate, id = '') {
+  if (id === 'mes') {
+    const inicio = `${addDias(de, -1).slice(0, 8)}01`;
+    const fim = addDias(inicio, diasAte(ate, de));
+    return { de: inicio, ate: fim < de ? fim : addDias(de, -1), nome: 'mesmos dias do mês passado' };
+  }
+  const dias = diasAte(ate, de) + 1;
+  return { de: addDias(de, -dias), ate: addDias(de, -1),
+    nome: id === 'hoje' ? 'ontem' : id === 'ontem' ? 'anteontem' : dias === 1 ? 'no dia anterior' : `nos ${dias} dias antes` };
+}
+
 /** A unidade de costume do item no descarte: unid, ou peso (kg) para todo o resto. */
 export const unidadeDoItem = (p) => (normalizarUnidade(p?.unidade) === 'unid' ? 'unid' : 'kg');
 
@@ -184,15 +200,15 @@ export function somarPorItem(registros, itensAtuais = []) {
     .sort((a, b) => (a.unidade === b.unidade ? 0 : a.unidade === 'kg' ? -1 : 1) || b.total - a.total || a.item.localeCompare(b.item, 'pt-BR'));
 }
 
-/** Soma por motivo (só peso, em kg — o que dá para comparar). */
+/**
+ * Soma por motivo, o de mais peso primeiro. Devolve [{ motivo, kg, unid, vezes }].
+ * ⚠️ AS UNIDADES ENTRAM (31/12/2026): só o peso contava, e a casa que descarta
+ * pão ou pizza por unidade via a lista em branco, sem nenhuma explicação.
+ */
 export function somarPorMotivo(registros) {
-  const m = new Map();
-  for (const r of registros || []) {
-    if (tipoDaUnidade(r.unidade) !== 'kg') continue;
-    const k = String(r.motivo || '').trim();
-    m.set(k, arredKg((m.get(k) || 0) + paraSomar(r.quantidade, r.unidade)));
-  }
-  return [...m.entries()].map(([motivo, total]) => ({ motivo, total })).sort((a, b) => b.total - a.total);
+  return somarPor(registros, (r) => { const nome = String(r.motivo || '').trim(); return [nome, nome]; })
+    .map(({ nome, ...resto }) => ({ motivo: nome, ...resto }))
+    .sort((a, b) => b.kg - a.kg || b.unid - a.unid || a.motivo.localeCompare(b.motivo, 'pt-BR'));
 }
 
 /** Totais do período: peso (em kg, com os gramas), unidades e quantos registros. */
@@ -354,7 +370,8 @@ export function planilhaDoDesperdicio(registros, itensAtuais, periodo, turnos = 
       ...somarPorTurno(registros, turnos).map(t => [t.turno, t.kg, t.unid, t.vezes])]],
     ['Por pessoa', [['Pessoa', 'Peso (kg)', 'Unidades', 'Vezes'],
       ...somarPorPessoa(registros).map(p => [p.pessoa, p.kg, p.unid, p.vezes])]],
-    ['Por motivo', [['Motivo', 'Total (kg)'], ...somarPorMotivo(registros).map(m => [m.motivo, m.total])]],
+    ['Por motivo', [['Motivo', 'Peso (kg)', 'Unidades', 'Vezes'],
+      ...somarPorMotivo(registros).map(m => [m.motivo, m.kg, m.unid, m.vezes])]],
     // ⚠️ o "Dia do turno" é o que casa com o período: 00:40 de domingo é da noite de sábado
     ['Um por um', [['Data', 'Hora', 'Turno', 'Dia do turno', 'Item', 'Quantidade', 'Unidade', 'Peso (kg)', 'Motivo', 'Responsável', 'Mudou depois'],
       ...(registros || []).map(r => [fmtData(r.dia), r.hora, r.turno, fmtData(diaDeTrabalho(r, turnos)), r.item_nome, Number(r.quantidade), r.unidade,

@@ -39,9 +39,11 @@ describe('as somas do relatório (iguais às do Magurō)', () => {
     expect(s.map(g => `${g.total} ${g.unidade}`)).toEqual(['2 kg', '5 unid']);
   });
 
-  it('por motivo (só kg) e totais', () => {
+  it('por motivo (peso e unidades à parte) e totais', () => {
     const regs = [r('A', 1, 'Vencido'), r('B', 0.5, 'Vencido'), r('C', 2, 'Queimado'), r('D', 3, 'Vencido', 'unid')];
-    expect(somarPorMotivo(regs)).toEqual([{ motivo: 'Queimado', total: 2 }, { motivo: 'Vencido', total: 1.5 }]);
+    expect(somarPorMotivo(regs)).toEqual([{ motivo: 'Queimado', kg: 2, unid: 0, vezes: 1 }, { motivo: 'Vencido', kg: 1.5, unid: 3, vezes: 3 }]);
+    // só unidades: o motivo aparece (a lista ficava em branco)
+    expect(somarPorMotivo([regs[3]])).toEqual([{ motivo: 'Vencido', kg: 0, unid: 3, vezes: 1 }]);
     expect(totais(regs)).toEqual({ kg: 3.5, unid: 3, registros: 4 });
   });
 
@@ -62,7 +64,7 @@ describe('as somas do relatório (iguais às do Magurō)', () => {
     expect(s.map(g => [g.item, g.total, g.unidade])).toEqual([
       ['Bolinho de costela', 0.51, 'kg'], ['Arroz', 0.25, 'kg'], ['Bolinho de costela', 4, 'unid']]);
     expect(totais(regs)).toEqual({ kg: 0.76, unid: 4, registros: 4 });
-    expect(somarPorMotivo(regs)).toEqual([{ motivo: 'Vencido', total: 0.51 }, { motivo: 'Sobra', total: 0.25 }]);
+    expect(somarPorMotivo(regs)).toMatchObject([{ motivo: 'Vencido', kg: 0.51 }, { motivo: 'Sobra', kg: 0.25 }, { motivo: 'Queimado', kg: 0, unid: 4 }]);
     expect(somarPorGrupo(regs)).toEqual([
       { grupo: 'Sem grupo', unidade: 'kg', total: 0.76, vezes: 3 }, { grupo: 'Sem grupo', unidade: 'unid', total: 4, vezes: 1 }]);
     // 2,5 g não se perdem no arredondamento
@@ -198,7 +200,7 @@ describe('a planilha', () => {
         original: { item_nome: 'Pão', quantidade: 30, unidade: 'unid', motivo: 'Queimado' } }];
     const abas = planilhaDoDesperdicio(regs, [], { de: '2026-11-24', ate: '2026-11-24' });
     expect(abas[0][1].slice(3)).toEqual([['Bolinho', 1.3, 'kg', 2, 'Vencido (1,3 kg)'], ['Pão', 3, 'unid', 1, 'Queimado (3 unid)']]);
-    expect(abas[4][1]).toEqual([['Motivo', 'Total (kg)'], ['Vencido', 1.3]]);
+    expect(abas[4][1]).toEqual([['Motivo', 'Peso (kg)', 'Unidades', 'Vezes'], ['Vencido', 1.3, 0, 2], ['Queimado', 0, 3, 1]]);
     expect(abas[5][1][1]).toEqual(['24/11/2026', '10:00', 'Manhã', '24/11/2026', 'Bolinho', 300, 'g', 0.3, 'Vencido', 'Ana', '']);
     expect(abas[5][1][3]).toEqual(['24/11/2026', '10:00', 'Manhã', '24/11/2026', 'Pão', 3, 'unid', '', 'Queimado', 'Ana',
       'Alterado na hora (antes: Pão · 30 unid · Queimado)']);

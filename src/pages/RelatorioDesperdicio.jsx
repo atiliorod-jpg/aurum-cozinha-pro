@@ -16,7 +16,7 @@ import { baixarParte } from '../utils/parteDoApp';
 import {
   somarPorItem, somarPorGrupo, somarPorMotivo, somarPorTurno, somarPorPessoa, totais, itensForaDaLista, fmtQtd, fmtSoma,
   fmtPeso, fmtPesoEUnid, resumoRegistro, mudancaDoRegistro, planilhaDoDesperdicio, motivosDaCasa, turnosDaCasa,
-  conferirDescarte, relogioDeRecife, diaDeTrabalho, dosDiasDeTrabalho, problemaDoPeriodo, nomeDeHoje, itemDaCorrecao,
+  conferirDescarte, relogioDeRecife, diaDeTrabalho, dosDiasDeTrabalho, problemaDoPeriodo, periodoDeAntes, nomeDeHoje, itemDaCorrecao,
   UNIDADES_NA_JANELA,
 } from '../utils/desperdicio';
 import {
@@ -54,7 +54,9 @@ const VISOES = [
   { id: 'motivo', rotulo: 'Por motivo' },
   { id: 'lista', rotulo: 'Um por um' },
 ];
-const botaoFiltro = (sel) => `min-h-11 px-4 rounded-xl font-bold text-sm border-[3px]
+// ⚠️ celular de 360 px (31/12/2026): os quatro períodos numa linha e as datas em
+// outra; eram quatro linhas de filtro antes do primeiro número
+const botaoFiltro = (sel) => `min-h-11 px-2.5 sm:px-4 rounded-xl font-bold text-sm border-[3px]
   ${sel ? 'bg-polo-navy text-polo-gold border-polo-navy' : 'bg-white text-polo-navy border-polo-navy/15'}`;
 
 export default function RelatorioDesperdicio() {
@@ -103,6 +105,20 @@ export default function RelatorioDesperdicio() {
   const carregando = esperando || (!problema && resposta.recarga !== recarga);
   const erro = problema || (linhas ? resposta.erro : '');
 
+  // ⚠️ O TOTAL DO PERÍODO DE ANTES (31/12/2026): "13 kg" sozinho não diz se a
+  // cozinha melhorou. É só um apoio: sem internet, ou sem registro nenhum lá
+  // atrás, a linha não aparece e o relatório continua inteiro.
+  const antes = problema ? null : periodoDeAntes(de, ate, periodo.id);
+  const [deAntes, setDeAntes] = useState({ chave: '', linhas: [] });
+  useEffect(() => {
+    if (problema) return undefined;
+    let vivo = true;
+    const p = periodoDeAntes(de, ate, periodo.id);
+    listarDescartes(onde, p.de, addDias(p.ate, 1))
+      .then(l => { if (vivo) setDeAntes({ chave, linhas: l }); }).catch(() => {});
+    return () => { vivo = false; };
+  }, [problema, onde, de, ate, periodo.id, chave, recarga]);
+
   // os itens registrados fora da lista nos últimos 30 dias, para cadastrar
   useEffect(() => {
     let vivo = true;
@@ -119,6 +135,7 @@ export default function RelatorioDesperdicio() {
   const porPessoa = useMemo(() => somarPorPessoa(regs), [regs]);
   const paraCadastrar = useMemo(() => itensForaDaLista(fora, produtos), [fora, produtos]);
   const t = totais(regs);
+  const tAntes = antes && deAntes.chave === chave ? totais(dosDiasDeTrabalho(deAntes.linhas, antes, turnos)) : null;
   const mudaram = regs.filter(l => mudancaDoRegistro(l)).length;
   const periodoTxt = de === ate ? fmtData(de) : `${fmtData(de)} a ${fmtData(ate)}`;
   const podeMexer = !impersonando;
@@ -167,19 +184,19 @@ export default function RelatorioDesperdicio() {
             à direita no computador); os quatro números lado a lado; as visões num
             controle segmentado; as somas com barras */}
         <div className="flex flex-wrap items-center gap-2 print:hidden">
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Período">
+          <div className="flex flex-wrap gap-1.5 sm:gap-2" role="group" aria-label="Período">
             {PERIODOS.map(p => (
               <button key={p.id} type="button" onClick={() => setPeriodo({ id: p.id })} aria-pressed={periodo.id === p.id} className={botaoFiltro(periodo.id === p.id)}>{p.rotulo}</button>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-2 md:ml-auto">
+          <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center md:ml-auto">
             <label className="text-sm text-polo-tinta">De
               <input type="date" value={de} onChange={e => setPeriodo({ id: 'livre', de: e.target.value, ate })}
-                className="ml-2 min-h-11 rounded-xl border-2 border-polo-linha px-2 text-polo-navy" />
+                className="block w-full sm:inline-block sm:w-auto sm:ml-2 min-h-11 rounded-xl border-2 border-polo-linha px-2 text-polo-navy" />
             </label>
             <label className="text-sm text-polo-tinta">até
               <input type="date" value={ate} onChange={e => setPeriodo({ id: 'livre', de, ate: e.target.value })}
-                className="ml-2 min-h-11 rounded-xl border-2 border-polo-linha px-2 text-polo-navy" />
+                className="block w-full sm:inline-block sm:w-auto sm:ml-2 min-h-11 rounded-xl border-2 border-polo-linha px-2 text-polo-navy" />
             </label>
           </div>
         </div>
@@ -203,10 +220,11 @@ export default function RelatorioDesperdicio() {
         )}
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-          <Resumo rotulo="Total descartado" valor={esperando ? '…' : fmtPeso(t.kg)} extra={t.unid ? `+ ${fmtQtd(t.unid, 'unid')}` : ''} />
+          <Resumo rotulo="Total descartado" valor={esperando ? '…' : fmtPeso(t.kg)} extra={t.unid ? `+ ${fmtQtd(t.unid, 'unid')}` : ''}
+            nota={!esperando && tAntes?.registros ? `${antes.nome}: ${fmtPesoEUnid(tAntes.kg, tAntes.unid)}` : ''} />
           <Resumo rotulo="Registros" valor={esperando ? '…' : String(t.registros)} />
           <Resumo rotulo="Item que mais saiu" valor={esperando ? '…' : porItem[0]?.item || '—'} extra={porItem[0] ? fmtSoma(porItem[0].total, porItem[0].unidade) : ''} />
-          <Resumo rotulo="Motivo mais comum" valor={esperando ? '…' : porMotivo[0]?.motivo || '—'} extra={porMotivo[0] ? fmtPeso(porMotivo[0].total) : ''} />
+          <Resumo rotulo="Motivo mais comum" valor={esperando ? '…' : porMotivo[0]?.motivo || '—'} extra={porMotivo[0] ? fmtPesoEUnid(porMotivo[0].kg, porMotivo[0].unid) : ''} />
         </div>
 
         <div className="grid grid-cols-3 md:grid-cols-6 gap-1 p-1.5 bg-white border-2 border-polo-linha rounded-2xl print:hidden" role="group" aria-label="Como ver">
@@ -247,8 +265,8 @@ export default function RelatorioDesperdicio() {
               fracao={fracaoPesoOuUnid(p, porPessoa)} />
           ))}
           {visao === 'motivo' && porMotivo.map(m => (
-            <LinhaComBarra key={m.motivo} rotulo={m.motivo} texto={fmtPeso(m.total)}
-              fracao={m.total / (maximoDe(porMotivo, x => x.total) || 1)} />
+            <LinhaComBarra key={m.motivo} rotulo={m.motivo} texto={fmtPesoEUnid(m.kg, m.unid)} vezes={m.vezes}
+              fracao={fracaoPesoOuUnid(m, porMotivo)} />
           ))}
           {visao === 'lista' && regs.map(l => (
             <li key={l.id} className="px-4 py-3 flex items-start justify-between gap-3">
@@ -301,11 +319,12 @@ export default function RelatorioDesperdicio() {
   );
 }
 
-const Resumo = ({ rotulo, valor, extra }) => (
+const Resumo = ({ rotulo, valor, extra, nota = '' }) => (
   <div className="rounded-2xl bg-white border-2 border-polo-linha p-3">
     <p className="text-xs font-bold uppercase tracking-wide text-polo-tinta">{rotulo}</p>
     <p className="text-xl font-black text-polo-navy leading-tight break-words">{valor}</p>
     {extra && <p className="text-xs text-polo-tinta">{extra}</p>}
+    {nota && <p className="text-xs text-polo-tinta mt-1 first-letter:uppercase">{nota}</p>}
   </div>
 );
 
