@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { pedirParaNaoApagar } from './guardarNoAparelho';
 
 // Captura o evento de instalação (beforeinstallprompt) num único lugar do módulo,
 // já no carregamento, para que tanto o balão flutuante quanto o botão em
@@ -20,6 +21,7 @@ if (isBrowser) {
   window.addEventListener('appinstalled', () => {
     deferred = null;
     emit();
+    pedirParaNaoApagar(); // instalado, o Chrome costuma aceitar
   });
 }
 

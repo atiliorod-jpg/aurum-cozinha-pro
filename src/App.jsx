@@ -33,6 +33,7 @@ const Novidades = lazy(() => import('./pages/Novidades'));
 const Termos = lazy(() => import('./pages/Termos'));
 const Itens = lazy(() => import('./pages/etiquetas/Itens'));
 import { produtoAtivo, soEtiquetas as ehSoEtiquetas } from './utils/produto';
+import { pedirParaNaoApagar } from './lib/guardarNoAparelho';
 import Icon from './components/Icons';
 import FaixaTopo from './components/FaixaTopo';
 import { ComSenha } from './components/SenhaDaAdministracao';
@@ -123,6 +124,9 @@ function Rotas() {
   const [escolheuModulo, setEscolheuModulo] = useState(() => {
     try { return !!localStorage.getItem('pe::modulo'); } catch { return true; }
   });
+  // aparelho de uma casa: o navegador não pode apagar o app quando faltar espaço
+  const daCasa = !!sessao?.restauranteId && !sessao.demo;
+  useEffect(() => { if (daCasa) pedirParaNaoApagar(); }, [daCasa]);
   // "Fazer depois" no primeiro acesso: vale até fechar o app
   const [pulouPrimeiro, setPulouPrimeiro] = useState(false);
   const { toast } = useUI();

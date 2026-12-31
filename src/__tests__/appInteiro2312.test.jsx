@@ -123,6 +123,22 @@ beforeEach(() => {
 });
 afterEach(async () => { await fecharApp(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
+describe('o app fica guardado no aparelho (31/12/2026)', () => {
+  const comEspaco = (persist) => Object.defineProperty(navigator, 'storage', { configurable: true, value: { persisted: async () => false, persist } });
+  afterEach(() => { delete navigator.storage; });
+
+  it('aparelho da casa pede para o navegador não apagar o app; a tela de entrada, não', async () => {
+    const persist = vi.fn(async () => true); comEspaco(persist);
+    casaA(s);
+    await abrirApp(); await vaiPara('Entrar');
+    expect(persist).not.toHaveBeenCalled();
+    await fecharApp();
+    guardarLogin(s.abrirSessao('u1', { dias: 20 }));
+    await abrirApp(); await vaiPara('Imprimir etiqueta');
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('o servidor tropeça e a cozinha continua imprimindo', () => {
   it('a 1ª leitura da conta falha: quem está em teste não lê "Falta liberarmos o seu acesso"', async () => {
     casaA(s, { restaurante: { assinatura_ate: null, teste_ate: new Date(Date.now() + 9 * DIA).toISOString() } });
