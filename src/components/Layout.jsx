@@ -153,11 +153,14 @@ export default function Layout({ title, children, actions, area = 'estoque', vol
               className="w-9 h-9 rounded-xl ring-1 ring-polo-gold/40 object-cover flex-shrink-0" />
           )}
           <div className="min-w-0 leading-tight">
-            <h1 className="text-base font-bold text-polo-gold tracking-wide truncate">{title}</h1>
+            {/* ⚠️ EM DUAS LINHAS QUANDO NÃO CABE (31/12/2026): com o cadeado aberto,
+                no celular, os dois relatórios viravam "Relatório de e…" e
+                "Relatório de d…". O nome da casa cede o lugar só nesse caso. */}
+            <h1 className="text-base leading-tight font-bold text-polo-gold tracking-wide line-clamp-2 break-words">{title}</h1>
             {/* a linha de baixo some quando repete o título (o hub da
                 Administração dizia "Administração / Administração") */}
             {onde && onde !== title && (
-              <p className={`text-xs truncate ${variasUnidades ? 'text-polo-gold/90 font-semibold' : 'text-white/80'}`}>{onde}</p>
+              <p className={`text-xs truncate ${variasUnidades ? 'text-polo-gold/90 font-semibold' : 'text-white/80'} ${administracaoAberta && !variasUnidades && title?.length > 14 ? 'hidden sm:block' : ''}`}>{onde}</p>
             )}
           </div>
         </div>

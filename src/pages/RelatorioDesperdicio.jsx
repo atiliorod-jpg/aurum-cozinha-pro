@@ -162,6 +162,7 @@ export default function RelatorioDesperdicio() {
   return (
     <Layout title="Relatório de desperdício" {...(soEtiq ? { voltar: '/administracao' } : { area: 'admin' })}>
       <div className="space-y-4">
+        {onde.demo && <Aviso tom="neutro">Demonstração: os dias anteriores são de exemplo. Toque em “7 dias” para ver.</Aviso>}
         {/* ⚠️ REDESIGN (26/11/2026): o período e as datas na mesma faixa (as datas
             à direita no computador); os quatro números lado a lado; as visões num
             controle segmentado; as somas com barras */}

@@ -14,6 +14,7 @@ import { temUnidadesExtras, opcoesDeUnidade, dadosDaEtiqueta } from '../utils/un
 import { linhaParaEtiqueta } from '../utils/etiquetasLinhas';
 import { fmtQtd } from '../utils/desperdicio';
 import { formatarCNPJ } from '../utils/documentos';
+import { etiquetasDeExemplo } from '../data/demoExemplos';
 import { PERIODOS, periodoDoRelatorio } from '../utils/relatorioEtiquetas';
 import { linhasDaFolha, periodoDaFolha, cozinhasDaUnidade, MAX_DIAS_DA_FOLHA } from '../utils/folhaVigilancia';
 
@@ -49,7 +50,7 @@ function Tabela({ titulo, colunas, linhas, vazio }) {
  * linhas estão em utils/folhaVigilancia.js.
  */
 export default function FolhaVigilancia() {
-  const { rid, prefs, unidades, unidadeAtual, unidadeFixa, estoques, etiquetasImpressas } = useApp();
+  const { rid, prefs, produtos, unidades, unidadeAtual, unidadeFixa, estoques, etiquetasImpressas } = useApp();
   const { sessao, impersonando } = useAuth();
   const soEtiq = ehSoEtiquetas(produtoAtivo(sessao, impersonando));
   const demo = !rid || rid === 'demo';
@@ -90,13 +91,13 @@ export default function FolhaVigilancia() {
   const carregando = resposta.chave !== chave;
   const linhas = useMemo(() => {
     const doPeriodo = demo
-      ? (etiquetasImpressas || []).filter(e => e.impressoEm >= periodo.de && e.impressoEm <= periodo.ate)
+      ? [...etiquetasDeExemplo(hj, produtos), ...(etiquetasImpressas || [])].filter(e => e.impressoEm >= periodo.de && e.impressoEm <= periodo.ate)
       : (resposta.linhas || []);
     const cozinhas = cozinhasDaUnidade(estoques, casa);
     return linhasDaFolha(doPeriodo
       .filter(l => demo || !temUnidadesExtras(unidades) || cozinhas.has(l.cozinha))
       .map(l => (demo ? l : linhaParaEtiqueta(l))), listarArmazenamentos(prefs));
-  }, [demo, etiquetasImpressas, resposta.linhas, periodo, estoques, casa, unidades, prefs]);
+  }, [demo, hj, produtos, etiquetasImpressas, resposta.linhas, periodo, estoques, casa, unidades, prefs]);
   const descartes = useMemo(() => [...(resposta.descartes || [])].sort((a, b) => String(a.quando).localeCompare(String(b.quando))), [resposta.descartes]);
 
   const quando = `${fmtData(periodo.de)} a ${fmtData(periodo.ate)}`;
@@ -106,7 +107,7 @@ export default function FolhaVigilancia() {
   return (
     <Layout title="Folha para a vigilância" {...(soEtiq ? { voltar: '/administracao' } : { area: 'admin' })}>
       <div className="relatorio-print-cabecalho">
-        <p className="text-lg font-bold text-polo-navy">Controle de etiquetas e validades</p>
+        <p className="text-lg font-bold text-polo-navy">Controle de etiquetas e validades{demo ? ' (EXEMPLO)' : ''}</p>
         <p className="text-sm font-bold">{nome || nomeConta}</p>
         <p className="text-xs">{[est?.cnpj && `CNPJ ${formatarCNPJ(est.cnpj)}`, endereco].filter(Boolean).join(' · ')}</p>
         <p className="text-xs">Período: {quando} · {plural(embalagens, 'etiqueta', 'etiquetas')} · emitida em {fmtData(hj)}</p>
@@ -132,6 +133,7 @@ export default function FolhaVigilancia() {
             ))}
           </div>
         )}
+        {demo && <Aviso tom="neutro">Demonstração: os dias anteriores são de exemplo.</Aviso>}
         {periodo.cortou && <Aviso tom="atencao">A folha leva até {MAX_DIAS_DA_FOLHA} dias. Ficou de {quando}.</Aviso>}
         {comUnidades && (
           <div className="flex flex-wrap gap-2" role="group" aria-label="Casa da folha">

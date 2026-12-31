@@ -16,9 +16,18 @@ import { buscarTodas } from './paginar';
 import { addDias } from '../utils/datas';
 import { ehFalhaDeRede } from '../utils/conexao';
 import { MAX_DIAS_DO_PERIODO, relogioDeRecife } from '../utils/desperdicio';
+import { descartesDeExemplo } from '../data/demoExemplos';
 
 const CHAVE_DEMO = 'pe::demo::descartes';
-const lerDemo = () => { try { return JSON.parse(localStorage.getItem(CHAVE_DEMO) || '[]') || []; } catch { return []; } };
+// ⚠️ Enquanto o visitante não mexe, valem os dias de exemplo (31/12/2026). O
+// primeiro registro, correção ou exclusão grava a lista toda, já com eles.
+// Menos 5 h: até o turno da manhã, "hoje" ainda é o dia de trabalho de ontem.
+const lerDemo = () => {
+  try {
+    const gravado = localStorage.getItem(CHAVE_DEMO);
+    return gravado ? JSON.parse(gravado) || [] : descartesDeExemplo(relogioDeRecife(Date.now() - 5 * 3600000).dia);
+  } catch { return []; }
+};
 const gravarDemo = (l) => { try { localStorage.setItem(CHAVE_DEMO, JSON.stringify(l)); } catch { /* sem storage */ } };
 
 export const novoIdDeDescarte = () => (typeof crypto !== 'undefined' && crypto.randomUUID

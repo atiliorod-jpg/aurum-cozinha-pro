@@ -368,8 +368,13 @@ export function FaixaOperador({ acao = 'Imprimindo', aoTrocar = null, extra = nu
   const { operador, trocar } = useOperador();
   if (!operador) return extra ? <div className="flex justify-end">{extra}</div> : null;
   return (
-    <div className="flex items-center gap-2 flex-wrap">
-      <p className="text-base text-polo-navy min-w-0 truncate">{acao} como <strong>{operador}</strong></p>
+    // ⚠️ COM O BOTÃO A MAIS, TUDO NUMA LINHA (31/12/2026): no celular o Reimprimir
+    // caía para a linha de baixo e só um item aparecia sem rolar. Ali fica só o
+    // nome; "Imprimindo como" continua para o leitor de tela.
+    <div className={`flex items-center gap-2 ${extra ? '' : 'flex-wrap'}`}>
+      <p className={`text-base text-polo-navy min-w-0 ${extra ? 'leading-tight line-clamp-2 break-words' : 'truncate'}`}>
+        <span className={extra ? 'sr-only sm:not-sr-only' : ''}>{acao} como </span><strong>{operador}</strong>
+      </p>
       <button type="button" onClick={aoTrocar || trocar} className={PILULA}>
         <Icon name="equipe" size={18} />Trocar
       </button>
