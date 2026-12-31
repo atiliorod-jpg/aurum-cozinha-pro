@@ -295,14 +295,14 @@ export default function Login() {
               onClick={async () => {
                 limpar(); setReenviando(true);
                 const e = await reenviarConfirmacao(aguardandoEmail);
-                setReenviando(false);
-                if (e) setErro(traduz(e));
+                if (e) setErro(await traduz(e));
                 else setInfo('Link reenviado. Confira sua caixa de entrada.');
+                setReenviando(false);
               }}>
               {reenviando ? 'Reenviando…' : 'Reenviar link'}
             </button>
             <button onClick={() => { setAguardandoEmail(''); trocar('entrar'); }}
-              className="w-full text-xs text-gray-500 pt-1">Já confirmei — ir para o login</button>
+              className="w-full min-h-11 text-xs text-gray-500">Já confirmei — ir para o login</button>
           </>}
 
           {/* NOVO RESTAURANTE */}
