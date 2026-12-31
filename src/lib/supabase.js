@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { buscaDoServidor } from './buscaDoServidor';
+import { limparSessoesDeOutroBanco } from './sessoesAntigas';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -19,6 +20,9 @@ export const supabase = createClient(url, key, {
     detectSessionInUrl: true,
   },
 });
+
+// o login do banco de antes da mudança para São Paulo não fica no aparelho
+limparSessoesDeOutroBanco(supabase.auth?.storageKey);
 
 let avulsos = 0;
 /**
