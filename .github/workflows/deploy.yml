@@ -3,6 +3,9 @@ name: Deploy GitHub Pages
 on:
   push:
     branches: [main]
+  # ⚠️ Rodar à mão SEM commit novo não troca o site: o Pages reconhece a versão
+  # pelo commit e responde "sucesso" sem publicar nada (visto em 30/12/2026, ao
+  # trocar o endereço do banco). Mudou só um segredo? Faça um commit.
   workflow_dispatch:
 
 permissions:

@@ -60,7 +60,7 @@ repositório (`supabase/functions/stripe-webhook/`); falta **publicar** e **conf
 passos seus, porque envolvem suas credenciais.
 
 Pré-requisito: ter a [CLI do Supabase](https://supabase.com/docs/guides/cli) instalada e logada
-(`supabase login`), e o projeto vinculado (`supabase link --project-ref lifiyldinefisedmkayz`).
+(`supabase login`), e o projeto vinculado (`supabase link --project-ref esxiaygsgmhbzvsbivnk`).
 
 1. **Rode a migração 12** (adiciona a coluna que reconhece as renovações):
    cole `src/lib/migration12_stripe.sql` no *SQL Editor* do Supabase e execute.
@@ -69,7 +69,7 @@ Pré-requisito: ter a [CLI do Supabase](https://supabase.com/docs/guides/cli) in
    supabase functions deploy stripe-webhook --no-verify-jwt
    ```
    (`--no-verify-jwt` porque quem chama é o Stripe, não um usuário logado.)
-   A URL fica: `https://lifiyldinefisedmkayz.functions.supabase.co/stripe-webhook`
+   A URL fica: `https://esxiaygsgmhbzvsbivnk.functions.supabase.co/stripe-webhook`
 3. **Defina a chave secreta do Stripe** como secret do Supabase (nunca no código):
    ```bash
    supabase secrets set STRIPE_SECRET_KEY=sk_live_...   # ou sk_test_... para testar antes
