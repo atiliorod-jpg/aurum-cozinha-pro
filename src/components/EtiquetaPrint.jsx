@@ -588,6 +588,11 @@ export default function EtiquetaPrint() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- produtos só enriquece marca/sif na abertura; não deve reabrir o modal
   }, [etiquetaState]);
 
+  // O pedido que está na tela AGORA: o envio pelo Bluetooth demora, e a pessoa
+  // pode fechar a janela e abrir outra antes de ele terminar.
+  const pedidoNaTela = useRef(null);
+  useEffect(() => { pedidoNaTela.current = etiquetaState; }, [etiquetaState]);
+
   // Classe no <body> que ativa o CSS de impressão isolada (removida ao fechar)
   useEffect(() => {
     if (!etiquetaState) return;
@@ -1260,6 +1265,9 @@ export default function EtiquetaPrint() {
       aoImprimir(saiu, false);
       setEnviando(false);
       setProgresso(null);
+      // ⚠️ SÓ FECHA A PRÓPRIA JANELA (31/12/2026): sem isto, o fim deste envio
+      // fechava a etiqueta seguinte, já aberta por cima.
+      if (pedidoNaTela.current !== etiquetaState) return;
       const aoTerminar = etiquetaOpcoes?.aoTerminar;
       fecharEtiquetas();
       aoTerminar?.();

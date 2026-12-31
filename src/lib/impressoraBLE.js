@@ -234,7 +234,13 @@ async function ligar(dev) {
   // Se a impressora desligar ou sair de alcance, o estado tem que refletir —
   // senão o botão continua dizendo "conectada" e a impressão falha sem motivo
   // aparente.
-  dev.addEventListener('gattserverdisconnected', () => { canal = null; avisarMudanca(); });
+  // ⚠️ SÓ A IMPRESSORA EM USO (31/12/2026): quem trocou de impressora e depois
+  // desligava a antiga perdia a conexão com a nova.
+  dev.addEventListener('gattserverdisconnected', () => {
+    if (dispositivo && dispositivo !== dev) return;
+    canal = null;
+    avisarMudanca();
+  });
   avisarMudanca();
   return dev;
 }
