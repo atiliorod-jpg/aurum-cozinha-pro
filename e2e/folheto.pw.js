@@ -38,3 +38,13 @@ test('enquanto o app baixa, a abertura com a marca já está na tela', async ({ 
   await expect(page.getByText('Carregando…')).toHaveCount(0);
   await expect(page.locator('.abertura')).toHaveCount(0);
 });
+
+test('o link mandado no WhatsApp leva título, texto e imagem', async ({ page, request }) => {
+  const html = await (await request.get('/')).text();
+  for (const p of ['og:title', 'og:description', 'og:image']) expect(html).toMatch(new RegExp(`property="${p}" content="[^"]{10,}"`));
+  const imagem = html.match(/og:image" content="https:\/\/[^/]+(\/[^"]+)"/)[1];
+  const r = await request.get(imagem);
+  expect([r.status(), r.headers()['content-type']]).toEqual([200, 'image/jpeg']);
+  expect((await r.body()).length).toBeLessThan(300_000); // acima disso o WhatsApp pode não mostrar
+  await page.close();
+});
