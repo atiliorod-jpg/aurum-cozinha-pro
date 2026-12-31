@@ -117,7 +117,7 @@ main .bg-white.rounded-xl {
 
 @media print {
   header, nav, button { display: none !important; }
-  body, #root { background: #fff !important; }
+  body, #root, #root > * { background: #fff !important; }
   main { padding: 0 !important; max-width: 100% !important; }
   /* mostra o cabeçalho impresso e evita cortar cartões/blocos no meio da página */
   .relatorio-print-cabecalho { display: block !important; }

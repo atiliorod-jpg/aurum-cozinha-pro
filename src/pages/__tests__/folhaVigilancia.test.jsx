@@ -29,7 +29,7 @@ vi.mock('../../store/AuthContext', () => ({ useAuth: () => casa.auth }));
 vi.mock('../../components/Layout', () => ({ default: ({ title, children }) => <main><h1>{title}</h1>{children}</main> }));
 
 import FolhaVigilancia from '../FolhaVigilancia';
-import { linhasDaFolha, periodoDaFolha } from '../../utils/folhaVigilancia';
+import { linhasDaFolha, periodoDaFolha, prazosParaAParede } from '../../utils/folhaVigilancia';
 
 const etq = (id, dados = {}, cozinha = 'producao') => ({
   id, cozinha, status: 'valida', baixadas: 0, impresso_em: dados.impressoEm || '2026-12-20',
@@ -102,5 +102,53 @@ describe('a folha', () => {
     banco.falha = false; banco.etiquetas = [etq('a')];
     await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
     await waitFor(() => expect(papel()[0]).toHaveLength(1));
+  });
+});
+
+// Recife, Norma Técnica SESAU 1/2017, art. 118: os prazos fixados onde se etiqueta
+describe('os prazos para a parede (31/12/2026)', () => {
+  const armazenamentos = [{ id: 'congelado', nome: 'Congelado', faixa: '-18°C' }, { id: 'resfriado', nome: 'Refrigerado', faixa: '0°C a 6°C' }, { id: 'seco', nome: 'Seco', faixa: 'ambiente' }];
+  const item = (id, nome, mais = {}) => ({ id, nome, ativo: true, categoria: 'AVES', tipoData: 'fabricacao', prazos: {}, ...mais });
+
+  it('um item por linha, na ordem dos grupos da casa, e os prazos sempre na mesma ordem', () => {
+    const r = prazosParaAParede([
+      item('1', 'Molho', { categoria: 'MOLHOS', prazos: { resfriado: 3 } }),
+      item('2', 'Frango', { prazos: { resfriado: 3, congelado: 90 } }),
+      item('3', 'Asa', { prazos: { congelado: 90 }, grupos: ['AVES', 'MOLHOS'] }),
+    ], { armazenamentos, categorias: ['AVES', 'MOLHOS'] });
+    expect(r.grupos.map(g => [g.nome, g.itens.map(i => i.nome)])).toEqual([['AVES', ['Asa', 'Frango']], ['MOLHOS', ['Molho']]]);
+    expect(r.grupos[0].itens[1].prazos).toEqual(['Congelado: 90 dias', 'Refrigerado: 3 dias']);
+    expect(r.faixas).toEqual(['Congelado: -18°C', 'Refrigerado: 0°C a 6°C']); // o seco ninguém usa
+    expect(r.semPrazo).toEqual([]);
+  });
+
+  it('sem prazo fica fora e é avisado; removido some; o da embalagem diz que vale a embalagem', () => {
+    const r = prazosParaAParede([
+      item('1', 'Sopa'), item('2', 'Velho', { ativo: false, prazos: { resfriado: 3 } }),
+      item('3', 'Sal', { tipoData: 'abertura', valeEmbalagem: true }), item('4', 'Queijo', { tipoData: 'abertura' }),
+    ], { armazenamentos });
+    expect(r.semPrazo).toEqual(['Queijo', 'Sopa']);
+    expect(r.grupos.flatMap(g => g.itens)).toEqual([{ id: '3', nome: 'Sal', aberto: true, prazos: ['Vale a data da embalagem'] }]);
+  });
+
+  it('na tela: troca de folha, imprime mesmo com o servidor fora, e avisa o que ficou de fora', async () => {
+    banco.falha = true;
+    casa.app = { ...casa.app, categorias: ['AVES'], produtos: [item('1', 'Frango', { prazos: { resfriado: 3 } }), item('2', 'Sopa')] };
+    await abrir();
+    await userEvent.click(screen.getByRole('button', { name: 'Prazos para a parede' }));
+    expect(screen.queryByText(/Não consegui carregar/)).toBeNull();
+    expect(screen.getByText('1 item com prazo')).toBeTruthy();
+    expect(screen.getByText(/1 item sem prazo fica fora da folha: Sopa\./)).toBeTruthy();
+    expect(screen.getByText('Prazos de validade da casa')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Imprimir ou salvar em PDF' }));
+    expect(window.print).toHaveBeenCalledTimes(1);
+  });
+
+  it('sem nenhum item com prazo, não oferece imprimir folha em branco', async () => {
+    casa.app = { ...casa.app, categorias: [], produtos: [item('2', 'Sopa')] };
+    await abrir();
+    await userEvent.click(screen.getByRole('button', { name: 'Prazos para a parede' }));
+    expect(screen.getByText(/Nenhum item com prazo ainda/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Imprimir ou salvar em PDF' })).toBeNull();
   });
 });

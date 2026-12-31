@@ -21,6 +21,7 @@ export const NOVIDADES = [
       'No máximo 50 etiquetas por vez, para ninguém gastar o rolo sem querer.',
       'A ficha do item avisa quando o prazo na geladeira passa de 5 dias ou quando o nome já existe.',
       'O relatório de desperdício compara com o período anterior.',
+      'Prazos para a parede: em Administração → Folha para a vigilância, uma folha com o prazo de cada item, para deixar perto de onde se etiqueta.',
       'Telas ajustadas para celular estreito e para quem usa a letra grande do Android.',
     ],
   },

@@ -10,13 +10,14 @@ import { listarDescartes } from '../lib/descartes';
 import { hoje, fmtData, plural } from '../utils/formatters';
 import { produtoAtivo, soEtiquetas as ehSoEtiquetas } from '../utils/produto';
 import { listarArmazenamentos } from '../utils/armazenamento';
+import { listarEstados } from '../utils/metodos';
 import { temUnidadesExtras, opcoesDeUnidade, dadosDaEtiqueta } from '../utils/unidades';
 import { linhaParaEtiqueta } from '../utils/etiquetasLinhas';
 import { fmtQtd } from '../utils/desperdicio';
 import { formatarCNPJ } from '../utils/documentos';
 import { etiquetasDeExemplo } from '../data/demoExemplos';
 import { PERIODOS, periodoDoRelatorio } from '../utils/relatorioEtiquetas';
-import { linhasDaFolha, periodoDaFolha, cozinhasDaUnidade, MAX_DIAS_DA_FOLHA } from '../utils/folhaVigilancia';
+import { linhasDaFolha, periodoDaFolha, cozinhasDaUnidade, prazosParaAParede, MAX_DIAS_DA_FOLHA } from '../utils/folhaVigilancia';
 
 // na tela vai uma amostra; no papel, tudo
 const NA_TELA = 20;
@@ -44,19 +45,45 @@ function Tabela({ titulo, colunas, linhas, vazio }) {
   );
 }
 
+/** A folha da parede: os prazos da casa, por grupo, em duas colunas e letra que se lê em pé. */
+function PrazosNoPapel({ grupos }) {
+  return (
+    <div className="hidden print:block mt-4 columns-2 gap-6 text-[12px] leading-snug">
+      {grupos.map(g => (
+        <section key={g.nome} className="mb-3">
+          <h2 className="text-sm font-bold text-polo-navy border-b-2 border-gray-700 break-after-avoid">{g.nome}</h2>
+          {g.itens.map(i => (
+            <p key={i.id} className="border-b border-gray-300 py-1 break-inside-avoid">
+              <strong>{i.nome}</strong>{i.aberto ? ' (aberto)' : ''}<br />{i.prazos.join(' · ')}
+            </p>
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 /**
  * Folha para a vigilância: o controle de validade de um período, para mostrar
  * ao fiscal ou salvar em PDF ("Imprimir" → "Salvar como PDF"). As regras das
  * linhas estão em utils/folhaVigilancia.js.
  */
 export default function FolhaVigilancia() {
-  const { rid, prefs, produtos, unidades, unidadeAtual, unidadeFixa, estoques, etiquetasImpressas } = useApp();
+  const { rid, prefs, produtos, categorias, unidades, unidadeAtual, unidadeFixa, estoques, etiquetasImpressas } = useApp();
   const { sessao, impersonando } = useAuth();
   const soEtiq = ehSoEtiquetas(produtoAtivo(sessao, impersonando));
   const demo = !rid || rid === 'demo';
   const emSuporte = !!impersonando;
   const nomeConta = impersonando?.restauranteNome || sessao?.restauranteNome || '';
   const hj = hoje();
+
+  // 'etiquetas' (o que saiu num período) ou 'prazos' (a folha da parede)
+  const [folha, setFolha] = useState('etiquetas');
+  const daParede = folha === 'prazos';
+  const parede = useMemo(() => prazosParaAParede(produtos, {
+    armazenamentos: listarArmazenamentos(prefs), estados: listarEstados(prefs), categorias,
+  }), [produtos, prefs, categorias]);
+  const itensNaParede = parede.grupos.reduce((s, g) => s + g.itens.length, 0);
 
   const [tipo, setTipo] = useState('30dias');
   const [de, setDe] = useState(() => `${hoje().slice(0, 8)}01`);
@@ -107,13 +134,54 @@ export default function FolhaVigilancia() {
   return (
     <Layout title="Folha para a vigilância" {...(soEtiq ? { voltar: '/administracao' } : { area: 'admin' })}>
       <div className="relatorio-print-cabecalho">
-        <p className="text-lg font-bold text-polo-navy">Controle de etiquetas e validades{demo ? ' (EXEMPLO)' : ''}</p>
+        <p className="text-lg font-bold text-polo-navy">{daParede ? 'Prazos de validade da casa' : 'Controle de etiquetas e validades'}{demo ? ' (EXEMPLO)' : ''}</p>
         <p className="text-sm font-bold">{nome || nomeConta}</p>
         <p className="text-xs">{[est?.cnpj && `CNPJ ${formatarCNPJ(est.cnpj)}`, endereco].filter(Boolean).join(' · ')}</p>
-        <p className="text-xs">Período: {quando} · {plural(embalagens, 'etiqueta', 'etiquetas')} · emitida em {fmtData(hj)}</p>
+        {daParede
+          ? <p className="text-xs">{[...parede.faixas, `emitida em ${fmtData(hj)}`].join(' · ')}</p>
+          : <p className="text-xs">Período: {quando} · {plural(embalagens, 'etiqueta', 'etiquetas')} · emitida em {fmtData(hj)}</p>}
       </div>
 
-      <div className="space-y-4 print:hidden">
+      <div className="flex flex-wrap gap-2 mb-4 print:hidden" role="group" aria-label="Qual folha">
+        {[['etiquetas', 'Etiquetas do período'], ['prazos', 'Prazos para a parede']].map(([id, rotulo]) => (
+          <button key={id} type="button" onClick={() => setFolha(id)} aria-pressed={folha === id} className={PILULA(folha === id)}>{rotulo}</button>
+        ))}
+      </div>
+
+      {daParede && (<>
+        <div className="space-y-4 print:hidden">
+          <p className="text-sm text-polo-tinta">
+            Os prazos dos seus itens, para deixar fixados onde a equipe cola a etiqueta. No Recife, a norma pede isso (SESAU 1/2017, art. 118).
+          </p>
+          {itensNaParede > 0 ? (<>
+            <p className="text-sm font-bold text-polo-navy">{plural(itensNaParede, 'item com prazo', 'itens com prazo')}</p>
+            <Botao onClick={() => window.print()}>Imprimir ou salvar em PDF</Botao>
+          </>) : <Aviso tom="neutro">Nenhum item com prazo ainda. Cadastre em Meus itens.</Aviso>}
+          {parede.semPrazo.length > 0 && (
+            <Aviso tom="atencao">
+              {plural(parede.semPrazo.length, 'item sem prazo fica', 'itens sem prazo ficam')} fora da folha: {parede.semPrazo.slice(0, 5).join(', ')}{parede.semPrazo.length > 5 ? ` e mais ${parede.semPrazo.length - 5}` : ''}.
+            </Aviso>
+          )}
+          {parede.grupos.map(g => (
+            <section key={g.nome} className="bg-white border border-gray-200 rounded-xl p-3">
+              <h2 className="text-sm font-bold text-polo-navy">{g.nome}</h2>
+              <ul>
+                {g.itens.map(i => (
+                  <li key={i.id} className="py-2 border-t border-gray-200 first:border-t-0 text-sm">
+                    <span className="font-semibold text-gray-800">{i.nome}{i.aberto ? ' (aberto)' : ''}</span>
+                    <span className="block text-xs text-gray-600">{i.prazos.join(' · ')}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+        <PrazosNoPapel grupos={parede.grupos} />
+        <p className="hidden print:block mt-6 text-xs">O prazo conta do preparo; no item “aberto”, conta do dia em que abriu.</p>
+        <p className="hidden print:block mt-8 text-xs">Responsável pelos prazos: ______________________________________</p>
+      </>)}
+
+      {!daParede && <div className="space-y-4 print:hidden">
         <p className="text-sm text-polo-tinta">
           Uma linha para cada etiqueta impressa, com preparo, validade, conservação e responsável. Mostre ao fiscal ou salve em PDF.
         </p>
@@ -169,9 +237,9 @@ export default function FolhaVigilancia() {
           </ul>
           {linhas.length > NA_TELA && <p className="text-xs text-gray-600">Aqui, as {NA_TELA} mais novas. No papel saem todas.</p>}
         </>)}
-      </div>
+      </div>}
 
-      {!carregando && !resposta.erro && (<>
+      {!daParede && !carregando && !resposta.erro && (<>
         <Tabela titulo="Etiquetas" vazio="Nenhuma etiqueta neste período."
           colunas={['Item', 'Conservação', 'Preparo ou abertura', 'Validade', 'Lote', 'Responsável', 'Etiquetas']}
           linhas={linhas.map(l => ({ chave: l.id, celulas: [l.item, l.conservacao, `${l.feito}${l.aberto ? ' (aberto)' : ''}`, l.validade, l.lote, l.responsavel, l.copias] }))} />

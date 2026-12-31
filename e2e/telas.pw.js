@@ -209,6 +209,14 @@ test('plano Etiquetas: a folha para a vigilância leva a etiqueta impressa para 
   await expect(page.getByRole('navigation', { name: 'Navegação principal' })).toBeHidden();
   if (process.env.FOTO_DA_FOLHA) await page.pdf({ path: process.env.FOTO_DA_FOLHA, format: 'A4' }).catch(() => {});
   if (process.env.FOTO_DA_FOLHA) await page.screenshot({ path: `${process.env.FOTO_DA_FOLHA}.png` });
+  // a segunda folha: os prazos dos itens, para fixar na parede
+  await page.emulateMedia({ media: 'screen' });
+  await page.getByRole('button', { name: 'Prazos para a parede' }).click();
+  await expect(page.getByText(/^\d+ ite(m|ns) com prazo$/)).toBeVisible();
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByText('Prazos de validade da casa')).toBeVisible();
+  await expect(page.getByText('Controle de etiquetas e validades')).toBeHidden();
+  await expect(page.locator('table')).toHaveCount(0);
   expect(erros, erros.join('\n')).toEqual([]);
 });
 
