@@ -18,6 +18,7 @@ export const NOVIDADES = [
       'A voz entende "dúzia" e "meia dúzia", e a busca acha macaxeira, jerimum e charque pelos nomes daqui.',
       'Mais de 300 itens prontos, e dá para escolher vários de uma vez e conferir os prazos numa janela só.',
       'Se a impressora parar de responder no meio, o app avisa e você manda de novo.',
+      'Se a data ou a hora do aparelho estiver errada, o app avisa antes de você imprimir.',
       'No máximo 50 etiquetas por vez, para ninguém gastar o rolo sem querer.',
       'A ficha do item avisa quando o prazo na geladeira passa de 5 dias ou quando o nome já existe.',
       'O relatório de desperdício compara com o período anterior.',

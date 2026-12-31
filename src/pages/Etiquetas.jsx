@@ -4,6 +4,7 @@ import Filtros from '../components/ui/Filtros';
 import Layout from '../components/Layout';
 import PrimeiroUso from '../components/PrimeiroUso';
 import { FaixaImpressora } from '../components/Impressora';
+import RelogioErrado from '../components/RelogioErrado';
 import { useApp } from '../store/AppContext';
 import { agruparPorCategoria } from '../data/bibliotecaEtiquetas';
 import { useUI } from '../store/UIContext';
@@ -241,6 +242,7 @@ export default function Etiquetas() {
           {soEtiq && <TrocaEtiquetaDesperdicio atual="etiquetas" />}
           {/* a impressora à vista ANTES de escolher o item (só no Android) */}
           <FaixaImpressora />
+          <RelogioErrado />
           {/* ⚠️ NO CAMINHO DE ENTRADA, e não escondido na Administração: uma
               conta nova imprimia um rolo inteiro com o RESP. em branco e nada
               avisava. Some sozinho quando as duas coisas estão preenchidas. */}

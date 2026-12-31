@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { useUI } from '../store/UIContext';
 import { useAuth } from '../store/AuthContext';
+import RelogioErrado from './RelogioErrado';
 import { useApp } from '../store/AppContext';
 import { dadosDaEtiqueta, temUnidadesExtras, bloqueioDaFixa } from '../utils/unidades';
 import { formatarCNPJ } from '../utils/documentos';
@@ -1373,6 +1374,7 @@ export default function EtiquetaPrint() {
               prévia no celular. Aqui fica só o "Quem vai imprimir?". */}
           {assinatura.regra === 'operador' && faltaQuemImprime && <QuemImprime dentroDaJanela />}
           {bloqueioUnidade && <Aviso tom="atencao">{bloqueioUnidade}</Aviso>}
+          <RelogioErrado />
           {faltaResponsavel && !faltaQuemImprime && (
             <Aviso tom="atencao">Escolha quem assina antes de imprimir.</Aviso>
           )}

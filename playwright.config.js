@@ -36,6 +36,8 @@ export default defineConfig({
     channel: process.env.CI ? undefined : 'msedge',
     viewport: { width: 1280, height: 800 },
     serviceWorkers: 'block',
+    // o robô do GitHub roda em UTC, e o app avisa de aparelho com fuso de fora
+    timezoneId: 'America/Recife',
   },
   webServer: {
     command: `npx vite preview --port ${PORTA} --strictPort`,

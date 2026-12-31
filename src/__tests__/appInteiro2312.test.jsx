@@ -191,6 +191,18 @@ describe('o relógio do aparelho está errado', () => {
     await waitFor(() => expect(titulos()).not.toContain('Senha da Administração'), { timeout: 10_000 });
     expect(tela()).not.toMatch(/JWT expired/);
   });
+
+  // 31/12/2026: a etiqueta usa a hora do aparelho, e nada avisava
+  it('26 horas adiantado: avisa onde se imprime, e some quando a pessoa acerta', async () => {
+    vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(180); // o GitHub roda em UTC
+    s.desvio = -26 * H;
+    casaA(s); guardarLogin(s.abrirSessao('u1', { dias: 20 }));
+    await abrirApp(); await vaiPara('Imprimir etiqueta');
+    await waitFor(() => expect(tela()).toMatch(/A data deste aparelho está errada/), { timeout: 10_000 });
+    s.desvio = 0; // foi aos ajustes e voltou o relógio: "agora" fica antes da última conferida
+    await voltarDepoisDe(-26 * H);
+    await waitFor(() => expect(tela()).not.toMatch(/deste aparelho está errada/), { timeout: 10_000 });
+  });
 });
 
 describe('a sessão acabou', () => {

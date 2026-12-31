@@ -518,7 +518,9 @@ export function AuthProvider({ children }) {
   // pagamento que a Aurum registra aparece no aparelho sem precisar fechar.
   const sessaoRef = useRef(null);
   const usuariosRef = useRef([]);
+  const relogioForaRef = useRef(false);
   useEffect(() => { sessaoRef.current = sessao; usuariosRef.current = usuarios; }, [sessao, usuarios]);
+  useEffect(() => { relogioForaRef.current = !!confirmacao.desvioMs; }, [confirmacao.desvioMs]);
 
   const reconfirmarSemLimite = useCallback(async () => {
     const s = sessaoRef.current;
@@ -576,11 +578,17 @@ export function AuthProvider({ children }) {
       const s = sessaoRef.current;
       return !!s?.restauranteId && (s.assinaturaLida === false || !statusAssinatura(s).ok);
     };
+    // ⚠️ SEM SINAL (31/12/2026): quem acertou um relógio ADIANTADO volta no tempo,
+    // e "agora menos a última" fica negativo. O app parava de conferir até a hora
+    // alcançar a antiga, com a diferença velha valendo para o desperdício.
+    const faz = () => Math.abs(Date.now() - ultima);
+    // relógio errado: a pessoa foi aos ajustes acertar, e o aviso some na volta
+    const espera = () => (relogioForaRef.current ? 3 * 1000 : esperando() ? 10 * 1000 : 5 * 60 * 1000);
     const aoVoltar = () => {
-      if (document.visibilityState === 'visible' && Date.now() - ultima > (esperando() ? 10 * 1000 : 5 * 60 * 1000)) tentar();
+      if (document.visibilityState === 'visible' && faz() > espera()) tentar();
     };
     const intervalo = setInterval(() => {
-      if (Date.now() - ultima >= 15 * 60 * 1000
+      if (faz() >= 15 * 60 * 1000
         || (document.visibilityState === 'visible' && esperando())) tentar();
     }, 60 * 1000);
     window.addEventListener('online', tentar);
