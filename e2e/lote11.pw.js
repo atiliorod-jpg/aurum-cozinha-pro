@@ -10,7 +10,7 @@ import { entrarNaDemo, abrir, entrarComo, continuarImprimindo } from './apoio';
 
 test('Etiquetas: vários métodos por item, prazo em horas e horário por método', async ({ page }) => {
   // relógio fixo no começo: a conta da validade em horas fica conferível
-  await page.clock.install({ time: new Date('2026-11-02T14:30:05') });
+  await page.clock.install({ time: new Date('2026-11-02T14:30:05-03:00') });
   const erros = await entrarNaDemo(page, 'Aurum Etiquetas');
   await abrir(page, '/itens');
   await page.getByRole('button', { name: /^Molho de tomate da casa/ }).click();
