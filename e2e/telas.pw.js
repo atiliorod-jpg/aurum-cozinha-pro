@@ -218,7 +218,7 @@ test('quem chega para conhecer ou se cadastrar só vê o Aurum Etiquetas', async
   await expect(page).toHaveTitle('Aurum Etiquetas');
   await expect(page.getByText(/Cozinha Pro/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Ver demonstração' }).click();
-  await expect(page.getByRole('button', { name: /^Aurum Etiquetas/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Abrir a demonstração do Aurum Etiquetas' })).toBeVisible();
   await expect(page.getByText(/Cozinha Pro|em breve/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Cadastrar meu restaurante →' }).click();
   await expect(page.getByText('Aurum Etiquetas', { exact: true }).last()).toBeVisible();

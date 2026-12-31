@@ -78,6 +78,10 @@ export default function Login() {
   const [querDemo, setQuerDemo] = useState(linkDaVisita);
   const [demoNome, setDemoNome] = useState('');
   const [demoFone, setDemoFone] = useState('');
+  // ⚠️ QUEM VEM DO FOLHETO SÓ VÊ A DEMONSTRAÇÃO (31/12/2026). O link abria o
+  // formulário dela, mas EMBAIXO do "Entrar": no celular a primeira coisa que o
+  // dono do restaurante lia era e-mail e senha de uma conta que ele não tem.
+  const soDemo = linkDaVisita && querDemo;
 
   const limpar = () => { setErro(''); setInfo(''); };
   const trocar = (m) => { limpar(); setSenha(''); setPasso(1); setModo(m); };
@@ -174,6 +178,7 @@ export default function Login() {
         <div className="bg-white rounded-2xl p-6 space-y-3 shadow-2xl">
           {/* ENTRAR */}
           {modo === 'entrar' && <>
+            {!soDemo && <>
             <h2 className="font-bold text-polo-navy">Entrar</h2>
             {/* ⚠️ type="text", NÃO "email". Com type="email" o próprio navegador
                 recusa um usuário como "chef.suacasa" antes de o app ver — e a
@@ -186,7 +191,7 @@ export default function Login() {
               value={email} onChange={e => setEmail(e.target.value)}
               placeholder="E-mail ou usuário" className={campo} />
             <CampoSenha valor={senha} onChange={setSenha} aria="Senha" autoComplete="current-password" placeholder="Senha" onEnter={entrar} />
-            <Msg erro={erro} info={info} />
+            {!querDemo && <Msg erro={erro} info={info} />}
             <button onClick={entrar} disabled={carregando} className={botao}>{carregando ? 'Entrando…' : 'Entrar'}</button>
             {/* ⚠️ 44 px de toque nos links de texto (auditoria 10/12/2026): eram
                 16–20 px de altura, e no celular o dedo pegava o botão de cima */}
@@ -194,6 +199,7 @@ export default function Login() {
             <div className="border-t border-gray-100 flex flex-col">
               <button onClick={() => trocar('novo')} className="min-h-11 text-xs text-gray-500">Cadastrar meu restaurante →</button>
             </div>
+            </>}
             {/* ⚠️ A DEMO PASSA A PEDIR CONTATO. Antes era aberta e quem
                 olhava e ia embora não deixava rastro nenhum. Dois campos, sem
                 verificação, e a demonstração abre em seguida — o contato chega
@@ -204,10 +210,12 @@ export default function Login() {
                 anônima além de convite_valido — que `auditar-supabase.mjs`
                 recusa de propósito. Abrir essa porta por um lead criaria vetor
                 de spam e enfraqueceria uma trava que custou duas migrações. */}
-            <div className="border-t border-gray-100 pt-3 space-y-2">
-              <p className="text-xs font-bold text-gray-500 uppercase tracking-wide text-center">
-                Conhecer o sistema
-              </p>
+            <div className={soDemo ? 'space-y-3' : 'border-t border-gray-100 pt-3 space-y-2'}>
+              {soDemo ? <h2 className="font-bold text-lg text-polo-navy">Veja funcionando</h2> : (
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wide text-center">
+                  Conhecer o sistema
+                </p>
+              )}
 
               {!querDemo ? (
                 <button onClick={() => { limpar(); setQuerDemo(true); }}
@@ -224,8 +232,18 @@ export default function Login() {
                     placeholder="Seu nome" className={campo} />
                   <input type="tel" inputMode="numeric" aria-label="Seu WhatsApp" value={demoFone}
                     onChange={e => setDemoFone(formatarTelefone(e.target.value))}
+                    onKeyDown={e => { if (e.key === 'Enter' && !demoDoPro) abrirDemo(plano.id); }}
                     placeholder="WhatsApp com DDD" className={campo} />
-                  {(demoDoPro ? Object.values(PRODUTOS) : PRODUTOS_A_VENDA).map(p => (
+                  {/* um produto só à venda: um botão que se parece com botão. O
+                      cartão com o preço não dizia que era para tocar nele. */}
+                  {!demoDoPro ? (<>
+                    <Msg erro={erro} info={info} />
+                    <button onClick={() => abrirDemo(plano.id)} className={botao}
+                      aria-label={`Abrir a demonstração do ${plano.label}`}>Abrir a demonstração</button>
+                    <p className="text-xs text-gray-600">
+                      <strong className="text-polo-navy">{plano.label}, R$ {fmtPreco(plano.precoMes)} por mês.</strong> {plano.resumo}
+                    </p>
+                  </>) : Object.values(PRODUTOS).map(p => (
                     <button key={p.id} onClick={() => abrirDemo(p.id)}
                       className="w-full text-left rounded-xl p-3 border-2 border-gray-200 active:scale-[0.99] transition-transform">
                       <span className="flex items-center justify-between gap-2">
@@ -239,9 +257,9 @@ export default function Login() {
                       <span className="block text-xs text-gray-600 mt-0.5">{p.resumo}</span>
                     </button>
                   ))}
-                  <Msg erro={erro} info={info} />
+                  {demoDoPro && <Msg erro={erro} info={info} />}
                   <button onClick={() => { limpar(); setQuerDemo(false); }}
-                    className="w-full min-h-11 text-xs text-gray-500">Cancelar</button>
+                    className="w-full min-h-11 text-xs text-gray-500">{soDemo ? 'Já tenho conta: entrar' : 'Cancelar'}</button>
                 </div>
               )}
               <p className="text-xs text-gray-600 text-center">
@@ -265,7 +283,7 @@ export default function Login() {
                 entrada, e o link nunca chegaria. */}
             {/* estava text-white/60 DENTRO do cartão branco: ninguém lia (28/09/2026) */}
             <p className="text-xs text-gray-600 -mt-1">
-              Conta de funcionário não recupera por aqui: fale com o dono da conta.
+              A senha de 2 números da equipe não se recupera aqui: o responsável zera em Administração.
             </p>
             <Msg erro={erro} info={info} />
             <button onClick={recuperar} disabled={carregando} className={botao}>{carregando ? 'Enviando…' : 'Enviar link'}</button>

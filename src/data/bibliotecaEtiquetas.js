@@ -20,6 +20,9 @@
 //     • frios e embutidos fatiados ....... 3 dias
 //     • pós-cocção (exceto pescado) ...... 3 dias
 //     • pescado pós-cocção ............... 1 dia
+//  ⚠️ TETO DE 5 DIAS para preparado da casa na geladeira, em todo o país
+//  (RDC 216/2004, item 4.8.17). Caldas, ganache e molho de pimenta vinham com
+//  7 e 15 dias (31/12/2026); quem tem validação própria aumenta na ficha.
 //
 //  CONGELADO a -18°C — aqui a matéria-prima CRUA e o PREPARADO da casa não
 //  seguem a mesma régua, e confundir os dois joga comida boa fora:
@@ -353,19 +356,19 @@ export const BIBLIOTECA_ETIQUETAS = [
   it('Chá gelado', 'BEBIDAS', 'L', 'refrigerado', { refrigerado: 2 }),
   it('Limonada', 'BEBIDAS', 'L', 'refrigerado', { refrigerado: 1 }),
   it('Caldo de cana', 'BEBIDAS', 'L', 'refrigerado', { refrigerado: 1 }),
-  it('Xarope / calda', 'BEBIDAS', 'L', 'refrigerado', { refrigerado: 15 }),
+  it('Xarope / calda', 'BEBIDAS', 'L', 'refrigerado', { refrigerado: 5 }),
 
   // ── DOCES E SOBREMESAS ─────────────────────────────────────
   it('Pudim', 'DOCES E SOBREMESAS', 'unid', 'refrigerado', { refrigerado: 3 }),
   it('Mousse', 'DOCES E SOBREMESAS', 'kg', 'refrigerado', { refrigerado: 3 }),
   it('Doce de leite', 'DOCES E SOBREMESAS', 'kg', 'refrigerado', ABERTO, 'abertura'),
   it('Brigadeiro / recheio doce', 'DOCES E SOBREMESAS', 'kg', 'refrigerado', { refrigerado: 3 }),
-  it('Calda de chocolate', 'DOCES E SOBREMESAS', 'L', 'refrigerado', { refrigerado: 7 }),
+  it('Calda de chocolate', 'DOCES E SOBREMESAS', 'L', 'refrigerado', { refrigerado: 5 }),
   it('Fruta em calda', 'DOCES E SOBREMESAS', 'kg', 'refrigerado', { refrigerado: 5 }, 'abertura'),
   it('Chantilly montado', 'DOCES E SOBREMESAS', 'kg', 'refrigerado', { refrigerado: 1 }),
   it('Sorvete caseiro', 'DOCES E SOBREMESAS', 'L', 'congelado', { congelado: 90 }),
   it('Torta gelada', 'DOCES E SOBREMESAS', 'unid', 'refrigerado', { refrigerado: 3 }),
-  it('Ganache', 'DOCES E SOBREMESAS', 'kg', 'refrigerado', { refrigerado: 7 }),
+  it('Ganache', 'DOCES E SOBREMESAS', 'kg', 'refrigerado', { refrigerado: 5 }),
 
   // ── ACRESCENTADOS NA 2ª PASSADA ────────────────────────────
   // Faltavam itens que quase toda cozinha etiqueta e que não estavam em
@@ -393,7 +396,7 @@ export const BIBLIOTECA_ETIQUETAS = [
   it('Leite integral (caixa fechada)', 'LATICÍNIOS E FRIOS', 'L', 'ambiente', ABERTO, 'abertura'),
   it('Clara / gema pasteurizada', 'LATICÍNIOS E FRIOS', 'L', 'refrigerado', { refrigerado: 3 }, 'abertura'),
   it('Molho pesto', 'MOLHOS E PREPARADOS', 'kg', 'refrigerado', { refrigerado: 5 }),
-  it('Molho de pimenta da casa', 'MOLHOS E PREPARADOS', 'L', 'refrigerado', { refrigerado: 15 }),
+  it('Molho de pimenta da casa', 'MOLHOS E PREPARADOS', 'L', 'refrigerado', { refrigerado: 5 }),
   it('Ragu / molho de carne', 'MOLHOS E PREPARADOS', 'kg', 'congelado', COZIDO),
   it('Base de risoto', 'MOLHOS E PREPARADOS', 'kg', 'refrigerado', COZIDO),
   it('Sopa / creme', 'MOLHOS E PREPARADOS', 'L', 'congelado', COZIDO),
@@ -406,7 +409,7 @@ export const BIBLIOTECA_ETIQUETAS = [
   it('Café em pó', 'GRÃOS E SECOS', 'kg', 'ambiente', ABERTO, 'abertura'),
   it('Vinho para cozinha', 'TEMPEROS E CONDIMENTOS', 'L', 'ambiente', ABERTO, 'abertura'),
   it('Alho triturado em conserva', 'TEMPEROS E CONDIMENTOS', 'kg', 'refrigerado', { refrigerado: 7 }, 'abertura'),
-  it('Cebola caramelizada', 'MOLHOS E PREPARADOS', 'kg', 'refrigerado', { refrigerado: 7 }),
+  it('Cebola caramelizada', 'MOLHOS E PREPARADOS', 'kg', 'refrigerado', { refrigerado: 5 }),
 ];
 
 /** Busca por nome ou categoria, sem acento e sem caso — o cozinheiro digita "acem". */
