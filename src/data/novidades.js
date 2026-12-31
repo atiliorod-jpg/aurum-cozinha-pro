@@ -7,9 +7,23 @@
 // sempre: a de julho prometia o anual com 20% quando ele já era 10%, e quem lê
 // um preço no app pode cobrar por ele. O preço mora só na tela Pagamento.
 
-export const APP_VERSAO = '2026.12.24';
+export const APP_VERSAO = '2026.12.31';
 
 export const NOVIDADES = [
+  {
+    versao: '2026.12.31',
+    data: '31/12/2026',
+    titulo: 'Voz melhor, mais itens prontos e impressão mais segura',
+    itens: [
+      'A voz entende "dúzia" e "meia dúzia", e a busca acha macaxeira, jerimum e charque pelos nomes daqui.',
+      'Mais de 300 itens prontos, e dá para escolher vários de uma vez e conferir os prazos numa janela só.',
+      'Se a impressora parar de responder no meio, o app avisa e você manda de novo.',
+      'No máximo 50 etiquetas por vez, para ninguém gastar o rolo sem querer.',
+      'A ficha do item avisa quando o prazo na geladeira passa de 5 dias ou quando o nome já existe.',
+      'O relatório de desperdício compara com o período anterior.',
+      'Telas ajustadas para celular estreito e para quem usa a letra grande do Android.',
+    ],
+  },
   {
     versao: '2026.12.24',
     data: '24/12/2026',
