@@ -68,6 +68,18 @@ export const minutosDoMetodo = (m) =>
 
 export const temPrazo = (m) => minutosDoMetodo(m) > 0;
 
+/**
+ * Preparo da casa com mais de 5 dias na geladeira: a ficha avisa, sem travar.
+ *
+ * ⚠️ O TETO É DO ALIMENTO PREPARADO (RDC 216/2004, item 4.8.17: até 5 dias, a
+ * 4 °C ou menos). Produto só aberto segue o fabricante, e o congelado tem
+ * regra própria: os dois ficam de fora.
+ */
+export const MAX_DIAS_NA_GELADEIRA = 5;
+export const passaDoTetoDaGeladeira = (m, tipoData) =>
+  tipoData !== 'abertura' && ['refrigerado', 'resfriado'].includes(m?.armazenamento)
+  && minutosDoMetodo(m) > MAX_DIAS_NA_GELADEIRA * 1440;
+
 /** Prazo com horas ou minutos: a hora é parte da validade. */
 export const prazoComHoras = (m) => (Number(m?.horas) || 0) > 0 || (Number(m?.minutos) || 0) > 0;
 

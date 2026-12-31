@@ -14,14 +14,14 @@ import { useUI } from '../../store/UIContext';
 import { buscarNaBiblioteca, agruparPorCategoria } from '../../data/bibliotecaEtiquetas';
 import { armazenamentosAtivos, listarArmazenamentos, prazosDoProduto, comEspelhoDePrazos, temAlgumPrazo, nomeDoArmazenamento } from '../../utils/armazenamento';
 import { metodosDoProduto, normalizarMetodo, espelhoDosMetodos, metodosRepetidos, novoIdDeMetodo,
-         temPrazo, prazoComHoras, listarEstados } from '../../utils/metodos';
+         temPrazo, prazoComHoras, listarEstados, passaDoTetoDaGeladeira, MAX_DIAS_NA_GELADEIRA } from '../../utils/metodos';
 import PreviaEtiquetaItem from '../../components/PreviaEtiquetaItem';
 import OrganizarGrupos from '../../components/OrganizarGrupos';
 import { gruposDoProduto, comGrupos, ordemDosGrupos, nomeDeGrupo } from '../../utils/grupos';
 import { medidaDoProduto, gramasDeMedida, saidaSemPrazo } from '../../utils/etiquetas';
 import { useAuth } from '../../store/AuthContext';
 import { produtoAtivo, soEtiquetas as ehSoEtiquetas } from '../../utils/produto';
-import { casaBusca } from '../../utils/busca';
+import { casaBusca, normalizarBusca } from '../../utils/busca';
 import { temRecurso } from '../../utils/modulos';
 import { calcSugestoesMinMax } from '../../utils/sugestoes';
 import { fatorCorrecaoProduto } from '../../utils/analise';
@@ -500,6 +500,7 @@ export default function Itens() {
           autoMinMax={!!prefs.autoMinMax}
           fcAuto={fcAuto}
           subgruposExistentes={subgruposExistentes}
+          outrosNomes={meus.filter(p => p.id !== editando.id).map(p => p.nome)}
           onSalvar={salvar}
           onRemover={editando.id ? () => remover(editando) : null}
           onFechar={() => setEditando(null)}
@@ -537,7 +538,7 @@ function metodosDaFicha(inicial, armazenamentos, padraoDoModulo = null) {
 function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = armazenamentos, estados = [],
   onSalvar, onRemover, onFechar, soEtiq,
   tipoPadrao = 'fabricacao', abertoPorPadrao = false, temProducao = false, sugestao = null,
-  autoMinMax = false, fcAuto = null, subgruposExistentes = [] }) {
+  autoMinMax = false, fcAuto = null, subgruposExistentes = [], outrosNomes = [] }) {
   const [form, setForm] = useState(() => {
     // no Seco, o aberto fica em temperatura ambiente (ver produtoParaEtiqueta)
     const metodos = metodosDaFicha(inicial, armazenamentos,
@@ -585,6 +586,10 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
   const valeEmbalagem = form.tipoData === 'abertura' && !!form.valeEmbalagem;
   const semPrazo = !valeEmbalagem && !(form.metodos || []).some(temPrazo);
   const repetidos = metodosRepetidos(form.metodos);
+  // ⚠️ AVISA, NÃO TRAVA (31/12/2026): dois "Molho" na tela de imprimir ficam
+  // iguais, e a equipe não sabe em qual tocar. Mas "Leite" de duas marcas existe.
+  const nomeDigitado = normalizarBusca(form.nome || '').trim();
+  const nomeRepetido = nomeDigitado ? outrosNomes.find(n => normalizarBusca(n || '').trim() === nomeDigitado) : null;
   const mudarMetodo = (i, patch) => setForm(p => ({ ...p, metodos: p.metodos.map((m, j) => (j === i ? { ...m, ...patch } : m)) }));
   // ⚠️ O cartão novo nasce num armazenamento que o item AINDA NÃO usa: com o
   // primeiro da lista, quase sempre sairia repetido, já com o aviso vermelho.
@@ -651,6 +656,11 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
           <input id="mi-nome" type="text" value={form.nome} autoFocus={!daBiblioteca}
             onChange={e => set('nome', e.target.value)}
             placeholder="Ex.: Molho de tomate da casa" className={inputCls} />
+          {nomeRepetido && (
+            <Aviso tom="atencao" className="mt-2">
+              Você já tem “{nomeRepetido}” na lista. Mude o nome para a equipe não confundir os dois.
+            </Aviso>
+          )}
         </div>
 
         <div>
@@ -911,6 +921,11 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
                         : semCampos ? 'A data de abertura sai com o horário.'
                           : 'A manipulação e a validade saem com o horário (a validade repete a hora da manipulação).'}
                   </p>
+                  {passaDoTetoDaGeladeira(m, form.tipoData) && (
+                    <Aviso tom="atencao">
+                      A Anvisa aceita no máximo {MAX_DIAS_NA_GELADEIRA} dias na geladeira para alimento preparado (RDC 216/2004). Confirme com o responsável técnico.
+                    </Aviso>
+                  )}
                   {repetido && (
                     <p className="text-xs font-semibold text-red-700">
                       Já existe outro método com este armazenamento e este estado. Mude um dos dois ou remova este.

@@ -43,6 +43,11 @@ input[type="number"]::-webkit-outer-spin-button {
 
 button { -webkit-tap-highlight-color: transparent; }
 
+/* ⚠️ A DICA DENTRO DO CAMPO ("Buscar produto...") era o cinza claro de fábrica,
+   2,5 de contraste: sumia no aparelho com reflexo (medido em 31/12/2026). Este
+   dá 4,8 no branco, e o que a pessoa digita continua bem mais escuro. */
+input::placeholder, textarea::placeholder { color: #6b7280; opacity: 1; }
+
 /* Evita o zoom acidental do toque duplo nos controles SEM bloquear a pinça
    (o viewport não usa mais user-scalable=no — WCAG 1.4.4). */
 button, a, input, select, textarea, label { touch-action: manipulation; }

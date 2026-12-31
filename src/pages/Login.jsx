@@ -330,7 +330,7 @@ export default function Login() {
             <div className="rounded-xl p-3 border-2 border-polo-gold bg-polo-beige">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-sm text-polo-navy">{plano.label}</span>
-                <span className="text-sm font-bold text-polo-navy flex-shrink-0">R$ {fmtPreco(plano.precoMes)}<span className="text-xs font-normal text-gray-500">/mês</span></span>
+                <span className="text-sm font-bold text-polo-navy flex-shrink-0">R$ {fmtPreco(plano.precoMes)}<span className="text-xs font-normal text-gray-600">/mês</span></span>
               </div>
               <p className="text-xs text-gray-600 mt-0.5">{plano.resumo}</p>
             </div>
