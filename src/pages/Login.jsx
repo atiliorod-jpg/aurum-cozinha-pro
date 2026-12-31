@@ -5,6 +5,7 @@ import { PRODUTOS, PRODUTOS_A_VENDA, fmtPreco } from '../utils/assinatura';
 import { validarCNPJ, formatarCNPJ, validarTelefone, formatarTelefone, soDigitos, UFS } from '../utils/documentos';
 import { portaDosTestes } from '../utils/produto';
 import { explicarErroAuth as traduz } from '../utils/conexao';
+import { linkSuporte } from '../utils/suporte';
 import { TERMOS_VERSAO } from './Termos';
 import Icon from '../components/Icons';
 
@@ -28,6 +29,16 @@ function CampoSenha({ valor, onChange, aria, placeholder, autoComplete, onEnter 
   );
 }
 
+
+// ⚠️ CNPJ COM LETRAS (31/12/2026): desde julho a Receita emite CNPJ com letras
+// para empresa e filial novas, e o campo só aceita números. Até o banco também
+// aceitar, quem tem um precisa de um caminho — senão fica preso aqui sem saber.
+const CnpjComLetras = ({ assunto }) => (
+  <a href={linkSuporte(assunto)} target="_blank" rel="noopener noreferrer"
+    className="flex items-center min-h-11 -my-2 text-xs text-gray-700 underline">
+    Seu CNPJ tem letras? Fale com a Aurum no WhatsApp.
+  </a>
+);
 
 // O link que o dono manda no WhatsApp depois da visita (?produto=etiquetas) já
 // abre a demonstração.
@@ -278,6 +289,7 @@ export default function Login() {
             <input type="text" inputMode="numeric" aria-label="CNPJ do restaurante" value={cnpj}
               onChange={e => setCnpj(formatarCNPJ(e.target.value))}
               placeholder="CNPJ do restaurante" className={campo} />
+            <CnpjComLetras assunto="Olá! Preciso recuperar a senha do Aurum Etiquetas e o meu CNPJ tem letras." />
             {/* ⚠️ Quem tem conta de equipe precisa saber AQUI que este caminho
                 não é dele — o endereço interno dessas contas não tem caixa de
                 entrada, e o link nunca chegaria. */}
@@ -367,6 +379,7 @@ export default function Login() {
               <input type="text" inputMode="numeric" aria-label="CNPJ" value={cnpj}
                 onChange={e => setCnpj(formatarCNPJ(e.target.value))}
                 placeholder="CNPJ (00.000.000/0001-00)" className={campo} />
+              <CnpjComLetras assunto="Olá! Quero criar a conta do meu restaurante no Aurum Etiquetas e o meu CNPJ tem letras." />
 
               <input type="tel" inputMode="numeric" aria-label="WhatsApp" value={whatsapp}
                 onChange={e => setWhatsapp(formatarTelefone(e.target.value))}
