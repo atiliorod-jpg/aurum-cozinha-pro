@@ -28,7 +28,9 @@ const UNIDADES = {
 export const NUMEROS = {
   ...UNIDADES, dez: 10, onze: 11, doze: 12, treze: 13, catorze: 14, quatorze: 14, quinze: 15,
   dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50,
+  sessenta: 60, setenta: 70, oitenta: 80, noventa: 90, cem: 100, cento: 100,
 };
+const DUZIA = /^duzias?$/;
 // "de frango", "do molho", "pra picanha" — ligam a quantidade ao item
 export const LIGACOES = new Set(['de', 'do', 'da', 'dos', 'das', 'pra', 'para']);
 const ETIQUETA = /^etiquetas?$/;
@@ -66,6 +68,13 @@ const pedacos = (s) => String(s ?? '').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/
   .map(orig => ({ orig, norm: normalizarBusca(orig) }))
   .filter(p => p.norm);
 
+// "150g", "150 g" e "150 gramas" são a mesma coisa: "hambúrguer 150 gramas"
+// tem de achar o "Hambúrguer 150 g" (31/12/2026).
+const ABREVIADA = { grama: 'g', gramas: 'g', gr: 'g', quilo: 'kg', quilos: 'kg', litro: 'l', litros: 'l' };
+const comUnidades = (ps) => ps
+  .flatMap(p => (/^\d+(kg|g|gr|ml|l)$/.test(p) ? [p.match(/^\d+/)[0], p.replace(/^\d+/, '')] : [p]))
+  .map(p => ABREVIADA[p] || p);
+
 // O nome de cada item, já pronto para comparar. A fala é conferida contra a
 // lista inteira várias vezes (quantidade, método, cada versão do que foi
 // ouvido): refazer a conta do nome a cada vez pesava no celular fraco.
@@ -74,7 +83,7 @@ function nomePronto(nome) {
   const chave = String(nome ?? '');
   let pronto = nomesProntos.get(chave);
   if (!pronto) {
-    const ps = palavras(chave);
+    const ps = comUnidades(palavras(chave));
     pronto = { texto: ps.join(' '), semVazias: ps.filter(p => !VAZIAS.has(p)) };
     if (nomesProntos.size > 5000) nomesProntos.clear();
     nomesProntos.set(chave, pronto);
@@ -82,15 +91,33 @@ function nomePronto(nome) {
   return pronto;
 }
 
-/** Lê um número a partir da posição i: "3", "tres", "vinte e cinco". */
+/**
+ * Lê um número a partir da posição i: "3", "tres", "vinte e cinco", "cento e
+ * vinte", "meia duzia", "duas duzias". ⚠️ Acima de 50 também: a janela é que
+ * segura em 50 e avisa; sem ler "sessenta", o item nem era achado.
+ */
 function lerNumero(ps, i) {
+  if (DUZIA.test(ps[i] || '')) return { valor: 12, usados: 1 };
+  if (ps[i] === 'meia' && DUZIA.test(ps[i + 1] || '')) return { valor: 6, usados: 2 };
+  const n = lerNumeroSimples(ps, i);
+  if (!n || !DUZIA.test(ps[i + n.usados] || '')) return n;
+  const eMeia = ps[i + n.usados + 1] === 'e' && ps[i + n.usados + 2] === 'meia';
+  return { valor: n.valor * 12 + (eMeia ? 6 : 0), usados: n.usados + (eMeia ? 3 : 1) };
+}
+
+function lerNumeroSimples(ps, i) {
   const p = ps[i];
   if (p == null) return null;
   if (/^\d{1,3}$/.test(p)) return { valor: parseInt(p, 10), usados: 1 };
   const v = NUMEROS[p];
   if (v == null) return null;
+  // "cento e vinte e cinco": o resto é um número menor que 100
+  if (p === 'cento' && ps[i + 1] === 'e') {
+    const resto = lerNumeroSimples(ps, i + 2);
+    if (resto && resto.valor < 100) return { valor: v + resto.valor, usados: resto.usados + 2 };
+  }
   // "vinte e cinco": dezena + "e" + unidade
-  if (v >= 20 && ps[i + 1] === 'e' && UNIDADES[ps[i + 2]] != null) {
+  if (v >= 20 && v < 100 && ps[i + 1] === 'e' && UNIDADES[ps[i + 2]] != null) {
     return { valor: v + UNIDADES[ps[i + 2]], usados: 3 };
   }
   return { valor: v, usados: 1 };
@@ -131,7 +158,7 @@ export const NOTA_DE_PEDACO = 65;
  * ⚠️ Abaixo de 70 a voz nunca abre sozinha: a pessoa escolhe (ver itemCerto).
  */
 export function pontuarItem(termo, nome) {
-  const ts = palavras(termo);
+  const ts = comUnidades(palavras(termo));
   const t = ts.join(' ');
   const { texto: n, semVazias: doNome } = nomePronto(nome);
   if (!t || !n) return 0;
@@ -170,6 +197,19 @@ export const melhorNota = (lista, produtos) => {
   for (const p of produtos || []) melhor = Math.max(melhor, pontuarItem(t, p.nome));
   return melhor;
 };
+
+/** Os números por extenso viram algarismos: "cento e cinquenta" → "150". */
+function comDigitos(ps) {
+  const ns = ps.map(p => p.norm);
+  const r = [];
+  for (let i = 0; i < ps.length; i++) {
+    const n = NUMEROS[ns[i]] >= 10 ? lerNumeroSimples(ns, i) : null;
+    if (!n) { r.push(ps[i]); continue; }
+    r.push({ orig: String(n.valor), norm: String(n.valor) });
+    i += n.usados - 1;
+  }
+  return r;
+}
 
 /** Tira das pontas o que sobrou solto: "etiqueta de", "com", "na". */
 export function aparar(lista) {
@@ -280,6 +320,11 @@ export function entenderFala(texto, produtos = [], vocabulario = []) {
     metodoFalado: m.metodoFalado || '',
   });
   if (melhorNota(ps, produtos) >= 90) return montar(ps, null);
+  // ⚠️ O NÚMERO DO NOME NÃO É QUANTIDADE (31/12/2026): "hambúrguer de cento e
+  // cinquenta" abria 50 etiquetas. Existe o "Hambúrguer 150 g": é o item.
+  const digitos = comDigitos(ps);
+  if (digitos.some(p => /^\d/.test(p.norm)) && melhorNota(digitos, produtos) >= 80) return montar(digitos, null);
+  ps = digitos;
   const q = acharQuantidade(ps);
   const semQuantidade = q ? [...ps.slice(0, q.de), ...ps.slice(q.ate)] : ps;
   const m = tirarMetodo(aparar(semQuantidade), vocabulario, produtos);
@@ -327,6 +372,24 @@ export function juntarAlternativas(resultados) {
   return [...new Set(versoes)];
 }
 
+// o jeito de preparar não diz qual é o item: "aipim cozido" não é "Arroz cozido"
+const PREPAROS = /^(cozid|assad|frit|cru|picad|fatiad|ralad|moid|desfiad|cub|limp|grelhad|temperad|refogad|descascad|congelad|inteir|pront|cas|porca)/;
+
+/**
+ * Nada combinou por inteiro, mas uma palavra do item foi ouvida ("crime
+ * cheese" e o Cream cheese): serve para a tela perguntar "Você quis dizer?".
+ * ⚠️ Nota 40: nunca abre sozinho.
+ */
+function comUmaPalavraIgual(termo, produtos) {
+  const ditas = palavras(termo).filter(p => p.length >= 4 && !VAZIAS.has(p) && !PREPAROS.test(p) && !/^\d/.test(p));
+  if (!ditas.length) return [];
+  return (produtos || [])
+    .map(produto => ({ produto, iguais: ditas.filter(d => nomePronto(produto.nome).semVazias.some(n => mesmaPalavra(d, n))).length }))
+    .filter(a => a.iguais > 0)
+    .sort((a, b) => b.iguais - a.iguais || (a.produto.nome || '').localeCompare(b.produto.nome || '', 'pt-BR'))
+    .map(({ produto }) => ({ produto, nota: 40 }));
+}
+
 /**
  * O navegador manda até 3 versões do que ouviu ("frango desfiado", "frango
  * desfiada"...). Fica a que achar o melhor item.
@@ -344,6 +407,7 @@ export function acharPorVoz(alternativas, produtos, vocabulario = []) {
     const r = { ...pedido, achados };
     if (!melhor || (achados[0]?.nota || 0) > (melhor.achados[0]?.nota || 0)) melhor = r;
   }
+  if (melhor && !melhor.achados.length) melhor = { ...melhor, achados: comUmaPalavraIgual(melhor.termo, produtos) };
   return melhor || {
     termo: '', falado: '', quantidade: null, armazenamento: null, estado: null, metodoFalado: '', achados: [],
   };

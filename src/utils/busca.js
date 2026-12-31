@@ -25,6 +25,16 @@ const GENEROS = new Set(['|a', 'a|o', 'as|os', 'a|os', 'as|o']);
 // "muçarela", "mussarela", "muzarela": a mesma fala, escrita de três jeitos
 const som = (p) => p.replace(/ss|sc|[cxz]/g, 's');
 
+// ⚠️ O MESMO ALIMENTO, COM O NOME DE CADA LUGAR (31/12/2026): "macaxeira" e
+// "jerimum" davam "Nada encontrado" com Mandioca e Abóbora na lista. Só entra
+// aqui o que é a mesma coisa, sem acento e no singular.
+const OUTROS_NOMES = new Map([
+  ['macaxeira', 'mandioca', 'aipim'], ['jerimum', 'abobora'], ['charque', 'jaba'], ['tangerina', 'mexerica', 'bergamota'],
+  ['strogonoff', 'estrogonofe', 'strogonofe', 'estrogonoff', 'stroganoff'], ['ketchup', 'catchup'],
+  ['champignon', 'champinhom', 'champinhon'],
+].flatMap((nomes, i) => nomes.map(n => [n, i])));
+const grupoDoNome = (p) => OUTROS_NOMES.get(p) ?? OUTROS_NOMES.get(p.replace(/s$/, ''));
+
 /**
  * A MESMA palavra, só no plural, escrita de outro jeito ou, com `genero`, no
  * outro gênero ("desfiada" e "desfiado", na voz).
@@ -33,6 +43,8 @@ const som = (p) => p.replace(/ss|sc|[cxz]/g, 's');
  */
 export function mesmaPalavra(uma, outra, { genero = true } = {}) {
   if (uma === outra) return true;
+  const grupo = grupoDoNome(uma);
+  if (grupo !== undefined && grupo === grupoDoNome(outra)) return true;
   let igual = 0;
   while (igual < uma.length && uma[igual] === outra[igual]) igual++;
   const fins = [uma.slice(igual), outra.slice(igual)].sort().join('|');

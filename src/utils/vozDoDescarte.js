@@ -140,8 +140,9 @@ function acharQuantias(ns) {
     let de = i;
     let ate = i + n.usados;
     let unidade = null;
-    // "dois E MEIO quilos"
-    if (ns[ate] === 'e' && MEIO.has(ns[ate + 1]) && UNIDADE_FALADA[ns[ate + 2]]) { valor += 0.5; ate += 2; }
+    // "dois E MEIO quilos". ⚠️ Sem o "quilos" também (31/12/2026): "arroz dois
+    // e meio" registrava 2
+    if (!semNumero && ns[ate] === 'e' && MEIO.has(ns[ate + 1]) && !DUZIA.test(ns[ate + 2] || '')) { valor += 0.5; ate += 2; }
     if (DUZIA.test(ns[ate] || '')) {
       valor *= 12;
       unidade = 'unid';
