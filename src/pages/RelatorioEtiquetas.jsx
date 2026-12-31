@@ -6,6 +6,7 @@ import { useApp } from '../store/AppContext';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
 import { supabase } from '../lib/supabase';
+import { textoDoErro } from '../utils/conexao';
 import { buscarTodas } from '../lib/paginar';
 import { hoje, fmtData } from '../utils/formatters';
 import { baixarParte } from '../utils/parteDoApp';
@@ -111,8 +112,8 @@ export default function RelatorioEtiquetas() {
     buscarTodas(() => supabase
       .rpc('relatorio_etiquetas', { p_de: anterior.de, p_ate: periodo.ate, p_restaurante: rid })
       .order('dia').order('item').order('responsavel').order('reimpressao').order('unidade_id'))
-      .then(({ data, error }) => fim(error ? [] : (data || []), error ? (error.message || 'erro') : ''))
-      .catch((e) => fim([], e?.message || 'erro'));
+      .then(({ data, error }) => fim(error ? [] : (data || []), textoDoErro(error)))
+      .catch((e) => fim([], textoDoErro(e || {})));
     return () => { vivo = false; };
   }, [semNuvem, chave, anterior.de, periodo.ate, rid]);
 
@@ -251,7 +252,7 @@ export default function RelatorioEtiquetas() {
           <div className="space-y-2">
             <Aviso tom="atencao">
               {online
-                ? `Não consegui carregar o relatório (${resposta.erro}).`
+                ? `Não consegui carregar o relatório. ${resposta.erro}`
                 : 'O relatório precisa de internet. As etiquetas impressas sem conexão entram assim que o aparelho voltar a ficar online.'}
             </Aviso>
             <Botao variante="secundario" tamanho="sm" largura="auto" onClick={() => setTentativa(t => t + 1)}>

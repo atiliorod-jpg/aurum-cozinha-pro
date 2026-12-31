@@ -19,7 +19,7 @@ import { temCaixaDeEntrada } from '../utils/contas';
 import { formatarCNPJ, formatarTelefone, UFS } from '../utils/documentos';
 import Icon from '../components/Icons';
 import { plural, fmtDataDoBanco, diaDoBanco, hoje } from '../utils/formatters';
-import { textoDaFalhaDeRede, ehFalhaDeRede } from '../utils/conexao';
+import { textoDaFalhaDeRede, ehFalhaDeRede, textoDoErro } from '../utils/conexao';
 import { eContaDaAurum } from '../lib/superAdmin';
 
 
@@ -1146,7 +1146,7 @@ Conferiu os R$ ${fmtPreco(ADICIONAL_APARELHO)} no extrato? O aparelho entra sozi
   const carregarPagamentos = async (r) => {
     setPagamentos({ id: r.id, itens: [], carregando: true, erro: '' });
     const { data, error } = await supabase.rpc('pagamentos_do_restaurante', { p_restaurante: r.id });
-    setPagamentos({ id: r.id, itens: data || [], carregando: false, erro: error?.message || '' });
+    setPagamentos({ id: r.id, itens: data || [], carregando: false, erro: textoDoErro(error) });
   };
   const alternarPagamentos = (r) =>
     pagamentos?.id === r.id ? setPagamentos(null) : carregarPagamentos(r);
@@ -1627,7 +1627,7 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
   const carregarHistorico = async (r) => {
     setHistorico({ id: r.id, itens: [], carregando: true, erro: '' });
     const { data, error } = await supabase.rpc('historico_restaurante', { p_restaurante: r.id });
-    setHistorico({ id: r.id, itens: data || [], carregando: false, erro: error?.message || '' });
+    setHistorico({ id: r.id, itens: data || [], carregando: false, erro: textoDoErro(error) });
   };
   const alternarHistorico = (r) =>
     historico?.id === r.id ? setHistorico(null) : carregarHistorico(r);
@@ -1639,7 +1639,7 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
   const carregarUso = async (r) => {
     setUso({ id: r.id, dados: null, carregando: true, erro: '' });
     const { data, error } = await supabase.rpc('uso_do_restaurante', { p_restaurante: r.id });
-    setUso({ id: r.id, dados: Array.isArray(data) ? data[0] : data, carregando: false, erro: error?.message || '' });
+    setUso({ id: r.id, dados: Array.isArray(data) ? data[0] : data, carregando: false, erro: textoDoErro(error) });
   };
   const alternarUso = (r) => uso?.id === r.id ? setUso(null) : carregarUso(r);
 
@@ -1651,7 +1651,7 @@ O login e a recuperação de senha passam a usar o e-mail novo. A senha continua
   const carregarLog = async (r) => {
     setLog({ id: r.id, itens: [], carregando: true, erro: '' });
     const { data, error } = await supabase.rpc('log_admin', { p_restaurante: r.id, p_limite: 50 });
-    setLog({ id: r.id, itens: data || [], carregando: false, erro: error?.message || '' });
+    setLog({ id: r.id, itens: data || [], carregando: false, erro: textoDoErro(error) });
   };
   const alternarLog = (r) => log?.id === r.id ? setLog(null) : carregarLog(r);
 

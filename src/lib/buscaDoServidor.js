@@ -18,12 +18,23 @@
 //     recusa ("JWT expired", em inglês, na tela). Renova e repete UMA vez — o
 //     pedido recusado não chegou a ser feito, então repetir não duplica nada.
 //
+//  4) ESPERA SEM FIM (31/12/2026). Com o Wi-Fi ligado mas sem internet de
+//     verdade, ou com o servidor travado, o navegador espera minutos, e a
+//     pessoa ficava olhando "Entrando…". Os pedidos da tela de entrar desistem
+//     em 30 s, e a tela explica se é a internet ou o servidor.
+//
 //  ⚠️ Recusa DE VERDADE (400/401/403: senha trocada noutro aparelho, sessão
 //  encerrada) passa como veio: aí a pessoa tem mesmo de entrar de novo.
 // =====================================================================
 
 const ehRenovacao = (u) => /\/auth\/v1\/token\?.*grant_type=refresh_token/.test(u);
 const ehEntrada = (u) => u.includes('/auth/v1/token');
+// ⚠️ SÓ A TELA DE ENTRAR TEM PRAZO. A fila de etiquetas espera à vontade: cortar
+// um envio que o banco ainda está gravando faria o app mandar a etiqueta de novo.
+const ehTelaDeEntrar = (u) => /\/auth\/v1\/(token\?.*grant_type=password|signup|recover|resend)/.test(u)
+  || u.includes('/rest/v1/rpc/recuperacao_permitida');
+export const PRAZO_DE_ENTRAR_MS = 30_000;
+
 const falhaQuePassa = (status) => status >= 500 || status === 429 || status === 408;
 
 /**
@@ -32,8 +43,8 @@ const falhaQuePassa = (status) => status >= 500 || status === 429 || status === 
  */
 export function buscaDoServidor(buscar, renovar = null) {
   return async (alvo, opcoes = {}) => {
-    const resposta = await buscar(alvo, opcoes);
     const endereco = String(alvo?.url || alvo);
+    const resposta = ehTelaDeEntrar(endereco) ? await comPrazo(buscar, alvo, opcoes) : await buscar(alvo, opcoes);
 
     if (ehEntrada(endereco)) {
       if (ehRenovacao(endereco) && falhaQuePassa(resposta.status)) {
@@ -56,6 +67,19 @@ export function buscaDoServidor(buscar, renovar = null) {
     }
     return resposta;
   };
+}
+
+// "Failed to fetch" é o que o navegador diz quando não há rede: a tela já sabe
+// explicar (utils/conexao.js), e a biblioteca trata como falha que passa.
+async function comPrazo(buscar, alvo, opcoes) {
+  const controle = new AbortController();
+  let relogio;
+  const prazo = new Promise((_, recusar) => {
+    relogio = setTimeout(() => { recusar(new TypeError('Failed to fetch')); controle.abort(); }, PRAZO_DE_ENTRAR_MS);
+  });
+  try {
+    return await Promise.race([buscar(alvo, { ...opcoes, signal: controle.signal }), prazo]);
+  } finally { clearTimeout(relogio); }
 }
 
 // A mesma resposta, sem a hora de vencimento do servidor (a duração fica).

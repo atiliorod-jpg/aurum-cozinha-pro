@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
-import { buscaDoServidor } from '../buscaDoServidor';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { buscaDoServidor, PRAZO_DE_ENTRAR_MS } from '../buscaDoServidor';
 
 // O porquê de cada cuidado está em lib/buscaDoServidor.js; o app inteiro
 // passando por eles está em src/__tests__/appInteiro2312.test.jsx.
@@ -57,5 +57,38 @@ describe('o relógio do aparelho', () => {
     const renovar = vi.fn();
     await buscaDoServidor(async () => responder(401, { code: '42501', message: 'permission denied' }), renovar)(`${API}/rest/v1/x`);
     expect(renovar).not.toHaveBeenCalled();
+  });
+});
+
+describe('a espera na tela de entrar', () => {
+  afterEach(() => vi.useRealTimers());
+  const pendurado = () => { const f = vi.fn((_u, o) => new Promise(() => { f.sinal = o?.signal; })); return f; };
+  const TELA = ['/auth/v1/token?grant_type=password', '/auth/v1/signup?redirect_to=x', '/auth/v1/recover', '/auth/v1/resend', '/rest/v1/rpc/recuperacao_permitida'];
+
+  it('servidor que nunca responde: desiste em 30 s, larga o pedido e diz que é a rede', async () => {
+    vi.useFakeTimers();
+    for (const caminho of TELA) {
+      const buscar = pendurado();
+      const fim = expect(buscaDoServidor(buscar)(API + caminho), caminho).rejects.toThrow('Failed to fetch');
+      await vi.advanceTimersByTimeAsync(PRAZO_DE_ENTRAR_MS);
+      await fim;
+      expect(buscar.sinal.aborted, caminho).toBe(true);
+    }
+  });
+  it('⚠️ o resto não tem prazo: cortar um envio que o banco está gravando duplicaria a etiqueta', async () => {
+    vi.useFakeTimers();
+    for (const caminho of ['/rest/v1/registros', '/rest/v1/rpc/registrar_impressao', '/auth/v1/token?grant_type=refresh_token']) {
+      const buscar = pendurado(); let acabou = false;
+      buscaDoServidor(buscar)(API + caminho).finally(() => { acabou = true; });
+      await vi.advanceTimersByTimeAsync(PRAZO_DE_ENTRAR_MS * 4);
+      expect(acabou, caminho).toBe(false);
+      expect(buscar.sinal, caminho).toBeUndefined();
+    }
+  });
+  it('resposta a tempo passa inteira, e o relógio não fica correndo', async () => {
+    vi.useFakeTimers();
+    const r = await buscaDoServidor(async () => responder(400, { msg: 'Invalid login credentials' }))(API + TELA[0], { method: 'POST' });
+    expect(r.status).toBe(400);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

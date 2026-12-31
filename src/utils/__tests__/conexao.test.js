@@ -84,8 +84,22 @@ describe('a tela de entrada', () => {
     expect(ler('../../pages/NovaSenha.jsx')).toMatch(/await explicarErroAuth\(err\)/);
     // servidor respondendo 502/503/504 também é "falha de rede" para a tela
     const auth = ler('../../store/AuthContext.jsx');
-    expect(auth).toMatch(/if \(error\.name === 'AuthRetryableFetchError'\) return FALHA_DE_REDE;/);
+    expect(auth).toMatch(/if \(ehFalhaDeRede\(error\)\) return FALHA_DE_REDE;/);
     expect(auth).toMatch(/return error \? mensagemDoErroAuth\(error\) : null;/);
+  });
+  it('⚠️ servidor fechado que responde uma página, "{}" ou nada: nunca aparece cru, nem vira "deu certo"', async () => {
+    for (const cru of ['<html>Service Unavailable</html>', '\n<!DOCTYPE html><html></html>', '{}']) {
+      expect(ehFalhaDeRede({ message: cru }), cru).toBe(true);
+      expect(await explicarErroAuth(cru, { buscar: respondeu, online: true })).toBe(TEXTO_SERVIDOR_FORA);
+    }
+    // recusa de verdade continua sendo recusa
+    for (const cru of ['Invalid login credentials', '{"code":"42501"}', 'valor < html']) expect(ehFalhaDeRede({ message: cru }), cru).toBe(false);
+    // erro sem texto: '' fazia a tela dizer "Enviamos um link para o seu e-mail"
+    expect(ler('../../store/AuthContext.jsx')).toMatch(/ehFalhaDeRede\(error\) \? FALHA_DE_REDE : error\?\.message \|\| FALHA_DE_REDE/);
+  });
+  it('e-mail que o servidor não conseguiu enviar vira frase em português', async () => {
+    expect(await explicarErroAuth('Error sending recovery email')).toMatch(/^O e-mail não saiu agora/);
+    expect(await explicarErroAuth('Database error saving new user')).toMatch(/^O servidor não conseguiu gravar/);
   });
   it('"Conecte à internet" e o código do painel não mandam mais conferir o Wi-Fi às cegas', () => {
     const conecte = ler('../../components/ConecteInternet.jsx');

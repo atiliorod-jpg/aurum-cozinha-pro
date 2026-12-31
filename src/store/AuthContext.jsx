@@ -10,7 +10,7 @@ import { desvioDoRelogio, horaConfiavel } from '../utils/semInternet';
 import { unidadeFixaDe } from '../utils/unidades';
 import { enviarPendentes, definirUsuarioDosErros } from '../lib/relatarErro';
 import { statusAssinatura } from '../utils/assinatura';
-import { FALHA_DE_REDE, TEXTO_SERVIDOR_FORA, textoDaFalhaDeRede, ehFalhaDeRede } from '../utils/conexao';
+import { FALHA_DE_REDE, TEXTO_SERVIDOR_FORA, textoDaFalhaDeRede, ehFalhaDeRede, textoDoErro } from '../utils/conexao';
 import {
   cargoEfetivo, senhaAdmValida, ehFuncaoAusente, textoDaRecusa, SENHA_DA_DEMO, MINUTOS_PARADA_ADM,
   ERROS_ANTES_DE_ESPERAR, SEGUNDOS_DE_ESPERA_DEMO, MIN_DIGITOS_ADM, MAX_DIGITOS_ADM, PROVA_VENCEU, provaVencida,
@@ -19,7 +19,9 @@ import {
 // ⚠️ SERVIDOR FORA DO AR (03/11/2026): com o projeto pausado ou acordando
 // (502/503/504) o Supabase devolve a mensagem "{}". Vira falha de rede, e a
 // tela pergunta se é a internet ou o servidor (utils/conexao.js).
-const mensagemDoErroAuth = (error) => (error?.name === 'AuthRetryableFetchError' ? FALHA_DE_REDE : error?.message);
+// ⚠️ ERRO SEM TEXTO TAMBÉM É ERRO: devolver '' fazia a tela seguir como se
+// tivesse dado certo ("Enviamos um link para o seu e-mail" sem ter enviado).
+const mensagemDoErroAuth = (error) => (ehFalhaDeRede(error) ? FALHA_DE_REDE : error?.message || FALHA_DE_REDE);
 
 // a troca de senha pediu o código do e-mail: ver utils/erroDaSenha.js
 export { SENHA_PRECISA_CODIGO } from '../utils/erroDaSenha';
@@ -722,7 +724,7 @@ export function AuthProvider({ children }) {
     const email = emailDeLogin(bruto);
     const { error } = await supabase.auth.signInWithPassword({ email, password: senha });
     if (!error) return null;
-    if (error.name === 'AuthRetryableFetchError') return FALHA_DE_REDE;
+    if (ehFalhaDeRede(error)) return FALHA_DE_REDE;
     // ⚠️ A mensagem crua do Supabase é "Invalid login credentials". Para quem
     // digitou um usuário, ela não diz nada — e o erro mais provável é ter
     // esquecido a segunda metade ("maria" em vez de "maria.polobeer").
@@ -731,7 +733,7 @@ export function AuthProvider({ children }) {
         ? 'Usuário ou senha não conferem.'
         : 'Falta o nome da casa no usuário — algo como "maria.polobeer".';
     }
-    return error.message;
+    return mensagemDoErroAuth(error);
   }, []);
 
   // ── Modo demonstração (100% local — nada toca o banco real) ──
@@ -909,7 +911,7 @@ export function AuthProvider({ children }) {
   const removerAparelho = useCallback(async (id) => {
     try {
       const { error } = await supabase.rpc('remover_aparelho', { p_id: id });
-      return error ? (error.message || 'Não foi possível tirar o aparelho.') : '';
+      return textoDoErro(error);
     } catch { return 'Sem internet: tente de novo.'; }
   }, []);
   /**
@@ -932,7 +934,7 @@ export function AuthProvider({ children }) {
   const pedirAparelhoExtra = useCallback(async (pagador) => {
     try {
       const { error } = await supabase.rpc('pedir_aparelho_extra', { p_pagador: pagador || null });
-      if (error) return error.message || 'Não foi possível avisar.';
+      if (error) return textoDoErro(error);
       await conferirAparelho();
       return '';
     } catch { return 'Sem internet: tente de novo.'; }
@@ -962,7 +964,7 @@ export function AuthProvider({ children }) {
   const esqueceuSenha = useCallback(async (email, cnpj) => {
     const { data: pode, error: eChecar } = await supabase
       .rpc('recuperacao_permitida', { p_email: email, p_cnpj: cnpj });
-    if (eChecar) return eChecar.message;
+    if (eChecar) return mensagemDoErroAuth(eChecar);
     if (!pode) {
       return 'E-mail e CNPJ não conferem, ou esta conta não é a do responsável pelo restaurante. '
         + 'Contas de equipe não recuperam senha por e-mail — quem troca é o dono, em Administração.';
@@ -992,7 +994,7 @@ export function AuthProvider({ children }) {
         data: { aurum_cadastro: cadastro },
       },
     });
-    if (error) return error.message;
+    if (error) return mensagemDoErroAuth(error);
     if (!data.user) return 'Erro inesperado ao criar conta.';
 
     // ⚠️ SEM SESSÃO = confirmação de e-mail ligada. Não é erro: é o fluxo
@@ -1032,7 +1034,7 @@ export function AuthProvider({ children }) {
       if (/criar_restaurante|function|does not exist|schema cache|not find/i.test(errRpc.message || '')) {
         return 'Cadastro indisponível no momento. Fale com o suporte Aurum.';
       }
-      return errRpc.message;
+      return mensagemDoErroAuth(errRpc);
     }
 
     await semearEstabelecimento(data.user.id, cadastro);
@@ -1049,7 +1051,7 @@ export function AuthProvider({ children }) {
       email,
       options: { emailRedirectTo: `${window.location.origin}${import.meta.env.BASE_URL}` },
     });
-    return error?.message || null;
+    return error ? mensagemDoErroAuth(error) : null;
   }, []);
 
   // ── Gera token de convite para novo funcionário ───────────────
@@ -1160,7 +1162,7 @@ export function AuthProvider({ children }) {
     if (error && /p_nome|function|does not exist|schema cache|not find/i.test(error.message || '')) {
       ({ error } = await supabase.rpc('avisar_pagamento', { p_plano: plano || 'mensal' }));
     }
-    return error ? error.message : null;
+    return textoDoErro(error) || null;
   }, [sessao]);
 
   // Fecha a tela de senha nova: a senha foi trocada, ou a pessoa tocou em

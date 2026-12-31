@@ -7,6 +7,7 @@ import Icon from './Icons';
 import { useAuth } from '../store/AuthContext';
 import { useUI } from '../store/UIContext';
 import { supabase } from '../lib/supabase';
+import { textoDoErro } from '../utils/conexao';
 import {
   statusAssinatura, produtoDe, fmtPreco, mensalCombinado, diasAte,
   IMPRESSORA_PARCELADA, totalDaImpressora, impressoraEmPagamento, parcelaDasImpressoras, saldoDaImpressora, planoPorId,
@@ -45,7 +46,7 @@ async function enviarPedido(sessao, dados) {
     p_dados: { ...dados, casaHoje: sessao?.restauranteNome || '', plano: sessao?.produto || '' },
     p_contexto: `${sessao?.cargo || '?'} · planos e pagamento`,
   });
-  return error ? (error.message || 'erro') : null;
+  return textoDoErro(error) || null;
 }
 
 const ROTULO_FORMA = { mensal: 'Mensal', semestral: 'Semestral', anual: 'Anual' };
@@ -272,7 +273,7 @@ export function SecaoCobrancasAvulsas({ pix, whatsapp, impressoras, versao = 0, 
     window.open(comprovante(item), '_blank', 'noopener,noreferrer');
     supabase.rpc(item.impressora ? 'avisar_parcela_impressora' : 'avisar_cobranca_avulsa', { p_id: item.id, p_nome: sessao?.nome || null, ...(item.impressora ? { p_numero: item.numero } : {}) })
       .then(({ data, error }) => {
-        if (error) { toast(`O aviso não foi registrado: ${error.message}`, 'aviso'); aoReler?.(); return; }
+        if (error) { toast(`O aviso não foi registrado: ${textoDoErro(error)}`, 'aviso'); aoReler?.(); return; }
         setAvisadas(v => ({ ...v, [item.chave]: data || new Date().toISOString() }));
         toast('Aviso enviado. Mande o comprovante no WhatsApp.', 'sucesso');
       });

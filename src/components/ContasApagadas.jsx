@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { textoDoErro } from '../utils/conexao';
 import { fmtPreco } from '../utils/assinatura';
 import { resumoDoFinanceiro } from '../utils/painel';
 import { fmtDataDoBanco, plural } from '../utils/formatters';
@@ -28,7 +29,7 @@ export default function ContasApagadas({ rodada = 0 }) {
     let vivo = true;
     supabase.rpc('exclusoes_admin').then(({ data, error }) => {
       if (!vivo) return;
-      setErro(error?.message || '');
+      setErro(textoDoErro(error));
       setLista(data || []);
     });
     return () => { vivo = false; };

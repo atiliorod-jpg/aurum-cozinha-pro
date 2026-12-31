@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { textoDoErro } from '../utils/conexao';
 import { agruparErros, TIPOS_DE_ERRO } from '../utils/errosApp';
 import { plural } from '../utils/formatters';
 
@@ -34,7 +35,7 @@ export default function ErrosDosAparelhos({ restaurantes }) {
     let vivo = true;
     buscarErros().then(({ data, error }) => {
       if (!vivo) return;
-      setErro(error?.message || '');
+      setErro(textoDoErro(error));
       setLinhas(data || []);
     });
     return () => { vivo = false; };

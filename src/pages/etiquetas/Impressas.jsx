@@ -4,6 +4,7 @@ import { useApp } from '../../store/AppContext';
 import { useAuth } from '../../store/AuthContext';
 import { useUI } from '../../store/UIContext';
 import { supabase } from '../../lib/supabase';
+import { ehFalhaDeRede } from '../../utils/conexao';
 import { hoje, fmtData } from '../../utils/formatters';
 import { itemDaReimpressao } from '../../utils/etiquetas';
 import { casaBusca } from '../../utils/busca';
@@ -95,11 +96,12 @@ export function ListaDeImpressas() {
           p_item: e.nome || '',
           p_copias: parseInt(e.copias) || 1,
         });
-        erro = error?.message || '';
+        // ⚠️ erro sem texto também é erro (o servidor fechado responde vazio)
+        erro = error ? (error.message || 'network') : '';
       } catch (err) { erro = err?.message || 'erro'; }
       if (erro) {
         setApagando('');
-        toast(/fetch|network|conex/i.test(erro)
+        toast(ehFalhaDeRede(erro)
           ? 'Precisa de internet para apagar: a etiqueta também sai do relatório.'
           : `Não apaguei: ${erro}`, 'erro');
         return;

@@ -68,6 +68,15 @@ export function traduzErroAuth(msg) {
     return 'Muitas tentativas. Aguarde um momento e tente de novo.';
   }
 
+  // — servidor —
+  // o envio do e-mail falhou lá, ou o banco do login recusou gravar
+  if (m.includes('error sending')) {
+    return 'O e-mail não saiu agora. Espere alguns minutos e tente de novo. Se continuar, avise o suporte.';
+  }
+  if (m.includes('database error')) {
+    return 'O servidor não conseguiu gravar agora. Tente de novo em alguns minutos. Se continuar, avise o suporte.';
+  }
+
   // — rede —
   // ⚠️ Neutra de propósito: pode ser a internet OU o servidor fora do ar. As
   // telas de entrada usam explicarErroAuth (utils/conexao.js), que confere qual.

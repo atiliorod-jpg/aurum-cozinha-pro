@@ -14,7 +14,7 @@ import { outboxAdd } from './cache';
 import { esperarEnvio, motivoLegivel } from './filaDeEnvio';
 import { buscarTodas } from './paginar';
 import { addDias } from '../utils/datas';
-import { ehFalhaDeRede } from '../utils/conexao';
+import { ehFalhaDeRede, textoDoErro } from '../utils/conexao';
 import { MAX_DIAS_DO_PERIODO, relogioDeRecife } from '../utils/desperdicio';
 import { descartesDeExemplo } from '../data/demoExemplos';
 
@@ -106,7 +106,7 @@ export async function listarDescartes({ demo, restaurante = null }, de, ate) {
     const { data, error } = await buscarTodas(() => supabase.rpc('descartes_do_periodo', {
       p_de: inicio, p_ate: fim, ...(restaurante ? { p_restaurante: restaurante } : {}),
     }));
-    if (error) throw new Error(ehFalhaDeRede(error) ? 'Sem internet para ver os registros.' : error.message);
+    if (error) throw new Error(ehFalhaDeRede(error) ? 'Sem internet para ver os registros.' : textoDoErro(error));
     for (const l of data) porId.set(l.id, l);
     const parou = data.length >= MAX_POR_CHAMADA ? data[data.length - 1].dia : '';
     if (parou === fim) throw new Error('São registros demais num dia só para mostrar aqui.');
@@ -130,7 +130,7 @@ export async function corrigirDescarte({ demo }, c) {
     p_id: c.id, p_item_id: c.item_id || null, p_item_nome: c.item_nome,
     p_quantidade: c.quantidade, p_unidade: c.unidade, p_motivo: c.motivo,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(textoDoErro(error));
 }
 
 export async function voltarDescarteOriginal({ demo }, id) {
@@ -139,10 +139,10 @@ export async function voltarDescarteOriginal({ demo }, id) {
     return;
   }
   const { error } = await supabase.rpc('voltar_descarte_original', { p_id: id });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(textoDoErro(error));
 }
 
-const erroAoApagar = (error) => new Error(ehFalhaDeRede(error) ? 'Sem internet para apagar.' : error.message);
+const erroAoApagar = (error) => new Error(ehFalhaDeRede(error) ? 'Sem internet para apagar.' : textoDoErro(error));
 
 /** Apaga um registro. Devolve se ele ainda estava lá. */
 export async function apagarDescarte({ demo }, id) {
