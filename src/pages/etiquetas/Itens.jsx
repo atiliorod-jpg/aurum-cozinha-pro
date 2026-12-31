@@ -8,10 +8,12 @@ import Botao from '../../components/Botao';
 import Dialogo from '../../components/Dialogo';
 import Aviso from '../../components/Aviso';
 import PlanilhaDeItens from '../../components/PlanilhaDeItens';
+import ConferirProntos from '../../components/ConferirProntos';
+import RodapeLancamento from '../../components/lancamento/RodapeLancamento';
 import GuiaImpressora from '../../components/GuiaImpressora';
 import { useApp } from '../../store/AppContext';
 import { useUI } from '../../store/UIContext';
-import { buscarNaBiblioteca, agruparPorCategoria } from '../../data/bibliotecaEtiquetas';
+import { BIBLIOTECA_ETIQUETAS, buscarNaBiblioteca, agruparPorCategoria } from '../../data/bibliotecaEtiquetas';
 import { armazenamentosAtivos, listarArmazenamentos, prazosDoProduto, comEspelhoDePrazos, temAlgumPrazo, nomeDoArmazenamento } from '../../utils/armazenamento';
 import { metodosDoProduto, normalizarMetodo, espelhoDosMetodos, metodosRepetidos, novoIdDeMetodo,
          temPrazo, prazoComHoras, listarEstados, passaDoTetoDaGeladeira, MAX_DIAS_NA_GELADEIRA } from '../../utils/metodos';
@@ -95,6 +97,9 @@ export default function Itens() {
   useEffect(() => { if (params.get('novo')) setParams({}, { replace: true }); }, [params, setParams]);
   const [planilha, setPlanilha] = useState(false);
   const [organizando, setOrganizando] = useState(false);
+  // "Escolher vários" dos prontos: null = desligado; senão, os ids marcados
+  const [marcados, setMarcados] = useState(null);
+  const [conferindo, setConferindo] = useState(null); // as fichas em conferência
 
   const meus = useMemo(() => produtos.filter(p => p.ativo !== false), [produtos]);
   const removidos = useMemo(() => produtos.filter(p => p.ativo === false), [produtos]);
@@ -143,19 +148,48 @@ export default function Itens() {
   // pediu, e está certo: o item pronto traz sugestões (prazo, armazenamento,
   // unidade) que dependem da casa. Salvar sem mostrar seria o app decidindo
   // validade por um restaurante que ele não conhece.
+  const rascunhoDoPronto = (item) => ({
+    origemBiblioteca: item.id,
+    nome: item.nome,
+    categoria: item.categoria,
+    unidade: item.unidade,
+    tipoData: item.tipoData || tipoPadrao,
+    valeEmbalagem: !!item.valeEmbalagem,
+    armazenamentoSugerido: item.armazenamentoSugerido,
+    prazos: item.prazos || {},
+    medidaPadrao: '', marca: '', sif: '',
+  });
   const abrirDaBiblioteca = (item) => {
     if (jaTenho.has(item.nome.toLowerCase())) { toast(`"${item.nome}" já está nos seus itens.`, 'aviso'); return; }
-    setEditando({
-      origemBiblioteca: item.id,
-      nome: item.nome,
-      categoria: item.categoria,
-      unidade: item.unidade,
-      tipoData: item.tipoData || tipoPadrao,
-      valeEmbalagem: !!item.valeEmbalagem,
-      armazenamentoSugerido: item.armazenamentoSugerido,
-      prazos: item.prazos || {},
-      medidaPadrao: '', marca: '', sif: '',
-    });
+    setEditando(rascunhoDoPronto(item));
+  };
+
+  // ⚠️ VÁRIOS PRONTOS DE UMA VEZ (31/12/2026): marcar só escolhe. Quem cadastra
+  // é a janela de conferência, com os prazos à vista (ver ConferirProntos).
+  const marcar = (ids, sim) => setMarcados(m => {
+    const novo = new Set(m || []);
+    ids.forEach(i => (sim ? novo.add(i) : novo.delete(i)));
+    return novo;
+  });
+  const conferirMarcados = () => {
+    // outro aparelho pode ter cadastrado um deles enquanto a pessoa escolhia
+    const escolhidos = BIBLIOTECA_ETIQUETAS.filter(i => marcados.has(i.id) && !jaTenho.has(i.nome.toLowerCase()));
+    if (!escolhidos.length) { setMarcados(new Set()); return; }
+    setConferindo(escolhidos.map(item => {
+      const r = rascunhoDoPronto(item);
+      return { ...r, grupos: gruposDoProduto(r), metodos: metodosDaFicha(r, armazenamentos,
+        abertoPorPadrao && armazenamentos.some(a => a.id === 'ambiente') ? 'ambiente' : null) };
+    }));
+  };
+  const adicionarVarios = (fichas) => {
+    const prontos = fichas.map(f => [f, dadosDaFicha(f)]);
+    const novos = [...new Set(prontos.flatMap(([, d]) => d.grupos))].filter(g => !categorias.includes(g));
+    if (novos.length) setCategorias([...categorias, ...novos]);
+    const juntar = (lista) => prontos.reduce((l, [f, d]) => comItemNovo(l, d, f.origemBiblioteca), lista);
+    setProdutos(juntar);
+    anotarMudancasDeEstoque(logAudit, produtos, juntar(produtos));
+    toast(fichas.length === 1 ? `"${fichas[0].nome}" cadastrado.` : `${fichas.length} itens cadastrados.`, 'sucesso');
+    setConferindo(null); setMarcados(null); setBusca(''); setAba('meus');
   };
 
   const abrirItem = (p) => setEditando({
@@ -169,7 +203,8 @@ export default function Itens() {
     anotarMudancasDeEstoque(logAudit, produtos, lista);
   };
 
-  const salvar = (form) => {
+  // A ficha preenchida (ou o pronto conferido) → o item como ele é gravado.
+  const dadosDaFicha = (form) => {
     const nome = (form.nome || '').trim();
     // ⚠️ Onde ESTE item fica guardado. Sem isto a impressão pegava sempre o
     // primeiro armazenamento da lista, e azeite saía com "CONGELADO" na
@@ -199,7 +234,7 @@ export default function Itens() {
       || armazenamentos[0]?.id
       || 'congelado';
 
-    const dados = {
+    return {
       ...comEspelhoDePrazos({
         nome,
         // o principal vira a `categoria`, que o estoque lê (ver utils/grupos.js)
@@ -241,6 +276,11 @@ export default function Itens() {
         ...(String(form.fcPct ?? '').trim() !== '' && { fcMedio: Math.min(parseFloat(form.fcPct) || 0, 90) / 100 }),
       }),
     };
+  };
+
+  const salvar = (form) => {
+    const dados = dadosDaFicha(form);
+    const nome = dados.nome;
 
     // categoria nova criada na hora entra no catálogo do restaurante
     const novos = dados.grupos.filter(g => !categorias.includes(g));
@@ -252,25 +292,7 @@ export default function Itens() {
       gravarItens(produtos.map(p => p.id === form.id ? { ...p, ...dados } : p));
       toast('Item atualizado.', 'sucesso');
     } else {
-      // Id estável quando vem da biblioteca: assim "remover e adicionar de
-      // novo" REATIVA o item em vez de criar um gêmeo invisível (remover aqui
-      // é desativar, não apagar).
-      const id = form.origemBiblioteca && `bib_${form.origemBiblioteca}`;
-      const existente = id && produtos.find(p => p.id === id);
-      if (existente?.ativo === false) {
-        gravarItens(produtos.map(p => p.id === id ? { ...p, ...dados, ativo: true } : p));
-      } else if (id && !existente) {
-        setProdutos([...produtos, { ...dados, id }]);
-      } else {
-        // ⚠️ O MESMO PRONTO DUAS VEZES, com nomes da casa ("Molho da pizza" e
-        // "Molho do bar"), são DOIS itens: o segundo sobrescrevia o primeiro, com
-        // os prazos dele, e a tela dizia "cadastrado" (23/12/2026).
-        // ⚠️ Item criado do zero: o id vem do nome, e nome REPETE. Sem o
-        // sufixo, cadastrar "Molho" duas vezes gerava o mesmo id e o segundo
-        // SOBRESCREVIA o primeiro em silêncio — a pessoa via "cadastrado" e o
-        // item anterior sumia com os prazos dele.
-        setProdutos([...produtos, { ...dados, id: idDoNome(nome, produtos) }]);
-      }
+      gravarItens(comItemNovo(produtos, dados, form.origemBiblioteca));
       toast(`"${nome}" cadastrado.`, 'sucesso');
     }
     setEditando(null);
@@ -444,19 +466,36 @@ export default function Itens() {
           {!busca.trim() && (
             <Filtros rotulo="Grupo da biblioteca" valor={grupoBib} aoTrocar={setGrupoBib} opcoes={gruposDaBiblioteca} />
           )}
+          <button type="button" aria-pressed={!!marcados} onClick={() => setMarcados(marcados ? null : new Set())} className={PILULA}>
+            <Icon name={marcados ? 'fechar' : 'check'} size={18} />{marcados ? 'Cancelar escolha' : 'Escolher vários'}
+          </button>
           {gruposBibVisiveis.length === 0 ? (
             <p className="text-sm text-polo-tinta text-center py-6 break-words">
               Nada encontrado para “{busca}”. Dá para cadastrar do zero na aba Meus itens.
             </p>
-          ) : gruposBibVisiveis.map(([cat, itens]) => (
+          ) : gruposBibVisiveis.map(([cat, itens]) => {
+            const livres = itens.filter(i => !jaTenho.has(i.nome.toLowerCase())).map(i => i.id);
+            const todos = !!marcados && livres.length > 0 && livres.every(i => marcados.has(i));
+            return (
             <div key={cat}>
-              <p className="titulo-secao mb-1.5 px-1">{cat}</p>
+              <div className="flex items-center justify-between gap-2 mb-1.5 px-1">
+                <p className="titulo-secao">{cat}</p>
+                {marcados && livres.length > 0 && (
+                  <button type="button" onClick={() => marcar(livres, !todos)} aria-label={`${todos ? 'Desmarcar' : 'Marcar'} todos de ${cat}`}
+                    className="min-h-11 px-2 text-sm font-bold text-polo-navy underline flex-shrink-0">
+                    {todos ? 'Desmarcar todos' : 'Marcar todos'}
+                  </button>
+                )}
+              </div>
               <div className="bg-white rounded-2xl border-2 border-polo-linha divide-y divide-polo-linha/60 overflow-hidden">
                 {itens.map(item => {
                   const tem = jaTenho.has(item.nome.toLowerCase());
+                  const marcado = !!marcados?.has(item.id);
                   return (
-                    <button key={item.id} onClick={() => abrirDaBiblioteca(item)} disabled={tem}
-                      aria-label={tem ? `${item.nome} — Já tenho` : `${item.nome} — Adicionar`}
+                    <button key={item.id} disabled={tem}
+                      onClick={() => (marcados ? marcar([item.id], !marcado) : abrirDaBiblioteca(item))}
+                      aria-pressed={marcados && !tem ? marcado : undefined}
+                      aria-label={tem ? `${item.nome} — Já tenho` : marcados ? `Marcar ${item.nome}` : `${item.nome} — Adicionar`}
                       className={`w-full text-left px-4 py-3 min-h-14 flex items-center gap-3 ${tem ? 'bg-polo-beige/50' : 'active:bg-polo-beige'}`}>
                       <span className="min-w-0 flex-1">
                         <span className={`block font-bold text-base break-words ${tem ? 'text-polo-tinta' : 'text-polo-navy'}`}>{item.nome}</span>
@@ -471,6 +510,10 @@ export default function Itens() {
                         <span className="inline-flex items-center gap-1 rounded-full bg-ok-suave text-ok-tinta px-3 py-1 text-xs font-bold flex-shrink-0">
                           <Icon name="check" size={14} />Já tenho
                         </span>
+                      ) : marcados ? (
+                        <span aria-hidden="true" className={`w-8 h-8 rounded-lg border-2 border-polo-navy inline-flex items-center justify-center flex-shrink-0 ${marcado ? 'bg-polo-navy text-polo-gold' : 'bg-white'}`}>
+                          {marcado && <Icon name="check" size={20} />}
+                        </span>
                       ) : (
                         <span aria-hidden="true" className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-xl border-2 border-polo-navy text-polo-navy text-sm font-bold flex-shrink-0">
                           <Icon name="mais" size={16} />Adicionar
@@ -481,8 +524,19 @@ export default function Itens() {
                 })}
               </div>
             </div>
-          ))}
+            );
+          })}
+          {marcados && (
+            <RodapeLancamento desativado={!marcados.size} aoTocar={conferirMarcados}
+              falta={marcados.size ? '' : 'Toque nos itens que a sua cozinha usa.'}
+              rotulo={marcados.size ? `Conferir ${plural(marcados.size, 'item', 'itens')}` : 'Conferir'} />
+          )}
         </div>
+      )}
+
+      {conferindo && (
+        <ConferirProntos fichas={conferindo} armazenamentos={todosArmazenamentos}
+          aoAdicionar={adicionarVarios} aoFechar={() => setConferindo(null)} />
       )}
 
       {editando && (
@@ -514,6 +568,25 @@ export default function Itens() {
       )}
     </Layout>
   );
+}
+
+// A lista com o item novo no lugar certo.
+function comItemNovo(produtos, dados, origemBiblioteca) {
+  // Id estável quando vem da biblioteca: assim "remover e adicionar de
+  // novo" REATIVA o item em vez de criar um gêmeo invisível (remover aqui
+  // é desativar, não apagar).
+  const id = origemBiblioteca && `bib_${origemBiblioteca}`;
+  const existente = id && produtos.find(p => p.id === id);
+  if (existente?.ativo === false) return produtos.map(p => (p.id === id ? { ...p, ...dados, ativo: true } : p));
+  if (id && !existente) return [...produtos, { ...dados, id }];
+  // ⚠️ O MESMO PRONTO DUAS VEZES, com nomes da casa ("Molho da pizza" e
+  // "Molho do bar"), são DOIS itens: o segundo sobrescrevia o primeiro, com
+  // os prazos dele, e a tela dizia "cadastrado" (23/12/2026).
+  // ⚠️ Item criado do zero: o id vem do nome, e nome REPETE. Sem o
+  // sufixo, cadastrar "Molho" duas vezes gerava o mesmo id e o segundo
+  // SOBRESCREVIA o primeiro em silêncio — a pessoa via "cadastrado" e o
+  // item anterior sumia com os prazos dele.
+  return [...produtos, { ...dados, id: idDoNome(dados.nome, produtos) }];
 }
 
 // Os cartões da ficha: os números ficam como texto enquanto edita.
