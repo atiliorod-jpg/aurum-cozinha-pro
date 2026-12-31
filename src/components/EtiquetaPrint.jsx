@@ -57,9 +57,11 @@ const tamanhoQRmm = (modulosTotais, alturaMm) => {
 };
 
 // Teto de cópias por item. Cada cópia é um bloco no DOM: digitar um zero a mais
-// (100 → 1000) travava o tablet renderizando mil etiquetas. 200 já é mais do que
-// cabe num rolo, então o teto não atrapalha uso real.
-const MAX_COPIAS = 200;
+// (100 → 1000) travava o aparelho renderizando mil etiquetas.
+// ⚠️ SÃO 50 (regra do dono, 30/12/2026): é para ninguém imprimir um monte sem
+// querer. Era 200, e "100" passava digitado ou falado. Quem precisa de mais
+// imprime de novo. Vale em todo caminho: digitar, + e −, voz e outras telas.
+const MAX_COPIAS = 50;
 const limitarCopias = (n) => Math.min(Math.max(0, parseInt(n) || 0), MAX_COPIAS);
 
 // Quantas etiquetas de papel uma lista de itens representa. É a unidade que a
@@ -532,7 +534,7 @@ export default function EtiquetaPrint() {
         };
         // guarda data/armazenamento originais: se o usuário mudar qualquer um no
         // modal, a validade pré-calculada (do registro real) deixa de valer
-        const n = Math.min(Math.max(0, parseInt(resolvido.quantidade) || 0), 200);
+        const n = limitarCopias(resolvido.quantidade);
         // ⚠️ SEMEIA os dias com o prazo do cadastro. Antes o campo só tinha
         // `placeholder`, então aparecia VAZIO — e o dono leu isso como "não
         // veio preenchido", que era justamente o contrário do combinado. Aqui
@@ -554,6 +556,9 @@ export default function EtiquetaPrint() {
         const txt = (n) => (n > 0 ? String(n) : '');
         return {
           ...resolvido,
+          quantidade: resolvido.quantidade === '' ? '' : n,
+          // pediram mais que o teto (pela voz, por exemplo): a janela diz
+          _passouDoTeto: parseInt(resolvido.quantidade) > MAX_COPIAS,
           metodos,
           metodoId: metodo?.id || null,
           // ⚠️ A REIMPRESSÃO diz se o papel original tinha hora (`semHora`) e
@@ -883,7 +888,10 @@ export default function EtiquetaPrint() {
   };
   // Stepper com update funcional: toques rápidos seguidos não podem ler closure velha
   const mudarQtd = (idx, delta) => setItens(prev => prev.map((it, i) =>
-    i === idx ? comLotes({ ...it, quantidade: limitarCopias((parseInt(it.quantidade) || 0) + delta) }) : it));
+    i === idx ? comLotes({
+      ...it, quantidade: limitarCopias((parseInt(it.quantidade) || 0) + delta),
+      _passouDoTeto: (parseInt(it.quantidade) || 0) + delta > MAX_COPIAS,
+    }) : it));
   const totalEtiquetas = itens.reduce((s, i) => s + (parseInt(i.quantidade) || 0), 0);
   // QR ligado: segura o Imprimir até TODOS os QRs dos itens a imprimir ficarem
   // prontos (toDataURL é assíncrono — sem isso a etiqueta podia sair sem QR)
@@ -1373,7 +1381,10 @@ export default function EtiquetaPrint() {
                         <Icon name="menos" size={22} strokeWidth={2.5} />
                       </button>
                       <input type="number" min="0" max={MAX_COPIAS} inputMode="numeric" value={item.quantidade}
-                        onChange={e => setItem(idx, { quantidade: e.target.value === '' ? '' : limitarCopias(e.target.value) })}
+                        onChange={e => setItem(idx, {
+                          quantidade: e.target.value === '' ? '' : limitarCopias(e.target.value),
+                          _passouDoTeto: parseInt(e.target.value) > MAX_COPIAS,
+                        })}
                         aria-label={`Quantidade de etiquetas de ${item.nome}`}
                         className="w-14 h-11 alto:h-14 text-center border-2 border-polo-linha focus:border-polo-navy rounded-xl text-xl font-black text-polo-navy
                                    [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
@@ -1384,6 +1395,9 @@ export default function EtiquetaPrint() {
                       </button>
                     </div>
                   </div>
+                  {item._passouDoTeto && (
+                    <p role="status" className="text-sm font-bold text-amber-900">Máximo de {MAX_COPIAS} por vez.</p>
+                  )}
                   {/* quem assina (uma vez, debaixo do primeiro item, na largura
                       toda); o "Trocar" tem 44 px de toque sem engordar a linha */}
                   {idx === 0 && assinatura.regra === 'operador' && !faltaQuemImprime && (
