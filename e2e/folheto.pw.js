@@ -25,3 +25,16 @@ test('o link do folheto abre direto a demonstração, sem e-mail e senha na fren
   await page.getByPlaceholder('WhatsApp com DDD').press('Enter');
   await expect(page.getByRole('navigation', { name: 'Navegação principal' })).toBeVisible();
 });
+
+// a tela ficava vazia enquanto o app baixava (uns 3 s no 4G fraco)
+test('enquanto o app baixa, a abertura com a marca já está na tela', async ({ page }) => {
+  let soltar;
+  const segurando = new Promise(r => { soltar = r; });
+  await page.route(/assets\/index-.*\.js/, async (rota) => { await segurando; await rota.continue(); });
+  await page.goto('/?produto=etiquetas', { waitUntil: 'commit' });
+  await expect(page.getByText('Carregando…')).toBeVisible();
+  soltar();
+  await expect(page.getByRole('heading', { name: 'Veja funcionando' })).toBeVisible();
+  await expect(page.getByText('Carregando…')).toHaveCount(0);
+  await expect(page.locator('.abertura')).toHaveCount(0);
+});

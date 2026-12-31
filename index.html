@@ -13,9 +13,27 @@
     <meta name="theme-color" content="#1B2A41" />
     <link rel="apple-touch-icon" href="%BASE_URL%pwa-192.png" />
     <title>Aurum Etiquetas</title>
+    <!-- ⚠️ A ABERTURA APARECE ANTES DO APP (31/12/2026). Com 4G fraco, quem lia o
+         código do folheto via a tela VAZIA por uns 3 segundos, enquanto o app
+         baixava. Esta é a mesma tela do "Carregando…" do App.jsx, e o React a
+         troca pelo app. Sem script nenhum: o aviso de demora entra sozinho,
+         pelo tempo da animação. -->
+    <style>
+      .abertura { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 24px; box-sizing: border-box; background: #1b2a41; color: #fff; font: 14px/1.4 system-ui, sans-serif; text-align: center; }
+      .abertura img { width: 96px; height: 96px; border-radius: 16px; background: #0d1522; }
+      .abertura p { margin: 0; }
+      .abertura .demora { opacity: 0; animation: abertura-demora 1s 15s forwards; }
+      @keyframes abertura-demora { to { opacity: 1; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="abertura">
+        <img src="%BASE_URL%logo-aurum.png" alt="" width="96" height="96" />
+        <p>Carregando…</p>
+        <p class="demora">Está demorando. Confira a internet e abra de novo.</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

@@ -13,6 +13,7 @@ import { addDias, diasAte } from './datas';
 import { fmtNum, fmtData, isoLocal } from './formatters';
 import { gruposDoProduto } from './grupos';
 import { normalizarUnidade } from './itens';
+import { periodoAnterior } from './relatorioEtiquetas';
 
 // ⚠️ GRAMAS (24/11/2026, pedido do dono, M66): o banco aceita kg, g e unid.
 // ⚠️ MAS A JANELA SÓ TEM kg E unid (mesmo dia, pergunta do dono: "a grama
@@ -128,11 +129,8 @@ export function problemaDoPeriodo(de, ate) {
  * mês, até onde o mês passado foi). Devolve { de, ate, nome }.
  */
 export function periodoDeAntes(de, ate, id = '') {
-  if (id === 'mes') {
-    const inicio = `${addDias(de, -1).slice(0, 8)}01`;
-    const fim = addDias(inicio, diasAte(ate, de));
-    return { de: inicio, ate: fim < de ? fim : addDias(de, -1), nome: 'mesmos dias do mês passado' };
-  }
+  // a regra do mês é a do relatório de etiquetas, para os dois dizerem o mesmo
+  if (id === 'mes') return { ...periodoAnterior({ de, ate }), nome: 'mesmos dias do mês passado' };
   const dias = diasAte(ate, de) + 1;
   return { de: addDias(de, -dias), ate: addDias(de, -1),
     nome: id === 'hoje' ? 'ontem' : id === 'ontem' ? 'anteontem' : dias === 1 ? 'no dia anterior' : `nos ${dias} dias antes` };
