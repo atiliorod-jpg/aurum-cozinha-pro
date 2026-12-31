@@ -366,7 +366,7 @@ export default function Itens() {
               <Botao onClick={() => setAba('biblioteca')} largura="auto" tamanho="sm">Ver itens prontos</Botao>
             </div>
           ) : gruposMeus.length === 0 ? (
-            <p className="text-sm text-gray-600 text-center py-6">Nenhum item encontrado para “{busca}”.</p>
+            <p className="text-sm text-gray-600 text-center py-6 break-words">Nenhum item encontrado para “{busca}”.</p>
           ) : (
             <div className="space-y-4">
               {gruposMeus.map(([cat, itens]) => (
@@ -445,7 +445,7 @@ export default function Itens() {
             <Filtros rotulo="Grupo da biblioteca" valor={grupoBib} aoTrocar={setGrupoBib} opcoes={gruposDaBiblioteca} />
           )}
           {gruposBibVisiveis.length === 0 ? (
-            <p className="text-sm text-polo-tinta text-center py-6">
+            <p className="text-sm text-polo-tinta text-center py-6 break-words">
               Nada encontrado para “{busca}”. Dá para cadastrar do zero na aba Meus itens.
             </p>
           ) : gruposBibVisiveis.map(([cat, itens]) => (

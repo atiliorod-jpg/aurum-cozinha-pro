@@ -325,7 +325,7 @@ export default function Etiquetas() {
                  conta nasce sem item nenhum, e "nenhum produto encontrado"
                  sozinho nao diz o que fazer. */
               <div className="text-center py-8 px-4">
-                <p className="text-sm text-gray-600">
+                <p className="text-sm text-gray-600 break-words">
                   {buscando
                     ? `Nada encontrado para “${busca.trim()}”.`
                     : 'Você ainda não tem itens para etiquetar.'}

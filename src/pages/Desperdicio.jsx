@@ -169,12 +169,12 @@ export default function Desperdicio() {
             {visiveis.length === 0 && !buscando && !nuvemCarregada && <Esqueleto rotulo="Carregando os itens" />}
             {visiveis.length === 0 && (buscando || nuvemCarregada) && (
               <div className="text-center py-8 px-4 space-y-3">
-                <p className="text-sm text-gray-600">{buscando
+                <p className="text-sm text-gray-600 break-words">{buscando
                   ? `Não achei “${busca.trim()}”.`
                   : 'Você ainda não tem itens cadastrados. Digite o nome do item na busca para registrar.'}</p>
                 {buscando && (
                   <button type="button" onClick={() => abrir({ livre: true, nome: busca.trim() })}
-                    className="min-h-12 px-5 rounded-2xl bg-polo-navy text-polo-gold font-bold text-base">
+                    className="max-w-full break-words py-2 min-h-12 px-5 rounded-2xl bg-polo-navy text-polo-gold font-bold text-base">
                     Registrar “{busca.trim()}” assim mesmo
                   </button>
                 )}
