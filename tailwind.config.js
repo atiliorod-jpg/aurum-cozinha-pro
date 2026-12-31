@@ -46,6 +46,10 @@ export default {
         alto: { raw: '(min-height: 1000px)' },
         baixo: { raw: '(max-width: 639px) and (max-height: 820px)' },
         curto: { raw: '(max-width: 639px) and (max-height: 700px)' },
+        // celular DEITADO na bancada (31/12/2026): sobram uns 360 px de altura, e
+        // as barras fixas cobriam dois terços. A largura mínima deixa de fora o
+        // celular em pé com o teclado do Android aberto.
+        deitado: { raw: '(min-width: 560px) and (max-height: 480px)' },
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],

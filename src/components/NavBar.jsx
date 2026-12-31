@@ -164,7 +164,7 @@ function BarraNav({ itens, badges = {} }) {
             // ⚠️ REDESIGN (25/11/2026): a aba acesa é um BLOCO DOURADO com texto
             // navy — o círculo claro de antes mal se via
             className={({ isActive }) =>
-              `flex-1 my-1.5 mx-1 min-h-14 flex flex-col items-center justify-center py-1.5 gap-1 text-sm estreito:text-xs font-semibold transition-colors relative
+              `flex-1 my-1.5 deitado:my-1 mx-1 min-h-14 deitado:min-h-11 flex flex-col deitado:flex-row items-center justify-center py-1.5 deitado:py-0 gap-1 deitado:gap-2 text-sm estreito:text-xs font-semibold transition-colors relative
                focus-visible:outline focus-visible:outline-2 focus-visible:outline-polo-gold rounded-xl
                ${isActive || tambemAqui ? 'bg-polo-gold text-polo-navy' : 'text-white/90 active:text-white'}`
             }

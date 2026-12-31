@@ -68,15 +68,15 @@ export function TecladoVariavel({
   // bolinhas acompanham o que foi digitado (a senha tem de 4 a 8 números).
   // ⚠️ `baixo:`/`curto:` como em QuemImprime: no celular baixo, o "Esqueci a
   // senha" ficava escondido debaixo da barra de navegação (22/12/2026).
-  const numero = 'h-16 baixo:h-14 curto:h-12 sm:h-[4.5rem] text-3xl rounded-2xl font-black bg-white border-2 border-polo-linha text-polo-navy active:scale-95 transition-transform disabled:opacity-40';
-  const acao = 'h-16 baixo:h-14 curto:h-12 sm:h-[4.5rem] rounded-2xl font-bold text-base active:scale-95 transition-transform';
+  const numero = 'h-16 baixo:h-14 curto:h-12 sm:h-[4.5rem] deitado:h-12 text-3xl rounded-2xl font-black bg-white border-2 border-polo-linha text-polo-navy active:scale-95 transition-transform disabled:opacity-40';
+  const acao = 'h-16 baixo:h-14 curto:h-12 sm:h-[4.5rem] deitado:h-12 rounded-2xl font-bold text-base active:scale-95 transition-transform';
   const pontos = Math.max(min, pin.length);
 
   return (
-    <div className="space-y-4 curto:space-y-2">
+    <div className="space-y-4 curto:space-y-2 deitado:space-y-2">
       <div className={cadeado ? 'text-center' : ''}>
         {cadeado && (
-          <span aria-hidden="true" className="mx-auto mb-2 w-16 h-16 curto:hidden rounded-full bg-polo-navy text-polo-gold flex items-center justify-center">
+          <span aria-hidden="true" className="mx-auto mb-2 w-16 h-16 curto:hidden deitado:hidden rounded-full bg-polo-navy text-polo-gold flex items-center justify-center">
             <Icon name="cadeado" size={28} />
           </span>
         )}
@@ -96,7 +96,7 @@ export function TecladoVariavel({
       {enviando && <p className="text-center text-sm text-gray-600">Conferindo…</p>}
       {aviso && <Aviso tom={avisoTom}>{aviso}</Aviso>}
       {erro && <Aviso tom="erro">{erro}</Aviso>}
-      <div className="grid grid-cols-3 gap-2 sm:gap-3 max-w-sm mx-auto">
+      <div className="grid grid-cols-3 deitado:grid-cols-6 gap-2 sm:gap-3 deitado:gap-2 max-w-sm deitado:max-w-none mx-auto">
         {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => (
           <button key={d} type="button" onClick={() => mudar(pin + d)} disabled={enviando || pin.length >= max} className={numero}>{d}</button>
         ))}

@@ -22,7 +22,7 @@ export default function FaixaTopo({ className = '', children }) {
     return () => { ro?.disconnect(); raiz.style.removeProperty('--faixa-topo'); };
   }, []);
   return (
-    <div ref={ref} className={`sticky top-0 z-50 print:hidden ${className}`}>
+    <div ref={ref} className={`sticky deitado:static top-0 z-50 print:hidden ${className}`}>
       {children}
     </div>
   );
