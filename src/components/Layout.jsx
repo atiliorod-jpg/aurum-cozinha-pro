@@ -135,7 +135,7 @@ export default function Layout({ title, children, actions, area = 'estoque', vol
           as duas eram `sticky top-0` e, ao rolar, a faixa cobria o cabeçalho
           (D9). Ver components/FaixaTopo.jsx. */}
       <header style={{ top: 'var(--faixa-topo, 0px)' }}
-        className="bg-gradient-to-r from-polo-navy via-polo-navy to-[#24375456] bg-polo-navy text-white px-4 py-2.5 flex items-center justify-between sticky z-40 shadow-lg">
+        className="bg-gradient-to-r from-polo-navy via-polo-navy to-[#24375456] bg-polo-navy text-white px-4 estreito:px-2.5 py-2.5 flex items-center justify-between sticky z-40 shadow-lg">
         <div className="flex items-center gap-2.5 min-w-0">
           {destinoVoltar ? (
             /* Dentro da Administração o logo dá lugar à volta: é o mesmo canto
@@ -150,13 +150,13 @@ export default function Layout({ title, children, actions, area = 'estoque', vol
             </button>
           ) : (
             <img src={LOGO} alt="Aurum Serviços Gastronômicos"
-              className="w-9 h-9 rounded-xl ring-1 ring-polo-gold/40 object-cover flex-shrink-0" />
+              className="w-9 h-9 rounded-xl ring-1 ring-polo-gold/40 object-cover flex-shrink-0 estreito:hidden" />
           )}
           <div className="min-w-0 leading-tight">
             {/* ⚠️ EM DUAS LINHAS QUANDO NÃO CABE (31/12/2026): com o cadeado aberto,
                 no celular, os dois relatórios viravam "Relatório de e…" e
                 "Relatório de d…". O nome da casa cede o lugar só nesse caso. */}
-            <h1 className="text-base leading-tight font-bold text-polo-gold tracking-wide line-clamp-2 break-words">{title}</h1>
+            <h1 className="text-base estreito:text-sm leading-tight font-bold text-polo-gold tracking-wide line-clamp-2 break-words">{title}</h1>
             {/* a linha de baixo some quando repete o título (o hub da
                 Administração dizia "Administração / Administração") */}
             {onde && onde !== title && (
@@ -218,7 +218,9 @@ export default function Layout({ title, children, actions, area = 'estoque', vol
                   <span className="hidden sm:inline">Fechar</span>
                 </button>
               )}
-              <BotaoFeedback soIcone={!soEtiq} />
+              {/* na tela estreita com a Administração aberta, o título precisa do
+                  lugar ("Admin/istra…"); a Ajuda volta ao fechar */}
+              <BotaoFeedback soIcone={!soEtiq} classeBotao={administracaoAberta ? 'estreito:hidden' : ''} />
               {/* A Auditoria saiu daqui: virou cartão dentro de Administração,
                   junto do resto que é da CONTA (equipe, assinatura, relatórios).
                   No cabeçalho ela competia por espaço com o seletor de estoque e

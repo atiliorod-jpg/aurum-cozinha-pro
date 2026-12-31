@@ -75,7 +75,7 @@ describe('toques e contraste nos pontos que importam', () => {
     expect(t.match(/className="w-11 h-11 alto:w-14 alto:h-14 rounded-xl /g)).toHaveLength(2);
     expect(t).toMatch(/const inputCls = 'w-full min-h-12 [^']*text-lg /);
     expect(t).toMatch(/bg-ok-suave text-ok-tinta px-3 py-1 alto:py-2/);
-    expect(t).toMatch(/<strong className="font-black text-lg whitespace-nowrap alto:font-titulo alto:text-2xl alto:block">\{campos\.validadeFmt\}<\/strong>/);
+    expect(t).toMatch(/<strong className="font-black text-lg whitespace-nowrap alto:font-titulo alto:text-2xl alto:block estreito:text-base">\{campos\.validadeFmt\}<\/strong>/);
   });
 
   it('filtros e categorias com 44 px e aria-pressed', () => {

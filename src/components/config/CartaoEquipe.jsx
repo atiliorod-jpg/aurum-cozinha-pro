@@ -113,7 +113,7 @@ export default function CartaoEquipe({ titulo = 'Equipe', descricao = '' }) {
             return (
               <li key={p} className="rounded-2xl border-2 border-polo-linha p-3 space-y-2">
                 <div className="flex items-start gap-3">
-                  <span aria-hidden="true" className="w-11 h-11 rounded-full bg-polo-navy text-polo-gold font-titulo font-extrabold text-lg flex items-center justify-center flex-shrink-0">
+                  <span aria-hidden="true" className="w-11 h-11 rounded-full bg-polo-navy text-polo-gold font-titulo font-extrabold text-lg flex items-center justify-center flex-shrink-0 estreito:hidden">
                     {(p.trim()[0] || '?').toUpperCase()}
                   </span>
                   <div className="min-w-0 flex-1">

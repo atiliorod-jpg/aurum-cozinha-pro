@@ -39,6 +39,10 @@ export default {
       // 3 botões do sistema, ou o app aberto no navegador). Vem DEPOIS do
       // `baixo:` de propósito: as duas valem juntas e a de baixo no CSS ganha.
       screens: {
+        // ⚠️ LETRA AUMENTADA NO ANDROID (31/12/2026): o Chrome aumenta a página
+        // inteira, e um celular de 360 px passa a ter uns 277. É também o
+        // dobrável fechado (280). Em em: acompanha a letra do navegador.
+        estreito: { raw: '(max-width: 21.24em)' },
         alto: { raw: '(min-height: 1000px)' },
         baixo: { raw: '(max-width: 639px) and (max-height: 820px)' },
         curto: { raw: '(max-width: 639px) and (max-height: 700px)' },

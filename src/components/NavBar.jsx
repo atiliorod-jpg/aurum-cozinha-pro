@@ -164,7 +164,7 @@ function BarraNav({ itens, badges = {} }) {
             // ⚠️ REDESIGN (25/11/2026): a aba acesa é um BLOCO DOURADO com texto
             // navy — o círculo claro de antes mal se via
             className={({ isActive }) =>
-              `flex-1 my-1.5 mx-1 min-h-14 flex flex-col items-center justify-center py-1.5 gap-1 text-sm font-semibold transition-colors relative
+              `flex-1 my-1.5 mx-1 min-h-14 flex flex-col items-center justify-center py-1.5 gap-1 text-sm estreito:text-xs font-semibold transition-colors relative
                focus-visible:outline focus-visible:outline-2 focus-visible:outline-polo-gold rounded-xl
                ${isActive || tambemAqui ? 'bg-polo-gold text-polo-navy' : 'text-white/90 active:text-white'}`
             }
@@ -174,7 +174,7 @@ function BarraNav({ itens, badges = {} }) {
               return (
               <>
                 <Icon name={icon} size={20} strokeWidth={isActive ? 2.4 : 2} />
-                <span className="leading-none">{label}</span>
+                <span className="leading-none text-center">{label}</span>
                 {listaDe(to).map((b, i) => (
                   <span key={i} aria-label={b.rotulo}
                     className={`absolute top-0.5 ${b.lado === 'esquerda' ? 'left-1/4' : 'right-1/4'} ${b.cor || 'bg-red-700'}

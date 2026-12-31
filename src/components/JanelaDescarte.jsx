@@ -229,13 +229,14 @@ export default function JanelaDescarte({
         )}
         <div>
           <p className="text-xs font-bold uppercase tracking-wide text-polo-tinta mb-1" aria-hidden="true">Quanto foi descartado</p>
-          <div className="grid grid-cols-[1fr_auto] gap-2 items-stretch">
+          {/* quebra em duas linhas quando o número não caberia (letra aumentada) */}
+          <div className="flex flex-wrap gap-2 items-stretch">
             <CampoNumerico valor={qtd} aoMudar={(v) => { setQtd(v); setErro(''); }} rotulo="Quantidade descartada"
               titulo={`Quantidade — ${item.nome || 'descarte'}`} unidade={unidade} decimal={false}
               casasFixas={unidade === 'kg' ? 3 : 0}
-              className="w-full min-h-14 alto:min-h-16 rounded-2xl border-2 border-polo-linha focus:border-polo-navy px-3 text-2xl font-extrabold text-polo-navy" />
+              className="min-w-0 flex-[999_1_8rem] min-h-14 alto:min-h-16 rounded-2xl border-2 border-polo-linha focus:border-polo-navy px-3 text-2xl font-extrabold text-polo-navy" />
             {/* kg / unid: controle de duas opções, a escolhida em navy */}
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl border-2 border-polo-linha bg-white" role="radiogroup" aria-label="Unidade">
+            <div className="grid grid-cols-2 gap-1 p-1 flex-auto rounded-2xl border-2 border-polo-linha bg-white" role="radiogroup" aria-label="Unidade">
               {UNIDADES_NA_JANELA.map(u => (
                 <button key={u} type="button" role="radio" aria-checked={unidade === u} onClick={() => trocarUnidade(u)}
                   className={`min-h-11 alto:min-h-12 min-w-14 px-3 rounded-xl font-bold text-base

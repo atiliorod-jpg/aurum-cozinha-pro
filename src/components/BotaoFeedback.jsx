@@ -15,7 +15,9 @@ import { plural } from '../utils/formatters';
 const campo = 'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-900';
 
 /** `soIcone`: no celular, sem a palavra embaixo (o cabeçalho do Pro tem mais botões). */
-export default function BotaoFeedback({ soIcone = false }) {
+// `classeBotao` vai SÓ no botão: a janela mora aqui dentro, e escondê-la junto
+// deixaria sem Ajuda quem a abre de outra tela.
+export default function BotaoFeedback({ soIcone = false, classeBotao = '' }) {
   const { sessao } = useAuth();
   const { toast, confirm, ajudaPedida, abrirAjuda, fecharAjuda } = useUI();
   const [enviando, setEnviando] = useState(false);
@@ -182,8 +184,8 @@ export default function BotaoFeedback({ soIcone = false }) {
       <button onClick={abrir}
         aria-label={naoLidas > 0 ? `Ajuda: ${plural(naoLidas, 'resposta nova', 'respostas novas')}` : 'Enviar problema ou sugestão'}
         title="Relatar problema ou sugerir melhoria"
-        className="flex flex-col items-center justify-center gap-0.5 min-w-11 min-h-11 text-polo-gold active:scale-90 transition-transform
-                   focus-visible:outline focus-visible:outline-2 focus-visible:outline-polo-gold rounded-lg">
+        className={`flex flex-col items-center justify-center gap-0.5 min-w-11 min-h-11 text-polo-gold active:scale-90 transition-transform
+                   focus-visible:outline focus-visible:outline-2 focus-visible:outline-polo-gold rounded-lg ${classeBotao}`}>
         <span className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center relative">
           <Icon name="suporte" size={18} />
           {naoLidas > 0 && (

@@ -253,9 +253,10 @@ function CartaoNome({ nome, comSenha, compacto, aoTocar }) {
     <button type="button" onClick={aoTocar} aria-label={nome} aria-describedby={idStatus}
       className={`${compacto ? 'min-h-16' : 'min-h-[80px] sm:min-h-[88px]'} w-full bg-white rounded-2xl border-[3px]
                   border-polo-navy/15 hover:border-polo-gold shadow-sm px-3 py-2 flex items-center gap-3 text-left
-                  active:scale-[0.97] transition-transform`}>
+                  estreito:px-2 active:scale-[0.97] transition-transform`}>
+      {/* sem a bolinha na tela estreita: sobravam duas letras para o nome */}
       <span aria-hidden="true"
-        className={`${compacto ? 'w-10 h-10 text-lg' : 'w-11 h-11 sm:w-12 sm:h-12 text-xl'} flex-shrink-0 rounded-full
+        className={`estreito:hidden ${compacto ? 'w-10 h-10 text-lg' : 'w-11 h-11 sm:w-12 sm:h-12 text-xl'} flex-shrink-0 rounded-full
                     bg-polo-navy text-polo-gold font-black flex items-center justify-center`}>
         {inicialDe(nome)}
       </span>
@@ -371,8 +372,8 @@ export function FaixaOperador({ acao = 'Imprimindo', aoTrocar = null, extra = nu
     // ⚠️ COM O BOTÃO A MAIS, TUDO NUMA LINHA (31/12/2026): no celular o Reimprimir
     // caía para a linha de baixo e só um item aparecia sem rolar. Ali fica só o
     // nome; "Imprimindo como" continua para o leitor de tela.
-    <div className={`flex items-center gap-2 ${extra ? '' : 'flex-wrap'}`}>
-      <p className={`text-base text-polo-navy min-w-0 ${extra ? 'leading-tight line-clamp-2 break-words' : 'truncate'}`}>
+    <div className={`flex items-center gap-2 ${extra ? 'estreito:flex-wrap' : 'flex-wrap'}`}>
+      <p className={`text-base text-polo-navy min-w-0 ${extra ? 'estreito:w-full leading-tight line-clamp-2 break-words' : 'truncate'}`}>
         <span className={extra ? 'sr-only sm:not-sr-only' : ''}>{acao} como </span><strong>{operador}</strong>
       </p>
       <button type="button" onClick={aoTrocar || trocar} className={PILULA}>

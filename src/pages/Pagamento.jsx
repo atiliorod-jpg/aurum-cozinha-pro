@@ -304,8 +304,8 @@ export default function Pagamento() {
             <button key={p.id} onClick={() => setPlanoId(p.id)} role="radio" aria-checked={sel}
               className={`w-full text-left rounded-2xl p-4 border-2 transition-colors
                 ${sel ? 'border-polo-gold bg-polo-beige' : 'border-gray-200 bg-white'}`}>
-              <div className="flex items-center justify-between">
-                <div>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <div className="min-w-0 flex-[1_1_6rem]">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-polo-navy">{p.label}</span>
                     {p.desconto > 0 && (
@@ -323,7 +323,7 @@ export default function Pagamento() {
                     <p className="text-xs text-green-800 mt-0.5">Desconto combinado em {comDesconto} dos {p.meses} meses</p>
                   )}
                 </div>
-                <div className="text-right flex items-center gap-2">
+                <div className="text-right flex items-center gap-2 ml-auto">
                   <div>
                     {cheio > total && (
                       <span className="block text-xs text-gray-500 line-through whitespace-nowrap">{brl(cheio)}</span>

@@ -1380,9 +1380,13 @@ export default function EtiquetaPrint() {
                       janela caber na tela). O nome QUEBRA em vez de ser cortado
                       com "…" — o corte foi o que fez o jeito do Magurō separar os
                       dois. − e + de 44 px. */}
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="font-extrabold text-lg alto:text-2xl text-polo-navy leading-tight break-words min-w-0">{item.nome}</p>
-                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                  {/* ⚠️ quando a MAIOR PALAVRA não cabe ao lado dos botões, o nome
+                      ganha a linha inteira: com a letra do Android aumentada
+                      saía uma letra por linha (31/12/2026). É o que faz o nome
+                      não levar `min-w-0`. */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-extrabold text-lg alto:text-2xl text-polo-navy leading-tight break-words max-w-full flex-[1_1_5rem]">{item.nome}</p>
+                    <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto">
                       <button type="button" aria-label={`Menos etiquetas de ${item.nome}`}
                         onClick={() => mudarQtd(idx, -1)}
                         className="w-11 h-11 alto:w-14 alto:h-14 rounded-xl bg-white border-2 border-polo-navy text-polo-navy flex items-center justify-center active:scale-95 transition-transform">
@@ -1588,7 +1592,7 @@ export default function EtiquetaPrint() {
                       <span className="hidden alto:block"><Icon name="relogio" size={24} /></span>
                       <p className="min-w-0 leading-tight">
                         <span className="text-sm font-semibold mr-1.5 alto:mr-0 alto:block alto:text-xs alto:font-bold alto:uppercase alto:tracking-wide">Validade</span>{' '}
-                        <strong className="font-black text-lg whitespace-nowrap alto:font-titulo alto:text-2xl alto:block">{campos.validadeFmt}</strong>
+                        <strong className="font-black text-lg whitespace-nowrap alto:font-titulo alto:text-2xl alto:block estreito:text-base">{campos.validadeFmt}</strong>
                         {(item.marca || item.sif || item.lote) && (
                           <span className="block text-xs">{[item.marca, item.sif && `SIF ${item.sif}`, item.lote && `lote ${item.lote}`].filter(Boolean).join(' · ')}</span>
                         )}

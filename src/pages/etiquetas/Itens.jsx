@@ -516,7 +516,7 @@ export default function Itens() {
                         </span>
                       ) : (
                         <span aria-hidden="true" className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-xl border-2 border-polo-navy text-polo-navy text-sm font-bold flex-shrink-0">
-                          <Icon name="mais" size={16} />Adicionar
+                          <Icon name="mais" size={16} /><span className="estreito:hidden">Adicionar</span>
                         </span>
                       )}
                     </button>
@@ -853,7 +853,7 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
               leitor de tela anunciava "Manipulação, botão" sem dizer qual das
               duas estava marcada — a informação que mais importa aqui. */}
           <p id="mi-tipodata" className="text-xs font-semibold text-gray-600 mb-1.5">O que aconteceu com o produto?</p>
-          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-labelledby="mi-tipodata">
+          <div className="grid grid-cols-2 estreito:grid-cols-1 gap-2" role="radiogroup" aria-labelledby="mi-tipodata">
             {[['fabricacao', 'Manipulação', 'você porcionou, cortou ou cozinhou'],
               ['abertura', 'Abertura', 'você abriu a embalagem do fabricante']].map(([v, l, d]) => (
               <button key={v} type="button" onClick={() => set('tipoData', v)}
@@ -1164,7 +1164,7 @@ function ModalItem({ inicial, categorias, armazenamentos, todosArmazenamentos = 
 
         {/* redesign (25/11/2026): Cancelar em contorno; o principal de 72 px
             (56 no celular) */}
-        <div className="flex gap-3 pt-1">
+        <div className="flex flex-wrap gap-3 pt-1">
           <Botao variante="contorno" tamanho="lg" onClick={onFechar} className="flex-1">Cancelar</Botao>
           {/* método repetido trava: dois "Resfriado" sem estado, e a impressão
               não teria como saber qual dos dois prazos vale */}
