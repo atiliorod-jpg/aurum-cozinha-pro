@@ -39,7 +39,7 @@ const TIPOS_IMPRESSORA = [
     passos: [
       'Ligue a impressora. Não precisa parear no Android — quem conecta é o app.',
       'Abra o Aurum no Chrome. Dentro do WhatsApp ou do Instagram não funciona.',
-      'Monte a etiqueta e toque em "Conectar impressora e imprimir". Escolha a impressora na lista.',
+      'Monte a etiqueta e toque em "Conectar e imprimir". Escolha a impressora na lista.',
       'Nas próximas vezes ele já conecta sozinho.',
     ],
     // o problema mais comum, num quadro vermelho (redesign, 26/11/2026)

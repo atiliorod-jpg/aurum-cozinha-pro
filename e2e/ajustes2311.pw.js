@@ -115,7 +115,7 @@ for (const [largura, altura, minimo] of [[360, 740, 0.75], [412, 915, 1]]) {
       const zoom = await janelaSemRolar(page);
       expect(zoom).toBeGreaterThanOrEqual(minimo);
       const janela = page.getByRole('dialog');
-      await expect(janela.getByRole('button', { name: 'Conectar impressora e imprimir' })).toBeInViewport();
+      await expect(janela.getByRole('button', { name: 'Conectar e imprimir' })).toBeInViewport();
       await expect(janela.getByRole('button', { name: 'Fechar', exact: true }).last()).toBeInViewport();
       await expect(janela.getByText('Validade', { exact: true })).toBeInViewport();
       expect(erros, erros.join('\n')).toEqual([]);
@@ -157,7 +157,7 @@ test.describe('Android 360×690', () => {
     await expect(campo).toBeInViewport();
     expect((await campo.boundingBox()).height).toBeGreaterThanOrEqual(44);
     await expect(janela.getByRole('figure', { name: /^Como vai sair/ })).toContainText('VER EMBALAGEM');
-    await expect(janela.getByRole('button', { name: 'Conectar impressora e imprimir' })).toBeInViewport();
+    await expect(janela.getByRole('button', { name: 'Conectar e imprimir' })).toBeInViewport();
     await campo.fill('2031-05-20');
     await expect(janela.getByRole('figure', { name: /^Como vai sair/ })).toContainText('20/05/2031');
     await janelaSemRolar(page);

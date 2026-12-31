@@ -1792,7 +1792,7 @@ export default function EtiquetaPrint() {
                 {enviando
                   ? (progresso ? `Enviando… ${progresso.feitos} de ${progresso.total}` : 'Enviando…')
                   : conectada ? 'Imprimir na impressora'
-                  : 'Conectar impressora e imprimir'}
+                  : 'Conectar e imprimir'}
               </button>
             )}
             {mostrarDialogo && (

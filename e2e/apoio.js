@@ -10,7 +10,7 @@ import { expect } from '@playwright/test';
 // =====================================================================
 
 // O celular Android de verdade: Bluetooth no navegador → a tela mostra a faixa
-// "Nenhuma impressora conectada" e a janela, "Conectar impressora e imprimir"
+// "Nenhuma impressora conectada" e a janela, "Conectar e imprimir"
 // (o robô roda num Edge de computador). Usar com `page.addInitScript` em todo
 // teste de "cabe sem rolar": sem a faixa, a tela fica mais curta que no
 // celular de verdade e o teste passa sem querer (auditoria 10/12/2026).
