@@ -58,7 +58,7 @@ const comoParcela = (f) => `${IMPRESSORA_PARCELADA[f].parcelas} × ${brl(IMPRESS
  */
 export function ResumoDoPlano() {
   const { sessao, aparelho } = useAuth();
-  const impressoras = useMinhasImpressoras();
+  const { itens: impressoras } = useMinhasImpressoras();
   const parcela = Number(sessao?.parcelaContrato) || 0;
   const imp = parcelaDasImpressoras(impressoras, undefined, { contrato: parcela > 0 });
   const st = statusAssinatura(sessao);

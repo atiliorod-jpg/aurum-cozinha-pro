@@ -68,7 +68,7 @@ async function abrirPainel(dados = {}) {
   return tela;
 }
 /** A tela Planos e pagamento do cliente, com a linha dele como está no banco agora. */
-function abrirPagamento() {
+async function abrirPagamento() {
   const c = banco.contas.find(x => x.id === banco.eu);
   banco.auth = {
     sessao: {
@@ -80,7 +80,10 @@ function abrirPagamento() {
     // a mesma função do AuthContext: devolve a frase do erro, ou null
     avisarPagamento: async (plano, nome) => (await supabase.rpc('avisar_pagamento', { p_plano: plano, p_nome: nome })).error?.message || null,
   };
-  return render(<MemoryRouter><UIProvider><Pagamento /></UIProvider></MemoryRouter>);
+  const tela = render(<MemoryRouter><UIProvider><Pagamento /></UIProvider></MemoryRouter>);
+  // o Pix só aparece depois de conferir a impressora e o encargo
+  await waitFor(() => expect(document.body.textContent).not.toMatch(/Conferindo o valor/));
+  return tela;
 }
 const valorDoPix = () => screen.getByText(/^Pague por Pix — R\$/).textContent.match(/R\$ [\d.,]+/)[0];
 
@@ -95,7 +98,7 @@ describe('A — um aviso só por conta: quem paga duas coisas no mesmo dia', () 
 
   it('A1: pagou a cobrança à parte e, em seguida, o plano: os dois avisos chegam à fila', async () => {
     Object.assign(banco, { contas: [conta()], avulsas: [avulsa()] });
-    abrirPagamento();
+    await abrirPagamento();
     await screen.findByText('Rolos de etiqueta');
     await pagarAvulsa();
     await pagarPlano();
@@ -110,7 +113,7 @@ describe('A — um aviso só por conta: quem paga duas coisas no mesmo dia', () 
 
   it('A2: o aviso do plano foi recusado (já avisou há pouco): o comprovante tem de poder sair pelo WhatsApp', async () => {
     Object.assign(banco, { contas: [conta(aviso('mensal', { aviso_pagamento_em: emDias(-0.01) }))] });
-    abrirPagamento();
+    await abrirPagamento();
     await pagarPlano();
     await screen.findByText(/O aviso não entrou/);
     expect(screen.getByText('Abrir WhatsApp e enviar comprovante'), 'o botão do WhatsApp').toBeTruthy();
@@ -199,7 +202,7 @@ describe('B — o painel mostra a fila de quando foi aberto', () => {
     await responder('Confirmar');
     await act(async () => { await new Promise(ok => setTimeout(ok, 30)); });
     cleanup();
-    abrirPagamento();
+    await abrirPagamento();
     expect.soft(banco.pagamentos, 'pagamentos de R$ 20 no histórico').toHaveLength(1);
     expect(valorDoPix(), 'o Pix do mês, na tela do cliente').toBe('R$ 119,90');
   });
@@ -319,7 +322,7 @@ describe('D — o valor do aviso é o que o cliente pagou, não a conta de agora
   it('D2: pagou no último dia do desconto; conferido no dia seguinte, o painel tem de pedir o que ele pagou', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(2026, 11, 31, 20, 0) });
     Object.assign(banco, { contas: [conta({ desconto_tipo: 'valor', desconto_valor: 30, desconto_ate: '2026-12-31' })] });
-    const cliente = abrirPagamento();
+    const cliente = await abrirPagamento();
     const pago = valorDoPix();
     cliente.unmount();
     Object.assign(banco.contas[0], aviso('mensal', { aviso_pagamento_em: new Date().toISOString() }));
@@ -364,7 +367,7 @@ describe('E — frases do painel que não são verdade', () => {
     await act(async () => { await new Promise(ok => setTimeout(ok, 30)); });
     const ofereceu = /Atualizar a parcela/.test(document.body.textContent);
     cleanup();
-    abrirPagamento();
+    await abrirPagamento();
     expect.soft(ofereceu, 'ofereceu subir a parcela, como o "Confirmar Pix" faz').toBe(true);
     expect(texto, `o Pix do cliente ficou em ${valorDoPix()}`).toContain(valorDoPix());
   });
@@ -376,7 +379,7 @@ describe('E — frases do painel que não são verdade', () => {
     await responder('Confirmar');
     await screen.findByText(/^Confirmado:/);
     cleanup();
-    abrirPagamento();
+    await abrirPagamento();
     expect(texto, `o Pix do cliente ficou em ${valorDoPix()}`).toContain(valorDoPix());
   });
 
@@ -408,7 +411,7 @@ describe('E — frases do painel que não são verdade', () => {
     await act(async () => { await new Promise(ok => setTimeout(ok, 30)); });
     const ofereceu = /Atualizar a parcela/.test(document.body.textContent);
     cleanup();
-    abrirPagamento();
+    await abrirPagamento();
     expect.soft(ofereceu, 'ofereceu mudar a parcela').toBe(true);
     expect(texto, `o Pix do cliente ficou em ${valorDoPix()}`).toContain(valorDoPix());
   });
@@ -423,7 +426,7 @@ describe('E — frases do painel que não são verdade', () => {
     await screen.findByText(/Impressora lançada/);
     expect.soft(document.body.textContent, 'o cartão').toMatch(/a partir de 01\/03\/2027/);
     cleanup();
-    abrirPagamento();
+    await abrirPagamento();
     await act(async () => { await new Promise(ok => setTimeout(ok, 30)); });
     expect(valorDoPix(), 'o Pix do cliente em 23/12/2026').toBe('R$ 99,90');
   });
@@ -466,7 +469,7 @@ describe('E — frases do painel que não são verdade', () => {
     await screen.findByText('Cobrança dispensada.');
     const desfazer = botoes(/corrigir parcelas|voltar a cobrar/).length;
     cleanup();
-    abrirPagamento();
+    await abrirPagamento();
     await act(async () => { await new Promise(ok => setTimeout(ok, 30)); });
     expect({ pix: valorDoPix(), oAvisoDiz: /parcela|impressora não/i.test(texto.replace('Saldo da impressora', '')), desfazer }, texto)
       .not.toEqual({ pix: 'R$ 99,90', oAvisoDiz: false, desfazer: 0 });

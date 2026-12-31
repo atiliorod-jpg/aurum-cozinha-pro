@@ -391,3 +391,37 @@ describe('o aviso no canto da tela', () => {
     expect(await montar()).toBe('');
   });
 });
+
+// 31/12/2026: a leitura que falhava virava zero, e o Pix saía sem a parcela da
+// impressora (ou sem o encargo). O cliente pagava a menos sem saber.
+describe('o Pix só aparece com o valor inteiro conferido', () => {
+  const FALHOU = /Não consegui conferir o valor agora, por isso o Pix não aparece/;
+  const semPix = () => expect(screen.queryByText(/^Pague por Pix/)).toBeNull();
+
+  it('⚠️ não leu a impressora, ou o encargo: não há Pix; "Tentar de novo" traz o valor certo', async () => {
+    hoje(2026, 12, 24);
+    for (const nome of ['minhas_impressoras_todas', 'meu_encargo_pendente']) {
+      await abrirPagamento({ contas: [conta()], impressoras: [impressora()], falha: { [nome]: 'TypeError: Failed to fetch' } });
+      expect(screen.getByText(FALHOU), nome).toBeTruthy(); semPix();
+      banco.falha = {};
+      await clicar('Tentar de novo'); await respirar();
+      expect(valorDoPix(), nome).toBe('R$ 159,90');
+      cleanup();
+    }
+  });
+  it('enquanto lê, diz que está conferindo, em vez de mostrar o valor sem a parcela', async () => {
+    hoje(2026, 12, 24);
+    let soltar; const espera = new Promise(ok => { soltar = ok; });
+    await abrirPagamento({ contas: [conta()], impressoras: [impressora()], demora: { minhas_impressoras_todas: espera } });
+    expect(screen.getByText('Conferindo o valor…')).toBeTruthy(); semPix();
+    soltar(); await respirar();
+    expect(valorDoPix()).toBe('R$ 159,90');
+  });
+  it('a internet cai na volta do banco: o Pix conferido continua na tela', async () => {
+    hoje(2026, 12, 24);
+    await abrirPagamento({ contas: [conta()], impressoras: [impressora()] });
+    banco.falha = { minhas_impressoras_todas: 'TypeError: Failed to fetch', meu_encargo_pendente: 'TypeError: Failed to fetch' };
+    document.dispatchEvent(new Event('visibilitychange')); await respirar();
+    expect(valorDoPix()).toBe('R$ 159,90');
+  });
+});

@@ -9,7 +9,7 @@ import { supabase } from '../lib/supabase';
 import { fmtData, isoLocal } from '../utils/formatters';
 import { useLocation } from 'react-router-dom';
 import { SecaoCobrancasAvulsas, SecaoImpressora } from '../components/PlanoExtras';
-import { useMinhasImpressoras } from '../components/useMinhasImpressoras';
+import { useMinhasImpressoras, semAFuncao } from '../components/useMinhasImpressoras';
 import Icon from '../components/Icons';
 import { plural } from '../utils/formatters';
 
@@ -111,14 +111,23 @@ export default function Pagamento() {
   // restaurante de quem está logado — sem parâmetro — então o QR de um cliente
   // nunca carrega o encargo de outro.
   const [encargo, setEncargo] = useState(null);
+  const temEncargo = !!sessao?.restauranteId && !sessao.demo && !sessao.eSuperAdmin;
+  const [leituraEncargo, setLeituraEncargo] = useState('lendo');
+  // ⚠️ RELÊ NA VOLTA AO APP (24/12/2026): a pessoa sai para pagar no banco, e a
+  // Aurum pode confirmar antes de ela voltar. A tela velha pedia o mesmo Pix.
+  const [versao, setVersao] = useState(0);
+  const reler = useCallback(() => setVersao(v => v + 1), []);
   useEffect(() => {
-    if (!sessao?.restauranteId || sessao.demo || sessao.eSuperAdmin) return undefined;
+    if (!temEncargo) return undefined;
     let vivo = true;
-    supabase.rpc('meu_encargo_pendente')
-      .then(({ data }) => { if (vivo) setEncargo((Array.isArray(data) && data[0]) || null); })
-      .catch(() => { /* sem rede: a tela segue sem encargo, e o painel continua cobrando */ });
+    // a releitura que falha não derruba o que já foi lido
+    const falhou = () => { if (vivo) setLeituraEncargo(l => (l === 'lida' ? l : 'falhou')); };
+    supabase.rpc('meu_encargo_pendente').then(({ data, error }) => {
+      if (error && !semAFuncao(error)) { falhou(); return; }
+      if (vivo) { setEncargo((Array.isArray(data) && data[0]) || null); setLeituraEncargo('lida'); }
+    }).catch(falhou);
     return () => { vivo = false; };
-  }, [sessao?.restauranteId, sessao?.demo, sessao?.eSuperAdmin]);
+  }, [sessao?.restauranteId, temEncargo, versao]);
 
   // ⚠️ IMPRESSORA PARCELADA (M60): a parcela entra no MESMO Pix, e enquanto
   // a impressora está sendo paga a forma de pagamento fica TRAVADA na dela —
@@ -128,16 +137,12 @@ export default function Pagamento() {
   // congelada por 12 meses (cl. 5ª § 3º). Mostrar mensal/semestral/anual a
   // quem assinou contrato convidaria a pagar um valor que não é o dele.
   const parcela = Number(sessao?.parcelaContrato) || 0;
-  // ⚠️ RELÊ NA VOLTA AO APP (24/12/2026): a pessoa sai para pagar no banco, e a
-  // Aurum pode confirmar antes de ela voltar. A tela velha pedia o mesmo Pix.
-  const [versao, setVersao] = useState(0);
-  const reler = useCallback(() => setVersao(v => v + 1), []);
   useEffect(() => {
     const voltou = () => { if (document.visibilityState === 'visible') reler(); };
     document.addEventListener('visibilitychange', voltou);
     return () => document.removeEventListener('visibilitychange', voltou);
   }, [reler]);
-  const impressoras = useMinhasImpressoras(versao);
+  const { itens: impressoras, leitura: leituraImpressoras } = useMinhasImpressoras(versao);
   const imp = parcelaDasImpressoras(impressoras, undefined, { contrato: parcela > 0 });
 
   const [planoEscolhido, setPlanoId] = useState('mensal');
@@ -151,7 +156,11 @@ export default function Pagamento() {
   const valor = Math.round((valorSistema + imp.total + valorEncargo) * 100) / 100;
   // ⚠️ SEM A CONTA LIDA NÃO HÁ PIX (23/12/2026): plano, contrato e desconto
   // vazios viravam o preço do Cozinha Pro no QR de quem paga o Etiquetas.
-  const contaLida = sessao?.assinaturaLida !== false;
+  // ⚠️ NEM SEM A PARCELA DA IMPRESSORA E O ENCARGO (31/12/2026): a leitura que
+  // falhava virava zero, e o cliente pagava a menos sem saber.
+  const leituras = [leituraImpressoras, temEncargo ? leituraEncargo : 'lida'];
+  const lendo = sessao?.assinaturaLida !== false && !leituras.includes('falhou') && leituras.includes('lendo');
+  const contaLida = sessao?.assinaturaLida !== false && leituras.every(l => l === 'lida');
   const brcode = PIX_CHAVE && contaLida
     ? montarPixBRCode({ chave: PIX_CHAVE, nome: PIX_NOME, cidade: PIX_CIDADE, valor, txid: plano.id.toUpperCase() })
     : '';
@@ -380,10 +389,12 @@ export default function Pagamento() {
       )}
 
       {/* Pagamento por Pix */}
-      {!contaLida ? (
+      {lendo ? (
+        <p role="status" className="border-2 border-gray-200 bg-white rounded-2xl p-5 mb-5 text-sm text-gray-600">Conferindo o valor…</p>
+      ) : !contaLida ? (
         <div className="border-2 border-amber-300 bg-amber-50 rounded-2xl p-5 mb-5 space-y-3">
-          <p className="text-sm text-amber-900">Não consegui ler o seu plano agora, por isso o Pix não aparece. Veja a conexão.</p>
-          <button onClick={() => { conferirAparelho(); reconfirmar?.(); }}
+          <p className="text-sm text-amber-900">Não consegui conferir o valor agora, por isso o Pix não aparece. Veja a conexão.</p>
+          <button onClick={() => { conferirAparelho(); reconfirmar?.(); reler(); }}
             className="w-full bg-polo-navy text-polo-gold font-bold min-h-11 rounded-xl text-sm">Tentar de novo</button>
         </div>
       ) : PIX_CHAVE ? (
