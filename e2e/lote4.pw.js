@@ -15,7 +15,7 @@ test('Cozinha Pro: item de abertura nasce só etiqueta — imprime, mas fica for
   await abrir(page, '/itens');
   await page.getByRole('button', { name: 'Adicionar prontos' }).click();
   await page.getByLabel('Buscar item').fill('azeite');
-  await page.getByRole('button', { name: /^Azeite\b.*Adicionar/ }).click();
+  await page.getByRole('button', { name: /^Azeite — Adicionar/ }).click();
   const ficha = page.getByRole('dialog');
   // a chave vem desligada sozinha: o item é de abertura
   await expect(ficha.getByRole('switch', { name: 'Controla estoque' })).toHaveAttribute('aria-checked', 'false');
