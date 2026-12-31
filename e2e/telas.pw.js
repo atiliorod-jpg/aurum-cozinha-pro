@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { continuarImprimindo, passarPelaSenha, trocarDeTela, liberarSeTravada } from './apoio';
+import { abrir, continuarImprimindo, passarPelaSenha, trocarDeTela, liberarSeTravada } from './apoio';
 
 // =====================================================================
 //  O robô entra na DEMONSTRAÇÃO (nada vai ao banco) e abre cada tela dos dois
@@ -223,4 +223,13 @@ test('quem chega para conhecer ou se cadastrar só vê o Aurum Etiquetas', async
   await page.getByRole('button', { name: 'Cadastrar meu restaurante →' }).click();
   await expect(page.getByText('Aurum Etiquetas', { exact: true }).last()).toBeVisible();
   await expect(page.getByText(/Cozinha Pro|em breve/)).toHaveCount(0);
+});
+
+test('Meus itens: tocar de novo na barra volta da aba Impressora para a lista', async ({ page }) => {
+  await entrarNaDemo(page, 'Aurum Etiquetas');
+  await abrir(page, '/itens');
+  await page.getByRole('button', { name: 'Impressora', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Novo item/ })).toHaveCount(0);
+  await page.getByRole('navigation').getByRole('link', { name: 'Meus itens' }).click();
+  await expect(page.getByRole('button', { name: /Novo item/ })).toBeVisible();
 });

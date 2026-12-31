@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useId } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import Abas from '../../components/ui/Abas';
 import Filtros from '../../components/ui/Filtros';
 import Chave from '../../components/ui/Chave';
@@ -84,6 +84,11 @@ export default function Itens() {
   const temProducao = !soEtiq && temRecurso(modulo, 'aparas');
 
   const [aba, setAba] = useState('meus');   // 'meus' | 'biblioteca' | 'impressora'
+  // ⚠️ TOCAR DE NOVO EM "MEUS ITENS" NA BARRA VOLTA À LISTA (31/12/2026): na aba
+  // Impressora o toque não fazia nada. Cada toque é uma visita nova (`key`).
+  const { key: visita } = useLocation();
+  const [ultimaVisita, setUltimaVisita] = useState(visita);
+  if (visita !== ultimaVisita) { setUltimaVisita(visita); setAba('meus'); }
   const [busca, setBusca] = useState('');
   // ⚠️ "CADASTRAR" DO RELATÓRIO DE DESPERDÍCIO (24/11/2026): o item que a
   // equipe registrou fora da lista chega aqui com ?novo=<nome> e a ficha já
