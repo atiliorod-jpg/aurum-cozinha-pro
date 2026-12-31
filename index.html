@@ -26,6 +26,12 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="theme-color" content="#1B2A41" />
+    <!-- ⚠️ SEM MODO ESCURO FORÇADO (31/12/2026): com o tema escuro do celular, o
+         navegador invertia as cores por conta própria. A prévia da etiqueta
+         ficava preta e as cores dos prazos mudavam. "only" é o que o Chrome lê
+         como "não mexa". A tela de abertura também depende disto. -->
+    <meta name="color-scheme" content="only light" />
+    <style>:root { color-scheme: only light; }</style>
     <link rel="apple-touch-icon" href="%BASE_URL%pwa-192.png" />
     <title>Aurum Etiquetas</title>
     <!-- ⚠️ A ABERTURA APARECE ANTES DO APP (31/12/2026). Com 4G fraco, quem lia o
